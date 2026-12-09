@@ -1,0 +1,76 @@
+{
+  "bundle": {
+    "file": "bundle.tar",
+    "sha256": "c9efc54e2df144b7030af82a567e955a74d6362b2ae8da694ff22ccf28f611f6"
+  },
+  "commit": "0b7004095126f28c6e5b5afff1ce0a80c37f4500",
+  "dependencies": {},
+  "dirty": false,
+  "entries": {
+    "fiber": {
+      "api": {
+        "entry": -1,
+        "functions": 10,
+        "modules": [
+          {
+            "exports": [
+              {
+                "name": "Canvas",
+                "type": "(arg0: { \"onWheel\"?: (arg0: { \"deltaMode\": number; \"deltaZ\": number; \"deltaY\": number; \"deltaX\": number; \"altKey\": boolean; \"ctrlKey\": boolean; \"shiftKey\": boolean; \"clientY\": number; \"clientX\": number; }) => boolean | void; \"onPointerLeave\"?: (arg0: { \"pointerType\": string; \"altKey\": boolean; \"ctrlKey\": boolean; \"shiftKey\": boolean; \"detail\": number; \"button\": number; \"clientY\": number; \"clientX\": number; }) => boolean | void; \"onPointerCancel\"?: (arg0: { \"pointerType\": string; \"altKey\": boolean; \"ctrlKey\": boolean; \"shiftKey\": boolean; \"detail\": number; \"button\": number; \"clientY\": number; \"clientX\": number; }) => void; \"onPointerUp\"?: (arg0: { \"pointerType\": string; \"altKey\": boolean; \"ctrlKey\": boolean; \"shiftKey\": boolean; \"detail\": number; \"button\": number; \"clientY\": number; \"clientX\": number; }) => void; \"onPointerMove\"?: (arg0: { \"pointerType\": string; \"altKey\": boolean; \"ctrlKey\": boolean; \"shiftKey\": boolean; \"detail\": number; \"button\": number; \"clientY\": number; \"clientX\": number; }) => boolean | void; \"onPointerDown\"?: (arg0: { \"pointerType\": string; \"altKey\": boolean; \"ctrlKey\": boolean; \"shiftKey\": boolean; \"detail\": number; \"button\": number; \"clientY\": number; \"clientX\": number; }) => void; \"onClick\"?: (arg0: { \"altKey\": boolean; \"ctrlKey\": boolean; \"shiftKey\": boolean; \"detail\": number; \"button\": number; \"clientY\": number; \"clientX\": number; }) => boolean | void; \"onFrame\"?: (arg0: number) => boolean | void; \"style\"?: string | () => string; \"className\"?: string; \"id\"?: string; \"linear\"?: boolean; \"flat\"?: boolean; \"orthographic\"?: boolean; \"camera\"?: { \"view\"?: { \"height\": number; \"width\": number; \"offsetY\": number; \"offsetX\": number; \"fullHeight\": number; \"fullWidth\": number; }; \"zoom\"?: number; \"far\"?: number; \"near\"?: number; \"fov\"?: number; \"lookAt\"?: Array<number | number | number>; \"rotation\"?: Array<number | number | number>; \"position\"?: Array<number | number | number>; } | () => { \"view\"?: { \"height\": number; \"width\": number; \"offsetY\": number; \"offsetX\": number; \"fullHeight\": number; \"fullWidth\": number; }; \"zoom\"?: number; \"far\"?: number; \"near\"?: number; \"fov\"?: number; \"lookAt\"?: Array<number | number | number>; \"rotation\"?: Array<number | number | number>; \"position\"?: Array<number | number | number>; }; \"children\"?: unknown; }) => import(\"ziran\").Element"
+              },
+              {
+                "name": "AdditiveBlending",
+                "type": "number"
+              },
+              {
+                "name": "NormalBlending",
+                "type": "number"
+              },
+              {
+                "name": "NoBlending",
+                "type": "number"
+              },
+              {
+                "name": "DoubleSide",
+                "type": "number"
+              },
+              {
+                "name": "BackSide",
+                "type": "number"
+              },
+              {
+                "name": "FrontSide",
+                "type": "number"
+              }
+            ],
+            "id": "fiber.tsx"
+          }
+        ],
+        "services": [],
+        "view": -1
+      },
+      "file": "fiber.zx",
+      "interface": "fiber.zx.d.ts",
+      "interface_sha256": "8fef77bf64b910d9c0067891839073054a889b19039f6de40c666daf30182bcc",
+      "kind": "library",
+      "sha256": "7e1e847de60cbc896767095674c2f926c95133f1e16022702b66087fb8ea22aa",
+      "source": "fiber.tsx"
+    }
+  },
+  "format": 1,
+  "hosts": {
+    "files": {
+      "renderer.c": "5d96fb9a807b2b27296f0cc7277c02d873e6061703ca986604e858110c225eac",
+      "renderer.h": "96b273ac78106274d8b882d9e672081ae83b1c869c6dbce430475f2d3764a097",
+      "x11.c": "4c56e1f43b074a289ba9bef019d26cf16c8d47bb9fc292403e1404e78379e26c"
+    },
+    "service": null
+  },
+  "name": "ziran/three",
+  "toolchain": {
+    "commit": "f8fec3a473e1a28fd75a97db0fb7801416b8885e",
+    "compiler_sha256": "52ae45408b2c76d76cae796829e852a606cd6381c60ad86050166521f27675f0",
+    "repository": "ziran/tao",
+    "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
+  }
+}
