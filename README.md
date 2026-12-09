@@ -1,0 +1,120 @@
+# Three
+
+3D scenes for Tao applications, written with the element vocabulary of
+[react-three-fiber](https://r3f.docs.pmnd.rs/). Scenes are ordinary TSX, so
+code written for `@react-three/fiber` needs only small changes: arrays instead
+of `Vector3`/`Color` instances, imported images instead of loaded textures,
+and signals with `onFrame` instead of `useFrame`.
+
+```tsx
+import { signal } from "ziran";
+import { Canvas, DoubleSide } from "../../modules/three/fiber";
+import paper from "./paper.webp";
+
+const time = signal<number>(0);
+const clicks = signal<number>(0);
+
+export function Scene() {
+  return (
+    <Canvas
+      style="height: 360px"
+      camera={{ position: [0, 1.5, 6], fov: 50 }}
+      onFrame={(now) => {
+        time.value = now / 1000;
+      }}
+    >
+      <ambientLight intensity={0.4} />
+      <directionalLight position={[3, 4, 5]} intensity={2.5} />
+      <mesh
+        rotation={[0, time.value, 0]}
+        onClick={() => {
+          clicks.value = clicks.value + 1;
+        }}
+      >
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="orange" roughness={0.4} />
+      </mesh>
+      <mesh position={[2, 0, 0]}>
+        <planeGeometry args={[1.4, 1.4]} />
+        <meshBasicMaterial map={paper} side={DoubleSide} transparent={true} />
+      </mesh>
+    </Canvas>
+  );
+}
+```
+
+`examples/three/main.tsx` is a runnable scene with lights, picking and hover.
+
+## Elements
+
+The C core in `src/ui/scene3d*.c` reads these elements, builds world matrices
+and answers picking. The renderer in this module draws exactly that frame.
+
+| Kind | Elements |
+| --- | --- |
+| Objects | `group`, `mesh` |
+| Cameras | `perspectiveCamera`, `orthographicCamera` (`makeDefault`) |
+| Lights | `ambientLight`, `directionalLight`, `pointLight`, `spotLight`, `hemisphereLight` |
+| Geometry | `planeGeometry`, `boxGeometry`, `sphereGeometry`, `circleGeometry`, `ringGeometry`, `cylinderGeometry`, `coneGeometry`, `bufferGeometry` with `bufferAttribute` |
+| Materials | `meshBasicMaterial`, `meshLambertMaterial`, `meshStandardMaterial`, `shaderMaterial`, `rawShaderMaterial` |
+| Scene | `<color attach="background" args={[color]} />`, `<fog attach="fog" args={[color, near, far]} />` |
+
+Objects take `position`, `rotation` (XYZ Euler radians), `scale` (number or
+three numbers), `visible`, `renderOrder` and the pierced forms `position-x`,
+`rotation-y`, `scale-z`. `lookAt={[x, y, z]}` applies `Object3D.lookAt`.
+Geometries take the three.js constructor arguments in `args` and generate the
+same vertices, UVs and indices as three.js. A `bufferGeometry` takes
+`bufferAttribute` children with `attach` set to `attributes-position`,
+`attributes-normal`, `attributes-uv`, `attributes-color` or `index`, and
+`args={[numbers, itemSize]}` or `array`/`itemSize`.
+
+Materials take `color`, `opacity`, `transparent`, `side`, `alphaTest`,
+`depthTest`, `depthWrite`, `toneMapped`, `vertexColors`, `fog`, `blending` and
+`map`; lit materials add `emissive` and `emissiveIntensity`, and the standard
+material adds `roughness` and `metalness`. Colors are CSS strings (`"hotpink"`,
+`"#ff8800"`, `rgb()`, `hsl()`) or linear `[r, g, b]` arrays. Import `FrontSide`,
+`BackSide`, `DoubleSide`, `NoBlending`, `NormalBlending` and `AdditiveBlending`
+from `fiber`.
+
+`shaderMaterial` receives the three.js ShaderMaterial prelude: `position`,
+`normal`, `uv`, `modelMatrix`, `modelViewMatrix`, `projectionMatrix`,
+`viewMatrix`, `normalMatrix`, `cameraPosition`, GLSL 1 names mapped to GLSL ES
+3.00, and the `tonemapping_fragment` and `colorspace_fragment` includes.
+`uniforms={{ uTime: { value: 0 } }}` accepts numbers, number arrays (vectors,
+`mat3`, `mat4`), CSS colors and imported images. Other `#include` chunks fail
+with the chunk name.
+
+## Canvas
+
+`Canvas` accepts `camera` (`position`, `rotation`, `lookAt`, `fov`, `near`,
+`far`, `zoom`), `orthographic`, `flat`, `linear`, `style`, `className`, `id`
+and `onFrame`. Like react-three-fiber, the default camera sits at `[0, 0, 5]`,
+looks at the origin and uses a 75 degree field of view. Colors are managed in
+linear sRGB, output is sRGB-encoded and ACES Filmic tone mapping is on unless
+the canvas is `flat`; `linear` turns color management off. Image `map`
+textures are sRGB; shader uniform textures are read as stored.
+
+Event handlers (`onClick`, `onContextMenu`, `onPointerDown`,
+`onPointerMove`, `onPointerUp`, `onPointerEnter`, `onPointerLeave`, `onWheel`)
+follow react-three-fiber: only meshes with a handler on themselves or an
+ancestor are raycast, the nearest hit wins, and events bubble to ancestor
+groups and then to the page. Picking honours each material's `side` and uses
+the rendered matrices.
+
+## Differences from react-three-fiber
+
+- Tao has no hooks or refs. Components run once; read signals inside JSX
+  props (`rotation={[0, time.value, 0]}`) so updates rebuild the scene.
+  `onFrame` on `Canvas` replaces `useFrame`.
+- Imported PNG/WebP resources replace `useTexture`/`TextureLoader`.
+- `new THREE.*` objects, `primitive`, shadows, environment maps,
+  post-processing, instancing and drei helpers are not available yet.
+  Unsupported elements and properties fail with their name.
+
+## Platforms
+
+Linux renders with OpenGL ES 3.0 through a surfaceless EGL context into a
+multisampled offscreen framebuffer and composites the result into the window.
+It uses the GPU render node when available and Mesa's software rasterizer
+otherwise. The browser (WebGL2) and Android (OpenGL ES 3.0) renderers are
+not implemented yet.

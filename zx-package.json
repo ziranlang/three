@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "ziran/three",
+  "description": "react-three-fiber style 3D scenes for portable ZX applications.",
+  "entries": {"fiber": {"source": "fiber.tsx", "kind": "library"}},
+  "dependencies": {},
+  "hosts": {
+    "include": ["renderer.c", "renderer.h", "x11.c"]
+  }
+}

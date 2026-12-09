@@ -1,0 +1,1102 @@
+#include "renderer.h"
+
+#include <GLES3/gl3.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_LIGHTS 16
+#define CACHE_FRAMES 120
+
+enum {
+  AttributePosition,
+  AttributeNormal,
+  AttributeUv,
+  AttributeColor,
+};
+
+typedef struct GeometryBuffer {
+  uint64_t key;
+  GLuint array, buffers[5];
+  GLsizei count;
+  int indexed, has_normal, has_uv, has_color;
+  unsigned last_used;
+  struct GeometryBuffer *next;
+} GeometryBuffer;
+
+typedef struct Texture {
+  const unsigned char *bytes;
+  int resource, srgb;
+  GLuint name;
+  unsigned last_used;
+  struct Texture *next;
+} Texture;
+
+typedef struct {
+  GLint model, view, projection, model_view, normal, camera, orthographic;
+} MatrixUniforms;
+
+typedef struct ShaderProgram {
+  uint64_t key;
+  GLuint program;
+  MatrixUniforms matrices;
+  GLint tone_mapping, output_srgb;
+  unsigned last_used;
+  struct ShaderProgram *next;
+} ShaderProgram;
+
+typedef struct {
+  GLuint program;
+  MatrixUniforms matrices;
+  GLint material_kind, diffuse, opacity, emissive, roughness, metalness, alpha_test;
+  GLint has_map, map, vertex_colors, tone_mapped, output_srgb, use_fog, fog_color,
+      fog_near, fog_far, view_direction;
+  GLint light_count, light_kind, light_color, light_ground, light_position,
+      light_direction, light_params;
+} StandardProgram;
+
+struct ThreeRenderer {
+  ThreeImageDecoder decode;
+  StandardProgram standard;
+  GeometryBuffer *geometries;
+  Texture *textures;
+  ShaderProgram *shaders;
+  unsigned frame;
+};
+
+typedef struct {
+  const Scene3dDraw *draw;
+  float depth;
+  size_t order;
+} Item;
+
+static _Noreturn void fail(const char *message) {
+  fprintf(stderr, "three: %s\n", message);
+  exit(1);
+}
+
+static const char *const color_functions =
+    "vec3 RRTAndODTFit(vec3 v) {\n"
+    "  vec3 a = v * (v + 0.0245786) - 0.000090537;\n"
+    "  vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;\n"
+    "  return a / b;\n"
+    "}\n"
+    "vec3 ACESFilmicToneMapping(vec3 color) {\n"
+    "  const mat3 inputMatrix = mat3(vec3(0.59719, 0.07600, 0.02840),\n"
+    "                                vec3(0.35458, 0.90834, 0.13383),\n"
+    "                                vec3(0.04823, 0.01566, 0.83777));\n"
+    "  const mat3 outputMatrix = mat3(vec3(1.60475, -0.10208, -0.00327),\n"
+    "                                 vec3(-0.53108, 1.10813, -0.07276),\n"
+    "                                 vec3(-0.07367, -0.00605, 1.07602));\n"
+    "  color *= 1.0 / 0.6;\n"
+    "  color = inputMatrix * color;\n"
+    "  color = RRTAndODTFit(color);\n"
+    "  color = outputMatrix * color;\n"
+    "  return clamp(color, 0.0, 1.0);\n"
+    "}\n"
+    "vec4 sRGBTransferOETF(vec4 value) {\n"
+    "  return vec4(mix(pow(value.rgb, vec3(0.41666)) * 1.055 - vec3(0.055),\n"
+    "                  value.rgb * 12.92,\n"
+    "                  vec3(lessThanEqual(value.rgb, vec3(0.0031308)))), value.a);\n"
+    "}\n";
+
+static const char *const standard_vertex =
+    "#version 300 es\n"
+    "precision highp float;\n"
+    "uniform mat4 modelMatrix;\n"
+    "uniform mat4 viewMatrix;\n"
+    "uniform mat4 projectionMatrix;\n"
+    "uniform mat3 normalMatrix;\n"
+    "in vec3 position;\n"
+    "in vec3 normal;\n"
+    "in vec2 uv;\n"
+    "in vec3 color;\n"
+    "out vec3 vWorldPosition;\n"
+    "out vec3 vNormal;\n"
+    "out vec2 vUv;\n"
+    "out vec3 vColor;\n"
+    "out float vFogDepth;\n"
+    "void main() {\n"
+    "  vec4 world = modelMatrix * vec4(position, 1.0);\n"
+    "  vWorldPosition = world.xyz;\n"
+    "  vNormal = normalMatrix * normal;\n"
+    "  vUv = uv;\n"
+    "  vColor = color;\n"
+    "  vec4 viewPosition = viewMatrix * world;\n"
+    "  vFogDepth = -viewPosition.z;\n"
+    "  gl_Position = projectionMatrix * viewPosition;\n"
+    "}\n";
+
+static const char *const standard_fragment_head =
+    "#version 300 es\n"
+    "precision highp float;\n"
+    "#define PI 3.141592653589793\n"
+    "#define RECIPROCAL_PI 0.3183098861837907\n"
+    "#define MAX_LIGHTS 16\n"
+    "uniform int materialKind;\n"
+    "uniform vec3 diffuse;\n"
+    "uniform float opacity;\n"
+    "uniform vec3 emissive;\n"
+    "uniform float roughness;\n"
+    "uniform float metalness;\n"
+    "uniform float alphaTest;\n"
+    "uniform bool hasMap;\n"
+    "uniform sampler2D map;\n"
+    "uniform bool useVertexColors;\n"
+    "uniform bool toneMapped;\n"
+    "uniform bool outputSRGB;\n"
+    "uniform bool useFog;\n"
+    "uniform vec3 fogColor;\n"
+    "uniform float fogNear;\n"
+    "uniform float fogFar;\n"
+    "uniform vec3 cameraPosition;\n"
+    "uniform bool isOrthographic;\n"
+    "uniform vec3 viewDirection;\n"
+    "uniform int lightCount;\n"
+    "uniform int lightKind[MAX_LIGHTS];\n"
+    "uniform vec3 lightColor[MAX_LIGHTS];\n"
+    "uniform vec3 lightGround[MAX_LIGHTS];\n"
+    "uniform vec3 lightPosition[MAX_LIGHTS];\n"
+    "uniform vec3 lightDirection[MAX_LIGHTS];\n"
+    "uniform vec4 lightParams[MAX_LIGHTS];\n"
+    "in vec3 vWorldPosition;\n"
+    "in vec3 vNormal;\n"
+    "in vec2 vUv;\n"
+    "in vec3 vColor;\n"
+    "in float vFogDepth;\n"
+    "out vec4 fragColor;\n";
+
+static const char *const standard_fragment_body =
+    "float pow2(float x) { return x * x; }\n"
+    "float pow4(float x) { float y = x * x; return y * y; }\n"
+    "vec3 lambert(vec3 color) { return RECIPROCAL_PI * color; }\n"
+    "vec3 schlick(vec3 f0, float f90, float dotVH) {\n"
+    "  float fresnel = exp2((-5.55473 * dotVH - 6.98316) * dotVH);\n"
+    "  return f0 * (1.0 - fresnel) + f90 * fresnel;\n"
+    "}\n"
+    "float smithCorrelated(float alpha, float dotNL, float dotNV) {\n"
+    "  float a2 = pow2(alpha);\n"
+    "  float gv = dotNL * sqrt(a2 + (1.0 - a2) * pow2(dotNV));\n"
+    "  float gl = dotNV * sqrt(a2 + (1.0 - a2) * pow2(dotNL));\n"
+    "  return 0.5 / max(gv + gl, 1e-6);\n"
+    "}\n"
+    "float ggx(float alpha, float dotNH) {\n"
+    "  float a2 = pow2(alpha);\n"
+    "  float denominator = pow2(dotNH) * (a2 - 1.0) + 1.0;\n"
+    "  return RECIPROCAL_PI * a2 / pow2(denominator);\n"
+    "}\n"
+    "vec3 specularGGX(vec3 lightDir, vec3 viewDir, vec3 normal, vec3 f0, float rough) "
+    "{\n"
+    "  float alpha = pow2(rough);\n"
+    "  vec3 halfDir = normalize(lightDir + viewDir);\n"
+    "  float dotNL = clamp(dot(normal, lightDir), 0.0, 1.0);\n"
+    "  float dotNV = clamp(dot(normal, viewDir), 0.0, 1.0);\n"
+    "  float dotNH = clamp(dot(normal, halfDir), 0.0, 1.0);\n"
+    "  float dotVH = clamp(dot(viewDir, halfDir), 0.0, 1.0);\n"
+    "  return schlick(f0, 1.0, dotVH) * (smithCorrelated(alpha, dotNL, dotNV) *\n"
+    "                                    ggx(alpha, dotNH));\n"
+    "}\n"
+    "float distanceAttenuation(float distance, float cutoff, float decay) {\n"
+    "  float falloff = 1.0 / max(pow(distance, decay), 0.01);\n"
+    "  if (cutoff > 0.0) {\n"
+    "    falloff *= pow2(clamp(1.0 - pow4(distance / cutoff), 0.0, 1.0));\n"
+    "  }\n"
+    "  return falloff;\n"
+    "}\n"
+    "void main() {\n"
+    "  vec4 diffuseColor = vec4(diffuse, opacity);\n"
+    "  if (hasMap) {\n"
+    "    diffuseColor *= texture(map, vUv);\n"
+    "  }\n"
+    "  if (useVertexColors) {\n"
+    "    diffuseColor.rgb *= vColor;\n"
+    "  }\n"
+    "  if (alphaTest > 0.0 && diffuseColor.a < alphaTest) {\n"
+    "    discard;\n"
+    "  }\n"
+    "  vec3 outgoing = diffuseColor.rgb;\n"
+    "  if (materialKind != 0) {\n"
+    "    vec3 normal = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);\n"
+    "    vec3 viewDir = isOrthographic ? viewDirection\n"
+    "                                  : normalize(cameraPosition - vWorldPosition);\n"
+    "    vec3 albedo = diffuseColor.rgb;\n"
+    "    vec3 f0 = vec3(0.04);\n"
+    "    float rough = 1.0;\n"
+    "    if (materialKind == 2) {\n"
+    "      albedo = diffuseColor.rgb * (1.0 - metalness);\n"
+    "      f0 = mix(vec3(0.04), diffuseColor.rgb, metalness);\n"
+    "      vec3 dxy = max(abs(dFdx(vNormal)), abs(dFdy(vNormal)));\n"
+    "      float geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);\n"
+    "      rough = min(max(roughness, 0.0525) + geometryRoughness, 1.0);\n"
+    "    }\n"
+    "    vec3 direct = vec3(0.0);\n"
+    "    vec3 specular = vec3(0.0);\n"
+    "    vec3 irradiance = vec3(0.0);\n"
+    "    for (int i = 0; i < lightCount; i++) {\n"
+    "      int kind = lightKind[i];\n"
+    "      if (kind == 0) {\n"
+    "        irradiance += lightColor[i];\n"
+    "        continue;\n"
+    "      }\n"
+    "      if (kind == 4) {\n"
+    "        float weight = 0.5 * dot(normal, lightDirection[i]) + 0.5;\n"
+    "        irradiance += mix(lightGround[i], lightColor[i], weight);\n"
+    "        continue;\n"
+    "      }\n"
+    "      vec3 lightDir = lightDirection[i];\n"
+    "      vec3 color = lightColor[i];\n"
+    "      if (kind != 1) {\n"
+    "        vec3 toLight = lightPosition[i] - vWorldPosition;\n"
+    "        float distance = length(toLight);\n"
+    "        lightDir = toLight / max(distance, 1e-6);\n"
+    "        color *= distanceAttenuation(distance, lightParams[i].x, "
+    "lightParams[i].y);\n"
+    "        if (kind == 3) {\n"
+    "          float angleCos = dot(lightDir, lightDirection[i]);\n"
+    "          color *= angleCos > lightParams[i].z\n"
+    "                       ? smoothstep(lightParams[i].z, lightParams[i].w, "
+    "angleCos)\n"
+    "                       : 0.0;\n"
+    "        }\n"
+    "      }\n"
+    "      vec3 light = clamp(dot(normal, lightDir), 0.0, 1.0) * color;\n"
+    "      direct += light * lambert(albedo);\n"
+    "      if (materialKind == 2) {\n"
+    "        specular += light * specularGGX(lightDir, viewDir, normal, f0, rough);\n"
+    "      }\n"
+    "    }\n"
+    "    outgoing = direct + irradiance * lambert(albedo) + specular + emissive;\n"
+    "  }\n"
+    "  vec4 color = vec4(outgoing, diffuseColor.a);\n"
+    "  if (toneMapped) {\n"
+    "    color.rgb = ACESFilmicToneMapping(color.rgb);\n"
+    "  }\n"
+    "  if (outputSRGB) {\n"
+    "    color = sRGBTransferOETF(color);\n"
+    "  }\n"
+    "  if (useFog) {\n"
+    "    color.rgb = mix(color.rgb, fogColor, smoothstep(fogNear, fogFar, "
+    "vFogDepth));\n"
+    "  }\n"
+    "  fragColor = color;\n"
+    "}\n";
+
+static const char *const shader_vertex_prefix = "#version 300 es\n"
+                                                "#define attribute in\n"
+                                                "#define varying out\n"
+                                                "#define texture2D texture\n"
+                                                "precision highp float;\n"
+                                                "precision highp int;\n"
+                                                "precision highp sampler2D;\n"
+                                                "uniform mat4 modelMatrix;\n"
+                                                "uniform mat4 modelViewMatrix;\n"
+                                                "uniform mat4 projectionMatrix;\n"
+                                                "uniform mat4 viewMatrix;\n"
+                                                "uniform mat3 normalMatrix;\n"
+                                                "uniform vec3 cameraPosition;\n"
+                                                "uniform bool isOrthographic;\n"
+                                                "attribute vec3 position;\n"
+                                                "attribute vec3 normal;\n"
+                                                "attribute vec2 uv;\n"
+                                                "attribute vec3 color;\n";
+
+static const char *const shader_fragment_prefix =
+    "#version 300 es\n"
+    "#define varying in\n"
+    "layout(location = 0) out highp vec4 pc_fragColor;\n"
+    "#define gl_FragColor pc_fragColor\n"
+    "#define gl_FragDepthEXT gl_FragDepth\n"
+    "#define texture2D texture\n"
+    "#define textureCube texture\n"
+    "#define texture2DProj textureProj\n"
+    "#define texture2DLodEXT textureLod\n"
+    "#define texture2DProjLodEXT textureProjLod\n"
+    "#define textureCubeLodEXT textureLod\n"
+    "#define texture2DGradEXT textureGrad\n"
+    "#define texture2DProjGradEXT textureProjGrad\n"
+    "#define textureCubeGradEXT textureGrad\n"
+    "precision highp float;\n"
+    "precision highp int;\n"
+    "precision highp sampler2D;\n"
+    "uniform mat4 viewMatrix;\n"
+    "uniform vec3 cameraPosition;\n"
+    "uniform bool isOrthographic;\n"
+    "uniform bool threeToneMapping;\n"
+    "uniform bool threeOutputSRGB;\n";
+
+static const char *const shader_fragment_functions =
+    "vec3 toneMapping(vec3 color) {\n"
+    "  return threeToneMapping ? ACESFilmicToneMapping(color) : color;\n"
+    "}\n"
+    "vec4 linearToOutputTexel(vec4 value) {\n"
+    "  return threeOutputSRGB ? sRGBTransferOETF(value) : value;\n"
+    "}\n";
+
+static GLuint compile(GLenum type, const char *const *parts, GLsizei count) {
+  GLuint shader = glCreateShader(type);
+  glShaderSource(shader, count, parts, NULL);
+  glCompileShader(shader);
+  GLint ok = 0;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  if (!ok) {
+    char log[4096];
+    glGetShaderInfoLog(shader, sizeof log, NULL, log);
+    fprintf(stderr, "three: %s shader failed to compile:\n%s\n",
+            type == GL_VERTEX_SHADER ? "vertex" : "fragment", log);
+    exit(1);
+  }
+  return shader;
+}
+
+static GLuint link(GLuint vertex, GLuint fragment) {
+  GLuint program = glCreateProgram();
+  glAttachShader(program, vertex);
+  glAttachShader(program, fragment);
+  glBindAttribLocation(program, AttributePosition, "position");
+  glBindAttribLocation(program, AttributeNormal, "normal");
+  glBindAttribLocation(program, AttributeUv, "uv");
+  glBindAttribLocation(program, AttributeColor, "color");
+  glLinkProgram(program);
+  glDeleteShader(vertex);
+  glDeleteShader(fragment);
+  GLint ok = 0;
+  glGetProgramiv(program, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    char log[4096];
+    glGetProgramInfoLog(program, sizeof log, NULL, log);
+    fprintf(stderr, "three: shader program failed to link:\n%s\n", log);
+    exit(1);
+  }
+  return program;
+}
+
+static void matrix_uniforms(MatrixUniforms *m, GLuint program) {
+  m->model = glGetUniformLocation(program, "modelMatrix");
+  m->view = glGetUniformLocation(program, "viewMatrix");
+  m->projection = glGetUniformLocation(program, "projectionMatrix");
+  m->model_view = glGetUniformLocation(program, "modelViewMatrix");
+  m->normal = glGetUniformLocation(program, "normalMatrix");
+  m->camera = glGetUniformLocation(program, "cameraPosition");
+  m->orthographic = glGetUniformLocation(program, "isOrthographic");
+}
+
+static void create_standard(StandardProgram *p) {
+  const char *vertex[] = {standard_vertex};
+  const char *fragment[] = {standard_fragment_head, color_functions,
+                            standard_fragment_body};
+  p->program = link(compile(GL_VERTEX_SHADER, vertex, 1),
+                    compile(GL_FRAGMENT_SHADER, fragment, 3));
+  GLuint program = p->program;
+  matrix_uniforms(&p->matrices, program);
+  p->material_kind = glGetUniformLocation(program, "materialKind");
+  p->diffuse = glGetUniformLocation(program, "diffuse");
+  p->opacity = glGetUniformLocation(program, "opacity");
+  p->emissive = glGetUniformLocation(program, "emissive");
+  p->roughness = glGetUniformLocation(program, "roughness");
+  p->metalness = glGetUniformLocation(program, "metalness");
+  p->alpha_test = glGetUniformLocation(program, "alphaTest");
+  p->has_map = glGetUniformLocation(program, "hasMap");
+  p->map = glGetUniformLocation(program, "map");
+  p->vertex_colors = glGetUniformLocation(program, "useVertexColors");
+  p->tone_mapped = glGetUniformLocation(program, "toneMapped");
+  p->output_srgb = glGetUniformLocation(program, "outputSRGB");
+  p->use_fog = glGetUniformLocation(program, "useFog");
+  p->fog_color = glGetUniformLocation(program, "fogColor");
+  p->fog_near = glGetUniformLocation(program, "fogNear");
+  p->fog_far = glGetUniformLocation(program, "fogFar");
+  p->view_direction = glGetUniformLocation(program, "viewDirection");
+  p->light_count = glGetUniformLocation(program, "lightCount");
+  p->light_kind = glGetUniformLocation(program, "lightKind");
+  p->light_color = glGetUniformLocation(program, "lightColor");
+  p->light_ground = glGetUniformLocation(program, "lightGround");
+  p->light_position = glGetUniformLocation(program, "lightPosition");
+  p->light_direction = glGetUniformLocation(program, "lightDirection");
+  p->light_params = glGetUniformLocation(program, "lightParams");
+}
+
+ThreeRenderer *three_renderer_create(ThreeImageDecoder decode) {
+  ThreeRenderer *renderer = calloc(1, sizeof *renderer);
+  if (!renderer) {
+    fail("out of memory");
+  }
+  renderer->decode = decode;
+  create_standard(&renderer->standard);
+  return renderer;
+}
+
+static uint64_t hash_text(uint64_t hash, const char *text) {
+  for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+    hash ^= *p;
+    hash *= 1099511628211ull;
+  }
+  return hash * 1099511628211ull;
+}
+
+/*
+ * three.js shader chunks that applications commonly include at the end of a
+ * ShaderMaterial fragment shader. Other includes fail with their name.
+ */
+static char *expand_includes(const char *source) {
+  static const struct {
+    const char *name, *code;
+  } chunks[] = {
+      {"tonemapping_fragment", "gl_FragColor.rgb = toneMapping(gl_FragColor.rgb);"},
+      {"colorspace_fragment", "gl_FragColor = linearToOutputTexel(gl_FragColor);"},
+      {"encodings_fragment", "gl_FragColor = linearToOutputTexel(gl_FragColor);"},
+  };
+
+  size_t capacity = strlen(source) * 2 + 256, length = 0;
+  char *out = malloc(capacity);
+  if (!out) {
+    fail("out of memory");
+  }
+  const char *p = source;
+  while (*p) {
+    const char *include = strstr(p, "#include");
+    if (!include) {
+      include = p + strlen(p);
+    }
+    size_t plain = (size_t)(include - p);
+    if (length + plain + 128 > capacity) {
+      capacity = (length + plain + 128) * 2;
+      out = realloc(out, capacity);
+      if (!out) {
+        fail("out of memory");
+      }
+    }
+    memcpy(out + length, p, plain);
+    length += plain;
+    if (!*include) {
+      break;
+    }
+    const char *open = strchr(include, '<'), *close = open ? strchr(open, '>') : NULL;
+    if (!open || !close) {
+      fail("shader #include needs <chunk_name>");
+    }
+    char name[64];
+    size_t name_length = (size_t)(close - open - 1);
+    if (name_length >= sizeof name) {
+      fail("shader #include name is too long");
+    }
+    memcpy(name, open + 1, name_length);
+    name[name_length] = 0;
+    const char *code = NULL;
+    for (size_t i = 0; i < sizeof chunks / sizeof *chunks; i++) {
+      if (!strcmp(name, chunks[i].name)) {
+        code = chunks[i].code;
+      }
+    }
+    if (!code) {
+      fprintf(stderr, "three: unsupported shader chunk #include <%s>\n", name);
+      exit(1);
+    }
+    size_t code_length = strlen(code);
+    if (length + code_length + 1 > capacity) {
+      capacity = (length + code_length + 1) * 2;
+      out = realloc(out, capacity);
+      if (!out) {
+        fail("out of memory");
+      }
+    }
+    memcpy(out + length, code, code_length);
+    length += code_length;
+    p = close + 1;
+  }
+  out[length] = 0;
+  return out;
+}
+
+static ShaderProgram *shader_program(ThreeRenderer *r, const Scene3dMaterial *m) {
+  int raw = m->kind == Scene3dMaterialRawShader;
+  uint64_t key =
+      hash_text(hash_text(14695981039346656037ull + (uint64_t)raw, m->vertex_shader),
+                m->fragment_shader);
+  for (ShaderProgram *p = r->shaders; p; p = p->next) {
+    if (p->key == key) {
+      p->last_used = r->frame;
+      return p;
+    }
+  }
+
+  char *vertex_source = expand_includes(m->vertex_shader);
+  char *fragment_source = expand_includes(m->fragment_shader);
+  GLuint vertex, fragment;
+  if (raw) {
+    const char *v[] = {vertex_source}, *f[] = {fragment_source};
+    vertex = compile(GL_VERTEX_SHADER, v, 1);
+    fragment = compile(GL_FRAGMENT_SHADER, f, 1);
+  } else {
+    const char *v[] = {shader_vertex_prefix, vertex_source};
+    const char *f[] = {shader_fragment_prefix, color_functions,
+                       shader_fragment_functions, fragment_source};
+    vertex = compile(GL_VERTEX_SHADER, v, 2);
+    fragment = compile(GL_FRAGMENT_SHADER, f, 4);
+  }
+  free(vertex_source);
+  free(fragment_source);
+
+  ShaderProgram *p = calloc(1, sizeof *p);
+  if (!p) {
+    fail("out of memory");
+  }
+  p->key = key;
+  p->program = link(vertex, fragment);
+  matrix_uniforms(&p->matrices, p->program);
+  p->tone_mapping = glGetUniformLocation(p->program, "threeToneMapping");
+  p->output_srgb = glGetUniformLocation(p->program, "threeOutputSRGB");
+  p->last_used = r->frame;
+  p->next = r->shaders;
+  r->shaders = p;
+  return p;
+}
+
+static void upload_attribute(GLuint buffer, GLuint location, const float *data,
+                             size_t count, int size) {
+  glBindBuffer(GL_ARRAY_BUFFER, buffer);
+  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(count * size * sizeof *data), data,
+               GL_STATIC_DRAW);
+  glEnableVertexAttribArray(location);
+  glVertexAttribPointer(location, size, GL_FLOAT, GL_FALSE, 0, NULL);
+}
+
+static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *g) {
+  for (GeometryBuffer *b = r->geometries; b; b = b->next) {
+    if (b->key == g->key) {
+      b->last_used = r->frame;
+      return b;
+    }
+  }
+  GeometryBuffer *b = calloc(1, sizeof *b);
+  if (!b) {
+    fail("out of memory");
+  }
+  b->key = g->key;
+  glGenVertexArrays(1, &b->array);
+  glGenBuffers(5, b->buffers);
+  glBindVertexArray(b->array);
+
+  upload_attribute(b->buffers[0], AttributePosition, g->positions, g->vertex_count, 3);
+  if (g->normals) {
+    upload_attribute(b->buffers[1], AttributeNormal, g->normals, g->vertex_count, 3);
+    b->has_normal = 1;
+  }
+  if (g->uvs) {
+    upload_attribute(b->buffers[2], AttributeUv, g->uvs, g->vertex_count, 2);
+    b->has_uv = 1;
+  }
+  if (g->colors) {
+    upload_attribute(b->buffers[3], AttributeColor, g->colors, g->vertex_count, 3);
+    b->has_color = 1;
+  }
+  if (g->index_count) {
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->buffers[4]);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                 (GLsizeiptr)(g->index_count * sizeof *g->indices), g->indices,
+                 GL_STATIC_DRAW);
+    b->indexed = 1;
+    b->count = (GLsizei)g->index_count;
+  } else {
+    b->count = (GLsizei)g->vertex_count;
+  }
+  glBindVertexArray(0);
+
+  b->last_used = r->frame;
+  b->next = r->geometries;
+  r->geometries = b;
+  return b;
+}
+
+static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
+  AppImage image = *source;
+  if (!app_load_image(&image)) {
+    return 0;
+  }
+  int dynamic = image.resource < 0;
+  for (Texture *t = r->textures; t; t = t->next) {
+    if (t->srgb == srgb &&
+        (dynamic ? t->resource == image.resource : t->bytes == image.bytes)) {
+      t->last_used = r->frame;
+      return t->name;
+    }
+  }
+
+  int width = 0, height = 0;
+  unsigned char *rgba = r->decode(&image, &width, &height);
+  app_image_result(&image, rgba != NULL);
+  if (!rgba) {
+    if (dynamic) {
+      return 0;
+    }
+    fail("cannot decode a texture image");
+  }
+
+  size_t row = (size_t)width * 4;
+  unsigned char *flipped = malloc(row * (size_t)height);
+  if (!flipped) {
+    fail("out of memory");
+  }
+  for (int y = 0; y < height; y++) {
+    memcpy(flipped + (size_t)y * row, rgba + (size_t)(height - 1 - y) * row, row);
+  }
+  free(rgba);
+
+  Texture *t = calloc(1, sizeof *t);
+  if (!t) {
+    fail("out of memory");
+  }
+  t->bytes = image.bytes;
+  t->resource = image.resource;
+  t->srgb = srgb;
+  glGenTextures(1, &t->name);
+  glBindTexture(GL_TEXTURE_2D, t->name);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, width, height, 0,
+               GL_RGBA, GL_UNSIGNED_BYTE, flipped);
+  free(flipped);
+  glGenerateMipmap(GL_TEXTURE_2D);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+  t->last_used = r->frame;
+  t->next = r->textures;
+  r->textures = t;
+  return t->name;
+}
+
+static void prune(ThreeRenderer *r) {
+  for (GeometryBuffer **at = &r->geometries; *at;) {
+    GeometryBuffer *b = *at;
+    if (r->frame - b->last_used > CACHE_FRAMES) {
+      *at = b->next;
+      glDeleteBuffers(5, b->buffers);
+      glDeleteVertexArrays(1, &b->array);
+      free(b);
+    } else {
+      at = &b->next;
+    }
+  }
+  for (Texture **at = &r->textures; *at;) {
+    Texture *t = *at;
+    if (r->frame - t->last_used > CACHE_FRAMES) {
+      *at = t->next;
+      glDeleteTextures(1, &t->name);
+      free(t);
+    } else {
+      at = &t->next;
+    }
+  }
+  for (ShaderProgram **at = &r->shaders; *at;) {
+    ShaderProgram *p = *at;
+    if (r->frame - p->last_used > CACHE_FRAMES) {
+      *at = p->next;
+      glDeleteProgram(p->program);
+      free(p);
+    } else {
+      at = &p->next;
+    }
+  }
+}
+
+static void multiply(float out[16], const float a[16], const float b[16]) {
+  float result[16];
+  for (int column = 0; column < 4; column++) {
+    for (int row = 0; row < 4; row++) {
+      float sum = 0;
+      for (int k = 0; k < 4; k++) {
+        sum += a[k * 4 + row] * b[column * 4 + k];
+      }
+      result[column * 4 + row] = sum;
+    }
+  }
+  memcpy(out, result, sizeof result);
+}
+
+/* Inverse transpose of the upper 3x3, as three.js Matrix3.getNormalMatrix. */
+static void normal_matrix(float out[9], const float m[16]) {
+  float a = m[0], b = m[1], c = m[2];
+  float d = m[4], e = m[5], f = m[6];
+  float g = m[8], h = m[9], i = m[10];
+  float co0 = e * i - f * h, co1 = f * g - d * i, co2 = d * h - e * g;
+  float determinant = a * co0 + b * co1 + c * co2;
+  if (determinant == 0) {
+    memset(out, 0, 9 * sizeof *out);
+    return;
+  }
+  float inverse = 1 / determinant;
+  out[0] = co0 * inverse;
+  out[1] = (c * h - b * i) * inverse;
+  out[2] = (b * f - c * e) * inverse;
+  out[3] = co1 * inverse;
+  out[4] = (a * i - c * g) * inverse;
+  out[5] = (c * d - a * f) * inverse;
+  out[6] = co2 * inverse;
+  out[7] = (b * g - a * h) * inverse;
+  out[8] = (a * e - b * d) * inverse;
+
+  float transposed[9] = {out[0], out[3], out[6], out[1], out[4],
+                         out[7], out[2], out[5], out[8]};
+  memcpy(out, transposed, sizeof transposed);
+}
+
+static float determinant3(const float m[16]) {
+  return m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) +
+         m[8] * (m[1] * m[6] - m[2] * m[5]);
+}
+
+static int compare_opaque(const void *left, const void *right) {
+  const Item *a = left, *b = right;
+  if (a->draw->render_order != b->draw->render_order) {
+    return a->draw->render_order < b->draw->render_order ? -1 : 1;
+  }
+  if (a->depth != b->depth) {
+    return a->depth < b->depth ? -1 : 1;
+  }
+  return a->order < b->order ? -1 : a->order > b->order;
+}
+
+static int compare_transparent(const void *left, const void *right) {
+  const Item *a = left, *b = right;
+  if (a->draw->render_order != b->draw->render_order) {
+    return a->draw->render_order < b->draw->render_order ? -1 : 1;
+  }
+  if (a->depth != b->depth) {
+    return a->depth > b->depth ? -1 : 1;
+  }
+  return a->order < b->order ? -1 : a->order > b->order;
+}
+
+static void apply_state(const Scene3dMaterial *m, const float world[16]) {
+  if (m->side == Scene3dDoubleSide) {
+    glDisable(GL_CULL_FACE);
+  } else {
+    glEnable(GL_CULL_FACE);
+    glCullFace(m->side == Scene3dBackSide ? GL_FRONT : GL_BACK);
+  }
+  glFrontFace(determinant3(world) < 0 ? GL_CW : GL_CCW);
+
+  if (m->depth_test) {
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+  } else {
+    glDisable(GL_DEPTH_TEST);
+  }
+  glDepthMask(m->depth_write ? GL_TRUE : GL_FALSE);
+
+  if (m->blending == Scene3dNoBlending ||
+      (m->blending == Scene3dNormalBlending && !m->transparent)) {
+    glDisable(GL_BLEND);
+  } else if (m->blending == Scene3dAdditiveBlending) {
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+  } else {
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
+                        GL_ONE_MINUS_SRC_ALPHA);
+  }
+}
+
+static void set_matrices(const MatrixUniforms *u, const Scene3d *scene,
+                         const float world[16], int view_space_normals) {
+  float model_view[16], normal[9];
+  multiply(model_view, scene->view, world);
+  normal_matrix(normal, view_space_normals ? model_view : world);
+  glUniformMatrix4fv(u->model, 1, GL_FALSE, world);
+  glUniformMatrix4fv(u->view, 1, GL_FALSE, scene->view);
+  glUniformMatrix4fv(u->projection, 1, GL_FALSE, scene->projection);
+  glUniformMatrix4fv(u->model_view, 1, GL_FALSE, model_view);
+  glUniformMatrix3fv(u->normal, 1, GL_FALSE, normal);
+  glUniform3fv(u->camera, 1, scene->camera_position);
+  glUniform1i(u->orthographic, scene->orthographic);
+}
+
+static void set_lights(const StandardProgram *p, const Scene3d *scene) {
+  int kinds[MAX_LIGHTS];
+  float colors[MAX_LIGHTS * 3], grounds[MAX_LIGHTS * 3], positions[MAX_LIGHTS * 3],
+      directions[MAX_LIGHTS * 3], params[MAX_LIGHTS * 4];
+  int count = 0;
+  float ambient[3] = {0, 0, 0};
+  int has_ambient = 0;
+
+  for (size_t i = 0; i < scene->light_count; i++) {
+    const Scene3dLight *light = &scene->lights[i];
+    if (light->kind == Scene3dLightAmbient) {
+      for (int c = 0; c < 3; c++) {
+        ambient[c] += light->color[c] * light->intensity;
+      }
+      has_ambient = 1;
+      continue;
+    }
+    if (count == MAX_LIGHTS - 1) {
+      fail("a scene supports at most 15 non-ambient lights");
+    }
+    kinds[count] = light->kind;
+    for (int c = 0; c < 3; c++) {
+      colors[count * 3 + c] = light->color[c] * light->intensity;
+      grounds[count * 3 + c] = light->ground[c] * light->intensity;
+      positions[count * 3 + c] = light->position[c];
+      directions[count * 3 + c] = light->direction[c];
+    }
+    params[count * 4] = light->distance;
+    params[count * 4 + 1] = light->decay;
+    params[count * 4 + 2] = light->cone_cos;
+    params[count * 4 + 3] = light->penumbra_cos;
+    count++;
+  }
+  if (has_ambient) {
+    kinds[count] = Scene3dLightAmbient;
+    memcpy(colors + count * 3, ambient, sizeof ambient);
+    memset(grounds + count * 3, 0, 3 * sizeof *grounds);
+    memset(positions + count * 3, 0, 3 * sizeof *positions);
+    memset(directions + count * 3, 0, 3 * sizeof *directions);
+    memset(params + count * 4, 0, 4 * sizeof *params);
+    count++;
+  }
+
+  glUniform1i(p->light_count, count);
+  if (count) {
+    glUniform1iv(p->light_kind, count, kinds);
+    glUniform3fv(p->light_color, count, colors);
+    glUniform3fv(p->light_ground, count, grounds);
+    glUniform3fv(p->light_position, count, positions);
+    glUniform3fv(p->light_direction, count, directions);
+    glUniform4fv(p->light_params, count, params);
+  }
+}
+
+static void draw_standard(ThreeRenderer *r, const Scene3d *scene,
+                          const Scene3dDraw *d) {
+  const StandardProgram *p = &r->standard;
+  const Scene3dMaterial *m = d->material;
+  glUseProgram(p->program);
+  set_matrices(&p->matrices, scene, d->world, 0);
+  set_lights(p, scene);
+
+  int kind = m->kind == Scene3dMaterialLambert    ? 1
+             : m->kind == Scene3dMaterialStandard ? 2
+                                                  : 0;
+  float emissive[3];
+  for (int i = 0; i < 3; i++) {
+    emissive[i] = m->emissive[i] * m->emissive_intensity;
+  }
+  glUniform1i(p->material_kind, kind);
+  glUniform3fv(p->diffuse, 1, m->color);
+  glUniform1f(p->opacity, m->opacity);
+  glUniform3fv(p->emissive, 1, emissive);
+  glUniform1f(p->roughness, m->roughness);
+  glUniform1f(p->metalness, m->metalness);
+  glUniform1f(p->alpha_test, m->alpha_test);
+  glUniform1i(p->vertex_colors, m->vertex_colors);
+  glUniform1i(p->tone_mapped, m->tone_mapped && scene->tone_mapping);
+  glUniform1i(p->output_srgb, scene->output_srgb);
+
+  int fog = m->fog && scene->has_fog;
+  glUniform1i(p->use_fog, fog);
+  if (fog) {
+    float color[4] = {scene->fog_color[0], scene->fog_color[1], scene->fog_color[2], 1};
+    if (scene->output_srgb) {
+      for (int i = 0; i < 3; i++) {
+        float c = color[i];
+        color[i] = c <= 0.0031308f ? c * 12.92f : powf(c, 0.41666f) * 1.055f - 0.055f;
+      }
+    }
+    glUniform3fv(p->fog_color, 1, color);
+    glUniform1f(p->fog_near, scene->fog_near);
+    glUniform1f(p->fog_far, scene->fog_far);
+  }
+  float view_direction[3] = {scene->camera_world[8], scene->camera_world[9],
+                             scene->camera_world[10]};
+  glUniform3fv(p->view_direction, 1, view_direction);
+
+  GLuint map = m->has_map ? texture(r, &m->map, scene->output_srgb) : 0;
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, map);
+  glUniform1i(p->map, 0);
+  glUniform1i(p->has_map, map != 0);
+}
+
+static void set_shader_uniforms(ThreeRenderer *r, const ShaderProgram *s,
+                                const Scene3dMaterial *m) {
+  int unit = 0;
+  for (size_t i = 0; i < m->uniform_count; i++) {
+    const Scene3dUniform *u = &m->uniforms[i];
+    GLint location = glGetUniformLocation(s->program, u->name);
+    if (location < 0) {
+      continue;
+    }
+    if (u->type == Scene3dUniformTexture) {
+      GLuint name = texture(r, &u->image, 0);
+      glActiveTexture(GL_TEXTURE0 + unit);
+      glBindTexture(GL_TEXTURE_2D, name);
+      glUniform1i(location, unit++);
+      continue;
+    }
+
+    GLint size = 0;
+    GLenum type = 0;
+    GLuint index = GL_INVALID_INDEX;
+    const GLchar *names[] = {u->name};
+    glGetUniformIndices(s->program, 1, names, &index);
+    if (index == GL_INVALID_INDEX) {
+      continue;
+    }
+    char ignored[8];
+    glGetActiveUniform(s->program, index, sizeof ignored, NULL, &size, &type, ignored);
+    int expected = type == GL_FLOAT_VEC2   ? 2
+                   : type == GL_FLOAT_VEC3 ? 3
+                   : type == GL_FLOAT_VEC4 ? 4
+                   : type == GL_FLOAT_MAT3 ? 9
+                   : type == GL_FLOAT_MAT4 ? 16
+                                           : 1;
+    if (expected != u->count) {
+      fprintf(stderr, "three: uniform %s needs %d numbers, got %d\n", u->name, expected,
+              u->count);
+      exit(1);
+    }
+    switch (type) {
+    case GL_FLOAT:
+      glUniform1f(location, u->values[0]);
+      break;
+    case GL_INT:
+    case GL_BOOL:
+      glUniform1i(location, (GLint)u->values[0]);
+      break;
+    case GL_FLOAT_VEC2:
+      glUniform2fv(location, 1, u->values);
+      break;
+    case GL_FLOAT_VEC3:
+      glUniform3fv(location, 1, u->values);
+      break;
+    case GL_FLOAT_VEC4:
+      glUniform4fv(location, 1, u->values);
+      break;
+    case GL_FLOAT_MAT3:
+      glUniformMatrix3fv(location, 1, GL_FALSE, u->values);
+      break;
+    case GL_FLOAT_MAT4:
+      glUniformMatrix4fv(location, 1, GL_FALSE, u->values);
+      break;
+    default:
+      fprintf(stderr, "three: uniform %s has an unsupported GLSL type\n", u->name);
+      exit(1);
+    }
+  }
+}
+
+static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d) {
+  const Scene3dMaterial *m = d->material;
+  GeometryBuffer *g = geometry_buffer(r, d->geometry);
+  apply_state(m, d->world);
+
+  if (m->kind == Scene3dMaterialShader || m->kind == Scene3dMaterialRawShader) {
+    ShaderProgram *s = shader_program(r, m);
+    glUseProgram(s->program);
+    set_matrices(&s->matrices, scene, d->world, 1);
+    glUniform1i(s->tone_mapping, m->tone_mapped && scene->tone_mapping);
+    glUniform1i(s->output_srgb, scene->output_srgb);
+    set_shader_uniforms(r, s, m);
+  } else {
+    draw_standard(r, scene, d);
+  }
+
+  glBindVertexArray(g->array);
+  if (!g->has_normal) {
+    glVertexAttrib3f(AttributeNormal, 0, 0, 1);
+  }
+  if (!g->has_uv) {
+    glVertexAttrib2f(AttributeUv, 0, 0);
+  }
+  if (!g->has_color) {
+    glVertexAttrib3f(AttributeColor, 1, 1, 1);
+  }
+  if (g->indexed) {
+    glDrawElements(GL_TRIANGLES, g->count, GL_UNSIGNED_INT, NULL);
+  } else {
+    glDrawArrays(GL_TRIANGLES, 0, g->count);
+  }
+  glBindVertexArray(0);
+}
+
+void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
+  r->frame++;
+  glDepthMask(GL_TRUE);
+  if (scene->has_background) {
+    float color[4] = {scene->background[0], scene->background[1], scene->background[2],
+                      1};
+    if (scene->output_srgb) {
+      for (int i = 0; i < 3; i++) {
+        float c = color[i];
+        color[i] = c <= 0.0031308f ? c * 12.92f : powf(c, 0.41666f) * 1.055f - 0.055f;
+      }
+    }
+    glClearColor(color[0], color[1], color[2], 1);
+  } else {
+    glClearColor(0, 0, 0, 0);
+  }
+  glClearDepthf(1);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+  Item *opaque = calloc(scene->draw_count ? scene->draw_count : 1, sizeof *opaque);
+  Item *transparent =
+      calloc(scene->draw_count ? scene->draw_count : 1, sizeof *transparent);
+  if (!opaque || !transparent) {
+    fail("out of memory");
+  }
+  float view_projection[16];
+  multiply(view_projection, scene->projection, scene->view);
+  size_t opaque_count = 0, transparent_count = 0;
+  for (size_t i = 0; i < scene->draw_count; i++) {
+    const Scene3dDraw *d = &scene->draws[i];
+    const float *w = d->world;
+    const float *m = view_projection;
+    float x = w[12], y = w[13], z = w[14];
+    float clip_z = m[2] * x + m[6] * y + m[10] * z + m[14];
+    float clip_w = m[3] * x + m[7] * y + m[11] * z + m[15];
+    Item item = {d, clip_w != 0 ? clip_z / clip_w : clip_z, i};
+    if (d->material->transparent) {
+      transparent[transparent_count++] = item;
+    } else {
+      opaque[opaque_count++] = item;
+    }
+  }
+  qsort(opaque, opaque_count, sizeof *opaque, compare_opaque);
+  qsort(transparent, transparent_count, sizeof *transparent, compare_transparent);
+
+  for (size_t i = 0; i < opaque_count; i++) {
+    draw_item(r, scene, opaque[i].draw);
+  }
+  for (size_t i = 0; i < transparent_count; i++) {
+    draw_item(r, scene, transparent[i].draw);
+  }
+  free(opaque);
+  free(transparent);
+
+  glUseProgram(0);
+  glDepthMask(GL_TRUE);
+  glDisable(GL_BLEND);
+  prune(r);
+}
+
+void three_renderer_destroy(ThreeRenderer *r) {
+  if (!r) {
+    return;
+  }
+  r->frame += CACHE_FRAMES + 1;
+  for (GeometryBuffer *b = r->geometries; b; b = b->next) {
+    b->last_used = 0;
+  }
+  for (Texture *t = r->textures; t; t = t->next) {
+    t->last_used = 0;
+  }
+  for (ShaderProgram *p = r->shaders; p; p = p->next) {
+    p->last_used = 0;
+  }
+  prune(r);
+  glDeleteProgram(r->standard.program);
+  free(r);
+}
