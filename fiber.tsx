@@ -1,4 +1,5 @@
 import type { Element } from "ziran";
+import type { ClickEvent, PointerEvent, WheelEvent } from "ziran/ui";
 
 /*
  * react-three-fiber for Tao. Children use the same lowercase three.js
@@ -27,12 +28,24 @@ export interface CameraProps {
   near?: number;
   far?: number;
   zoom?: number;
+  /** PerspectiveCamera.view: a window into a larger frame, as setViewOffset. */
+  view?: {
+    fullWidth: number;
+    fullHeight: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    height: number;
+  };
 }
 
 export interface CanvasProps {
   children?: unknown;
-  /** Default camera settings; position defaults to [0, 0, 5]. */
-  camera?: CameraProps;
+  /**
+   * Default camera settings; position defaults to [0, 0, 5]. Pass a function
+   * when the settings read signals, so updates move the camera.
+   */
+  camera?: CameraProps | (() => CameraProps);
   /** Use an orthographic default camera sized to the canvas in pixels. */
   orthographic?: boolean;
   /** Disable ACES Filmic tone mapping. */
@@ -41,9 +54,17 @@ export interface CanvasProps {
   linear?: boolean;
   id?: string;
   className?: string;
-  style?: string;
+  style?: string | (() => string);
   /** Monotonic milliseconds for animation, like useFrame. */
   onFrame?: (time: number) => boolean | void;
+  /** Canvas events after 3D objects had their turn, as on the R3F wrapper. */
+  onClick?: (event: ClickEvent) => boolean | void;
+  onPointerDown?: (event: PointerEvent) => void;
+  onPointerMove?: (event: PointerEvent) => boolean | void;
+  onPointerUp?: (event: PointerEvent) => void;
+  onPointerCancel?: (event: PointerEvent) => void;
+  onPointerLeave?: (event: PointerEvent) => boolean | void;
+  onWheel?: (event: WheelEvent) => boolean | void;
 }
 
 export function Canvas(props: CanvasProps): Element {
@@ -51,12 +72,19 @@ export function Canvas(props: CanvasProps): Element {
     <threeCanvas
       id={props.id}
       className={props.className}
-      style={props.style}
-      camera={props.camera}
+      style={typeof props.style === "function" ? props.style() : props.style}
+      camera={typeof props.camera === "function" ? props.camera() : props.camera}
       orthographic={props.orthographic}
       flat={props.flat}
       linear={props.linear}
       onFrame={props.onFrame}
+      onClick={props.onClick}
+      onPointerDown={props.onPointerDown}
+      onPointerMove={props.onPointerMove}
+      onPointerUp={props.onPointerUp}
+      onPointerCancel={props.onPointerCancel}
+      onPointerLeave={props.onPointerLeave}
+      onWheel={props.onWheel}
     >
       {props.children}
     </threeCanvas>

@@ -87,8 +87,11 @@ with the chunk name.
 ## Canvas
 
 `Canvas` accepts `camera` (`position`, `rotation`, `lookAt`, `fov`, `near`,
-`far`, `zoom`), `orthographic`, `flat`, `linear`, `style`, `className`, `id`
-and `onFrame`. Like react-three-fiber, the default camera sits at `[0, 0, 5]`,
+`far`, `zoom` and three.js `view` offsets as set by `setViewOffset`),
+`orthographic`, `flat`, `linear`, `style`, `className`, `id`, `onFrame` and
+canvas pointer, click and wheel handlers. Tao passes component props once, so
+give `camera` and `style` as functions when they read signals:
+`camera={() => ({ position: [eye.value, 1, 5] })}`. Like react-three-fiber, the default camera sits at `[0, 0, 5]`,
 looks at the origin and uses a 75 degree field of view. Colors are managed in
 linear sRGB, output is sRGB-encoded and ACES Filmic tone mapping is on unless
 the canvas is `flat`; `linear` turns color management off. Image `map`
