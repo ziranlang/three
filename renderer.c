@@ -35,7 +35,7 @@ typedef struct Texture {
 } Texture;
 
 typedef struct {
-  GLint model, view, projection, model_view, normal, camera, orthographic;
+  GLint model, view, projection, model_view, normal, camera, orthographic, viewport;
 } MatrixUniforms;
 
 typedef struct ShaderProgram {
@@ -64,6 +64,7 @@ struct ThreeRenderer {
   Texture *textures;
   ShaderProgram *shaders;
   unsigned frame;
+  int viewport[4];
 };
 
 typedef struct {
@@ -334,9 +335,84 @@ static const char *const shader_fragment_functions =
     "  return threeOutputSRGB ? sRGBTransferOETF(value) : value;\n"
     "}\n";
 
+/* GLES guarantees four subpixel bits. Use that grid on every driver so
+ * silhouettes do not depend on a host's additional raster precision. The
+ * wrapper also covers application vertex shaders and leaves scene/pick data
+ * unchanged. */
+static const char *const vertex_main =
+    "\n#undef main\n"
+    "uniform highp vec2 ziranThreeViewport;\n"
+    "void main() {\n"
+    "  ziranThreeVertexMain();\n"
+    "  if (gl_Position.w != 0.0) {\n"
+    "    highp vec2 p = (gl_Position.xy / gl_Position.w * 0.5 + 0.5) * "
+    "ziranThreeViewport;\n"
+    "    p = floor(p * 16.0 + 0.5) / 16.0;\n"
+    "    gl_Position.xy = (p / ziranThreeViewport * 2.0 - 1.0) * gl_Position.w;\n"
+    "  }\n"
+    "}\n";
+
+/* Keep #version first, including in RawShaderMaterial sources. */
+static const char *version_source(const char *source) {
+  const char *p = source;
+  for (;;) {
+    p += strspn(p, " \t\r\n");
+    if (!strncmp(p, "//", 2)) {
+      p = strchr(p, '\n');
+      if (!p) {
+        return source;
+      }
+    } else if (!strncmp(p, "/*", 2)) {
+      p = strstr(p + 2, "*/");
+      if (!p) {
+        return source;
+      }
+      p += 2;
+    } else {
+      break;
+    }
+  }
+  return !strncmp(p, "#version", 8) ? p : source;
+}
+
 static GLuint compile(GLenum type, const char *const *parts, GLsizei count) {
   GLuint shader = glCreateShader(type);
-  glShaderSource(shader, count, parts, NULL);
+  /* WebGL requires #version on the first line, even when comments precede it. */
+  const char *first = version_source(parts[0]);
+  const char **source = malloc((size_t)(count + 3) * sizeof *source);
+  if (!source) {
+    fail("cannot allocate the shared shader source");
+  }
+  if (type == GL_VERTEX_SHADER) {
+    const char *end = first;
+    if (!strncmp(first, "#version", 8)) {
+      end = strchr(first, '\n');
+      end = end ? end + 1 : first + strlen(first);
+    }
+    size_t length = (size_t)(end - first);
+    char *version = malloc(length + 1);
+    if (!version) {
+      fail("cannot allocate the shared vertex shader wrapper");
+    }
+    memcpy(version, first, length);
+    version[length] = 0;
+    source[0] = version;
+    source[1] = "\n#define main ziranThreeVertexMain\n";
+    source[2] = end;
+    for (GLsizei i = 1; i < count; i++) {
+      source[i + 2] = parts[i];
+    }
+    source[count + 2] = vertex_main;
+    glShaderSource(shader, count + 3, source, NULL);
+    free(version);
+  } else {
+    source[0] = first;
+    for (GLsizei i = 1; i < count; i++) {
+      source[i] = parts[i];
+    }
+    glShaderSource(shader, count, source, NULL);
+  }
+  free(source);
   glCompileShader(shader);
   GLint ok = 0;
   glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -380,6 +456,7 @@ static void matrix_uniforms(MatrixUniforms *m, GLuint program) {
   m->normal = glGetUniformLocation(program, "normalMatrix");
   m->camera = glGetUniformLocation(program, "cameraPosition");
   m->orthographic = glGetUniformLocation(program, "isOrthographic");
+  m->viewport = glGetUniformLocation(program, "ziranThreeViewport");
 }
 
 static void create_standard(StandardProgram *p) {
@@ -801,8 +878,10 @@ static void apply_state(const Scene3dMaterial *m, const float world[16]) {
   }
 }
 
-static void set_matrices(const MatrixUniforms *u, const Scene3d *scene,
-                         const float world[16], int view_space_normals) {
+static void set_matrices(const ThreeRenderer *r, const MatrixUniforms *u,
+                         const Scene3d *scene, const float world[16],
+                         int view_space_normals) {
+  glUniform2f(u->viewport, r->viewport[2], r->viewport[3]);
   float model_view[16], normal[9];
   multiply(model_view, scene->view, world);
   normal_matrix(normal, view_space_normals ? model_view : world);
@@ -874,7 +953,7 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene,
   const StandardProgram *p = &r->standard;
   const Scene3dMaterial *m = d->material;
   glUseProgram(p->program);
-  set_matrices(&p->matrices, scene, d->world, 0);
+  set_matrices(r, &p->matrices, scene, d->world, 0);
   set_lights(p, scene);
 
   int kind = m->kind == Scene3dMaterialLambert    ? 1
@@ -996,7 +1075,7 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
   if (m->kind == Scene3dMaterialShader || m->kind == Scene3dMaterialRawShader) {
     ShaderProgram *s = shader_program(r, m);
     glUseProgram(s->program);
-    set_matrices(&s->matrices, scene, d->world, 1);
+    set_matrices(r, &s->matrices, scene, d->world, 1);
     glUniform1i(s->tone_mapping, m->tone_mapped && scene->tone_mapping);
     glUniform1i(s->output_srgb, scene->output_srgb);
     set_shader_uniforms(r, s, m);
@@ -1024,6 +1103,8 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
 
 void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   r->frame++;
+  glGetIntegerv(GL_VIEWPORT, r->viewport);
+  glDisable(GL_DITHER);
   glDepthMask(GL_TRUE);
   if (scene->has_background) {
     float color[4] = {scene->background[0], scene->background[1], scene->background[2],

@@ -1,0 +1,586 @@
+/* WebGL is a host for the shared C scene, geometry, picking and GLES renderer.
+ */
+#include "../ui/native.h"
+#include "bundle_internal.h"
+#include "platform.h"
+#include "zx/scene3d_values.h"
+#include "surface.h"
+#include "png.h"
+#include "zx/events.h"
+#include <emscripten/html5.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+
+typedef struct WebTexture {
+  int id, width, height;
+  unsigned char *rgba;
+  unsigned used;
+  struct WebTexture *next;
+} WebTexture;
+
+typedef struct {
+  ZxRuntime *runtime;
+  Bundle *bundle;
+  ZxValue props[BUNDLE_MAX_NODE];
+  ZxValue *evaluations;
+  size_t evaluation_count, evaluation_capacity;
+  unsigned char hover[BUNDLE_MAX_NODE];
+  int capture;
+  char *capture_id;
+  char *selector;
+  EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
+  ThreeSurface *surface;
+  WebTexture *textures;
+  unsigned generation;
+  int closed;
+} WebThree;
+
+static WebThree *drawing;
+static const char *const pointer_events[] = {"onPointerDown",  "onPointerMove",
+                                             "onPointerUp",    "onPointerCancel",
+                                             "onPointerEnter", "onPointerLeave"};
+
+void bundle_fatal(const char *format, ...) {
+  char message[512];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(message, sizeof message, format, args);
+  va_end(args);
+  zx_error("three: %s", message);
+}
+
+static ZxValue get(WebThree *web, ZxValue object, const char *key) {
+  return zx_get(web->runtime, object, zx_utf8(web->runtime, key));
+}
+
+static ZxValue evaluate(void *host, ZxValue value) {
+  WebThree *web = host;
+  if (value.type != ZX_FUNCTION) {
+    return value;
+  }
+  for (size_t i = 0; i < web->evaluation_count; i += 2) {
+    if (web->evaluations[i].heap == value.heap) {
+      return web->evaluations[i + 1];
+    }
+  }
+  ZxValue result = zx_call(web->runtime, value, NULL, 0);
+  if (web->evaluation_count + 2 > web->evaluation_capacity) {
+    size_t capacity = web->evaluation_capacity ? web->evaluation_capacity * 2 : 64;
+    ZxValue *values = realloc(web->evaluations, capacity * sizeof *values);
+    if (!values) {
+      zx_error("cannot allocate Three property evaluations");
+    }
+    web->evaluations = values;
+    web->evaluation_capacity = capacity;
+  }
+  web->evaluations[web->evaluation_count++] = value;
+  web->evaluations[web->evaluation_count++] = result;
+  return result;
+}
+
+static WebTexture *texture(WebThree *web, int id) {
+  for (WebTexture *image = web->textures; image; image = image->next) {
+    if (image->id == id) {
+      return image;
+    }
+  }
+  WebTexture *image = calloc(1, sizeof *image);
+  if (!image) {
+    zx_error("cannot allocate Three texture");
+  }
+  image->id = id;
+  image->next = web->textures;
+  web->textures = image;
+  return image;
+}
+
+static int load_texture(void *host, int handle, const unsigned char **bytes,
+                        size_t *length, const char **mime, int *edge) {
+  WebTexture *image = texture(host, -handle);
+  *bytes = image->rgba;
+  *length = (size_t)image->width * image->height * 4;
+  *mime = "image/rgba";
+  *edge = 0;
+  return image->rgba != NULL;
+}
+
+static int image_value(void *host, ZxValue value, AppImage *out) {
+  WebThree *web = host;
+  ZxValue reference = get(web, value, "__ziranResource");
+  ZxValue handle = get(web, value, "__ziranImage");
+  int dynamic = handle.type == ZX_NUMBER;
+  ZxValue id = dynamic ? handle : reference;
+  if (id.type != ZX_NUMBER || id.number < (dynamic ? 1 : 0) || id.number > 2147483647 ||
+      floor(id.number) != id.number) {
+    return 0;
+  }
+  int resource = dynamic ? -(int)id.number : (int)id.number;
+  WebTexture *image = texture(web, resource);
+  image->used = web->generation;
+  *out = (AppImage){.resource = resource, .load = load_texture, .source = web};
+  return 1;
+}
+
+static unsigned char *decode_image(const AppImage *source, int *width, int *height) {
+  WebTexture *image = texture(drawing, source->resource);
+  if (!image->rgba) {
+    return NULL;
+  }
+  size_t size = (size_t)image->width * image->height * 4;
+  unsigned char *rgba = malloc(size);
+  if (!rgba) {
+    zx_error("cannot allocate Three texture pixels");
+  }
+  memcpy(rgba, image->rgba, size);
+  *width = image->width;
+  *height = image->height;
+  return rgba;
+}
+
+static void clear_nodes(WebThree *web) {
+  if (!web->bundle) {
+    return;
+  }
+  for (int i = 0; i < web->bundle->nnode; i++) {
+    scene3d_dispose(web->bundle->node[i].scene3d);
+    web->bundle->node[i].scene3d = NULL;
+    web->props[i] = zx_void();
+  }
+  web->bundle->nnode = 0;
+  web->evaluation_count = 0;
+}
+
+static void close_web(WebThree *web) {
+  if (web->closed) {
+    return;
+  }
+  web->closed = 1;
+  clear_nodes(web);
+  if (web->context) {
+    emscripten_webgl_make_context_current(web->context);
+    three_surface_destroy(web->surface);
+    emscripten_webgl_destroy_context(web->context);
+  }
+  while (web->textures) {
+    WebTexture *image = web->textures;
+    web->textures = image->next;
+    free(image->rgba);
+    free(image);
+  }
+  free(web->evaluations);
+  free(web->bundle);
+  free(web->selector);
+  free(web->capture_id);
+  web->bundle = NULL;
+}
+
+static void finalize(void *data) {
+  WebThree *web = data;
+  close_web(web);
+  free(web);
+}
+
+static void trace(void *data, void (*mark)(ZxValue)) {
+  WebThree *web = data;
+  if (web->closed) {
+    return;
+  }
+  for (int i = 0; i < web->bundle->nnode; i++) {
+    mark(web->props[i]);
+  }
+  for (size_t i = 0; i < web->evaluation_count; i++) {
+    mark(web->evaluations[i]);
+  }
+}
+
+static const ZxClass web_class = {"Three WebGL surface", finalize, trace};
+
+static WebThree *context(const ZxValue *args, size_t count) {
+  WebThree *web = zx_check_userdata(args, count, 0, &web_class, "Three WebGL host");
+  if (web->closed) {
+    zx_error("Three WebGL surface is closed");
+  }
+  if (emscripten_is_webgl_context_lost(web->context)) {
+    zx_error("Three WebGL 2 context was lost");
+  }
+  if (emscripten_webgl_make_context_current(web->context) !=
+      EMSCRIPTEN_RESULT_SUCCESS) {
+    zx_error("cannot make the Three WebGL 2 context current");
+  }
+  return web;
+}
+
+static UI_NATIVE(create) {
+  UI_SCOPE;
+  if (count != 1 || args[0].type != ZX_STRING) {
+    zx_error("Three surface needs a canvas selector");
+  }
+  WebThree *web = calloc(1, sizeof *web);
+  if (!web) {
+    zx_error("cannot allocate Three WebGL surface");
+  }
+  web->runtime = r;
+  web->bundle = calloc(1, sizeof *web->bundle);
+  web->selector = zx_to_utf8(r, args[0]);
+  web->capture = -1;
+  if (!web->bundle) {
+    finalize(web);
+    zx_error("cannot allocate Three scene");
+  }
+  EmscriptenWebGLContextAttributes attributes;
+  emscripten_webgl_init_context_attributes(&attributes);
+  attributes.majorVersion = 2;
+  attributes.minorVersion = 0;
+  attributes.alpha = EM_TRUE;
+  attributes.premultipliedAlpha = EM_TRUE;
+  attributes.antialias = EM_FALSE;
+  attributes.preserveDrawingBuffer = EM_TRUE;
+  web->context = emscripten_webgl_create_context(web->selector, &attributes);
+  if (web->context <= 0) {
+    web->context = 0;
+    finalize(web);
+    zx_error("Three requires WebGL 2; it is unavailable");
+  }
+  emscripten_webgl_make_context_current(web->context);
+  web->surface = three_surface_create(decode_image);
+  UI_RETURN(zx_userdata(r, &web_class, web, zx_void()));
+}
+
+static void build(WebThree *web, ZxValue value, int parent, int depth) {
+  if (depth > BUNDLE_MAX_DEPTH) {
+    zx_error("Three element nesting is too deep");
+  }
+  value = evaluate(web, value);
+  if (value.type == ZX_VOID || value.type == ZX_NULL || value.type == ZX_BOOLEAN) {
+    return;
+  }
+  if (value.type == ZX_ARRAY) {
+    for (size_t i = 0; i < value.heap->length; i++) {
+      build(web, value.heap->items[i], parent, depth);
+    }
+    return;
+  }
+  if (value.type != ZX_OBJECT) {
+    zx_error("Three children must be three elements");
+  }
+  ZxValue props = get(web, value, "props"), name = get(web, value, "tag");
+  if (props.type != ZX_OBJECT || name.type != ZX_STRING) {
+    zx_error("invalid Three element");
+  }
+  ZxValue when = get(web, props, "when");
+  if (when.type != ZX_VOID && !zx_truth(evaluate(web, when))) {
+    return;
+  }
+  Bundle *bundle = web->bundle;
+  if (bundle->nnode >= BUNDLE_MAX_NODE) {
+    zx_error("too many UI elements");
+  }
+  int at = bundle->nnode++;
+  Node *node = &bundle->node[at];
+  memset(node, 0, sizeof *node);
+  node->parent = parent;
+  web->props[at] = props;
+  node->event = get(web, props, "onClick").type == ZX_FUNCTION ? 0 : 0xffff;
+  node->context_event =
+      get(web, props, "onContextMenu").type == ZX_FUNCTION ? 0 : 0xffff;
+  node->wheel_event = get(web, props, "onWheel").type == ZX_FUNCTION ? 0 : 0xffff;
+  for (int i = 0; i < 6; i++) {
+    node->pointer_event[i] =
+        get(web, props, pointer_events[i]).type == ZX_FUNCTION ? 0 : 0xffff;
+  }
+  char *tag = zx_to_utf8(web->runtime, name);
+  ZxScene3dValues values = {web->runtime, web, evaluate, image_value};
+  node->scene3d = zx_scene3d_properties(&values, tag, props);
+  free(tag);
+  if (!node->scene3d || (parent < 0 && !scene3d_is_root(node->scene3d))) {
+    zx_error("Three children must be three elements inside threeCanvas");
+  }
+  if (parent >= 0) {
+    Node *owner = &bundle->node[parent];
+    if (owner->nkids >= BUNDLE_MAX_KIDS) {
+      zx_error("too many child elements");
+    }
+    owner->kids[owner->nkids++] = at;
+  }
+  build(web, get(web, value, "children"), at, depth + 1);
+}
+
+static UI_NATIVE(update) {
+  UI_SCOPE;
+  WebThree *web = context(args, count);
+  if (count != 4 || args[2].type != ZX_NUMBER || args[3].type != ZX_NUMBER) {
+    zx_error("Three update needs an element, width and height");
+  }
+  int width = (int)args[2].number, height = (int)args[3].number;
+  if (width <= 0 || height <= 0 || width > 16384 || height > 16384) {
+    zx_error("invalid Three canvas size");
+  }
+  clear_nodes(web);
+  web->generation++;
+  build(web, args[1], -1, 0);
+  if (!web->bundle->nnode) {
+    zx_error("Three canvas is missing");
+  }
+  web->bundle->scene.nimage = web->bundle->scene.npaint = web->bundle->scene.nbutton =
+      0;
+  if (web->capture_id && *web->capture_id) {
+    web->capture = -1;
+    for (int i = 0; i < web->bundle->nnode; i++) {
+      ZxValue id = evaluate(web, get(web, web->props[i], "id"));
+      if (id.type == ZX_STRING) {
+        char *text = zx_to_utf8(r, id);
+        int matches = !strcmp(text, web->capture_id);
+        free(text);
+        if (matches) {
+          web->capture = i;
+          break;
+        }
+      }
+    }
+  } else if (web->capture >= web->bundle->nnode) {
+    web->capture = -1;
+  }
+  scene3d_layout(web->bundle, 0, 0, 0, width, height);
+  emscripten_set_canvas_element_size(web->selector, width, height);
+  ZxValue missing = zx_array(r, NULL, 0);
+  u_keep(s, missing);
+  for (WebTexture *image = web->textures; image; image = image->next) {
+    if (image->used == web->generation && !image->rgba) {
+      zx_set(r, missing, zx_number(missing.heap->length), zx_number(image->id));
+    }
+  }
+  UI_RETURN(missing);
+}
+
+static UI_NATIVE(set_texture) {
+  UI_SCOPE;
+  WebThree *web = context(args, count);
+  if (count != 5 || args[1].type != ZX_NUMBER || args[2].type != ZX_NUMBER ||
+      args[3].type != ZX_NUMBER || args[4].type != ZX_STRING) {
+    zx_error("invalid Three texture pixels");
+  }
+  int width = (int)args[2].number, height = (int)args[3].number;
+  if (width <= 0 || height <= 0 || width > 16384 || height > 16384 ||
+      (uint64_t)width * height > 16777216 ||
+      args[4].heap->length != (size_t)width * height * 4) {
+    zx_error("invalid Three texture dimensions");
+  }
+  WebTexture *image = texture(web, (int)args[1].number);
+  size_t size = (size_t)width * height * 4;
+  unsigned char *rgba = malloc(size);
+  if (!rgba) {
+    zx_error("cannot allocate Three texture pixels");
+  }
+  for (size_t i = 0; i < size; i++) {
+    uint16_t byte = args[4].heap->text[i];
+    if (byte > 255) {
+      free(rgba);
+      zx_error("invalid Three texture byte");
+    }
+    rgba[i] = (unsigned char)byte;
+  }
+  free(image->rgba);
+  image->rgba = rgba;
+  image->width = width;
+  image->height = height;
+  UI_RETURN(zx_void());
+}
+
+static UI_NATIVE(set_png) {
+  UI_SCOPE;
+  WebThree *web = context(args, count);
+  if (count != 3 || args[1].type != ZX_NUMBER || args[2].type != ZX_STRING) {
+    zx_error("invalid Three PNG texture");
+  }
+  size_t size = args[2].heap->length;
+  unsigned char *bytes = malloc(size ? size : 1);
+  if (!bytes) {
+    zx_error("cannot allocate Three PNG bytes");
+  }
+  for (size_t i = 0; i < size; i++) {
+    uint16_t byte = args[2].heap->text[i];
+    if (byte > 255) {
+      free(bytes);
+      zx_error("invalid Three PNG byte");
+    }
+    bytes[i] = (unsigned char)byte;
+  }
+  AppImage source = {.bytes = bytes, .length = size};
+  int width, height;
+  unsigned char *rgba = three_png_pixels(&source, &width, &height);
+  free(bytes);
+  if (!rgba) {
+    zx_error("cannot decode Three PNG texture");
+  }
+  WebTexture *image = texture(web, (int)args[1].number);
+  free(image->rgba);
+  image->rgba = rgba;
+  image->width = width;
+  image->height = height;
+  UI_RETURN(zx_void());
+}
+
+static UI_NATIVE(draw) {
+  UI_SCOPE;
+  WebThree *web = context(args, count);
+  if (!web->bundle->scene.nimage) {
+    zx_error("Three scene has not been updated");
+  }
+  drawing = web;
+  three_surface_draw(web->surface, web->bundle->scene.image[0].scene3d);
+  three_surface_present(web->surface);
+  drawing = NULL;
+  UI_RETURN(zx_void());
+}
+
+static int call(WebThree *web, int at, const char *name, ZxValue payload,
+                int *invoked) {
+  ZxValue handler = get(web, web->props[at], name);
+  if (handler.type != ZX_FUNCTION) {
+    return 0;
+  }
+  *invoked = 1;
+  return zx_truth(zx_event_call(web->runtime, handler, payload));
+}
+
+static int input_number(WebThree *web, ZxValue input, const char *key) {
+  ZxValue value = get(web, input, key);
+  return value.type == ZX_NUMBER ? (int)value.number : 0;
+}
+
+static ZxValue payload(WebThree *web, const char *name, ZxValue input) {
+  ZxRuntime *r = web->runtime;
+  int x = input_number(web, input, "clientX");
+  int y = input_number(web, input, "clientY");
+  unsigned modifiers = (zx_truth(get(web, input, "shiftKey")) ? PlatformShift : 0) |
+                       (zx_truth(get(web, input, "ctrlKey")) ? PlatformControl : 0) |
+                       (zx_truth(get(web, input, "altKey")) ? PlatformAlt : 0);
+  if (!strcmp(name, "onClick")) {
+    return zx_click_event(r, x, y, input_number(web, input, "detail"), modifiers);
+  }
+  if (!strcmp(name, "onWheel")) {
+    return zx_wheel_event(r, x, y, input_number(web, input, "pixels"), modifiers);
+  }
+  char *type = zx_to_utf8(r, get(web, input, "pointerType"));
+  ZxValue result = zx_pointer_event(r, x, y, !strcmp(name, "onContextMenu") ? 2 : 0,
+                                    modifiers, type);
+  free(type);
+  return result;
+}
+
+static int hover(WebThree *web, int hit, ZxValue event, int *invoked) {
+  if (web->capture >= 0) {
+    return 0;
+  }
+  unsigned char inside[BUNDLE_MAX_NODE] = {0};
+  for (int at = hit; at >= 0; at = web->bundle->node[at].parent) {
+    inside[at] = 1;
+  }
+  int handled = 0;
+  for (int at = web->bundle->nnode - 1; at >= 0; at--) {
+    if (web->hover[at] && !inside[at]) {
+      handled |= call(web, at, "onPointerLeave", event, invoked);
+    }
+  }
+  for (int at = 0; at < web->bundle->nnode; at++) {
+    if (inside[at] && !web->hover[at]) {
+      handled |= call(web, at, "onPointerEnter", event, invoked);
+    }
+  }
+  memcpy(web->hover, inside, sizeof inside);
+  return handled;
+}
+
+static UI_NATIVE(event) {
+  UI_SCOPE;
+  WebThree *web = context(args, count);
+  if (count != 5 || args[1].type != ZX_STRING || args[2].type != ZX_NUMBER ||
+      args[3].type != ZX_NUMBER || args[4].type != ZX_OBJECT) {
+    zx_error("invalid Three pointer event");
+  }
+  char *name = zx_to_utf8(r, args[1]);
+  ZxValue event = payload(web, name, args[4]);
+  u_keep(s, event);
+  int x = (int)args[2].number, y = (int)args[3].number, hit = -1;
+  Bundle *bundle = web->bundle;
+  if (strcmp(name, "onPointerLeave") && x >= 0 && y >= 0 && bundle->scene.nimage &&
+      x < bundle->scene.image[0].w && y < bundle->scene.image[0].h) {
+    for (int i = bundle->scene.nbutton - 1; i >= 0; i--) {
+      int at = bundle->scene.button[i].arg;
+      if (scene3d_hit(bundle, at, x, y)) {
+        hit = at;
+        break;
+      }
+    }
+    if (hit < 0 && bundle->nnode) {
+      hit = 0;
+    }
+  }
+  int invoked = 0, handled = 0;
+  if (!strcmp(name, "onPointerDown") || !strcmp(name, "onPointerMove") ||
+      !strcmp(name, "onPointerLeave")) {
+    handled |= hover(web, hit, event, &invoked);
+  }
+  if (!strcmp(name, "onPointerDown")) {
+    int at = hit, clickable = 0;
+    while (at > 0 && bundle->node[at].pointer_event[0] == 0xffff) {
+      clickable |= bundle->node[at].event != 0xffff;
+      at = bundle->node[at].parent;
+    }
+    /* A mesh that takes taps keeps its click instead of starting a canvas drag. */
+    if (at >= 0 && !(at == 0 && clickable) &&
+        bundle->node[at].pointer_event[0] != 0xffff) {
+      web->capture = at;
+      free(web->capture_id);
+      ZxValue id = evaluate(web, get(web, web->props[at], "id"));
+      web->capture_id = id.type == ZX_STRING ? zx_to_utf8(r, id) : NULL;
+      handled |= call(web, at, name, event, &invoked);
+    }
+  } else if (!strcmp(name, "onPointerUp") || !strcmp(name, "onPointerCancel")) {
+    if (web->capture >= 0 && web->capture < bundle->nnode) {
+      handled |= call(web, web->capture, name, event, &invoked);
+    }
+    web->capture = -1;
+    free(web->capture_id);
+    web->capture_id = NULL;
+    ZxValue type = get(web, event, "pointerType");
+    char *pointer_type = type.type == ZX_STRING ? zx_to_utf8(r, type) : NULL;
+    int touch = pointer_type && !strcmp(pointer_type, "touch");
+    free(pointer_type);
+    handled |= hover(web, touch || !strcmp(name, "onPointerCancel") ? -1 : hit, event,
+                     &invoked);
+  } else if (strcmp(name, "onPointerLeave")) {
+    int target =
+        !strcmp(name, "onPointerMove") && web->capture >= 0 ? web->capture : hit;
+    for (int at = target; at >= 0 && at < bundle->nnode; at = bundle->node[at].parent) {
+      int result = call(web, at, name, event, &invoked);
+      handled |= result;
+      if (result && (!strcmp(name, "onClick") || !strcmp(name, "onContextMenu") ||
+                     !strcmp(name, "onWheel"))) {
+        break;
+      }
+    }
+  }
+  free(name);
+  UI_RETURN(
+      zx_number((invoked ? 1 : 0) | (handled ? 2 : 0) | (web->capture >= 0 ? 4 : 0)));
+}
+
+static UI_NATIVE(dispose) {
+  UI_SCOPE;
+  WebThree *web = zx_check_userdata(args, count, 0, &web_class, "Three WebGL host");
+  close_web(web);
+  UI_RETURN(zx_void());
+}
+
+void zx_three_web_register(ZxRuntime *r, void *host) {
+  (void)host;
+  zx_register_native(r, "three.web.create", create);
+  zx_register_native(r, "three.web.update", update);
+  zx_register_native(r, "three.web.texture", set_texture);
+  zx_register_native(r, "three.web.png", set_png);
+  zx_register_native(r, "three.web.draw", draw);
+  zx_register_native(r, "three.web.event", event);
+  zx_register_native(r, "three.web.dispose", dispose);
+}

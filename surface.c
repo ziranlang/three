@@ -1,4 +1,5 @@
-/* Shared offscreen GLES frame, extracted from the X11 host. */
+/* Shared GLES 3/WebGL 2 frame with the same fixed 2x2 sample grid on every host, used
+ * by every Three host. */
 #include "surface.h"
 #include <GLES3/gl3.h>
 #include <stdio.h>
@@ -8,7 +9,7 @@ struct ThreeSurface {
   ThreeRenderer *renderer;
   GLuint sample_framebuffer, resolve_framebuffer;
   GLuint sample_color, sample_depth, resolve_color;
-  int width, height, samples;
+  int width, height;
   unsigned char *pixels;
   size_t pixel_capacity;
 };
@@ -24,9 +25,6 @@ ThreeSurface *three_surface_create(ThreeImageDecoder decode) {
     fail("cannot allocate the 3D surface");
   }
 
-  GLint samples = 0;
-  glGetIntegerv(GL_MAX_SAMPLES, &samples);
-  surface->samples = samples < 4 ? samples : 4;
   surface->renderer = three_renderer_create(decode);
   return surface;
 }
@@ -45,17 +43,15 @@ static void resize_framebuffers(ThreeSurface *surface, int width, int height) {
 
   GLint limit = 0;
   glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &limit);
-  if (width > limit || height > limit) {
+  if (width > limit / 2 || height > limit / 2) {
     fail("the 3D canvas exceeds the shared sampling surface limit");
   }
   glGenRenderbuffers(1, &surface->sample_color);
   glBindRenderbuffer(GL_RENDERBUFFER, surface->sample_color);
-  glRenderbufferStorageMultisample(GL_RENDERBUFFER, surface->samples, GL_RGBA8, width,
-                                   height);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width * 2, height * 2);
   glGenRenderbuffers(1, &surface->sample_depth);
   glBindRenderbuffer(GL_RENDERBUFFER, surface->sample_depth);
-  glRenderbufferStorageMultisample(GL_RENDERBUFFER, surface->samples,
-                                   GL_DEPTH_COMPONENT24, width, height);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width * 2, height * 2);
   glGenFramebuffers(1, &surface->sample_framebuffer);
   glBindFramebuffer(GL_FRAMEBUFFER, surface->sample_framebuffer);
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
@@ -101,12 +97,12 @@ void three_surface_draw(ThreeSurface *surface, const Scene3d *scene) {
   }
   resize_framebuffers(surface, width, height);
   glBindFramebuffer(GL_FRAMEBUFFER, surface->sample_framebuffer);
-  glViewport(0, 0, width, height);
+  glViewport(0, 0, width * 2, height * 2);
   three_renderer_draw(surface->renderer, scene);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->sample_framebuffer);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, surface->resolve_framebuffer);
-  glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT,
-                    GL_NEAREST);
+  glBlitFramebuffer(0, 0, width * 2, height * 2, 0, 0, width, height,
+                    GL_COLOR_BUFFER_BIT, GL_LINEAR);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->resolve_framebuffer);
 }
 

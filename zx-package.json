@@ -15,9 +15,13 @@
     "include": [
       "renderer.c",
       "renderer.h",
-      "x11.c",
       "surface.c",
-      "surface.h"
+      "surface.h",
+      "x11.c",
+      "android.c",
+      "web.c",
+      "png.c",
+      "png.h"
     ],
     "native": "native.json"
   }

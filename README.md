@@ -121,8 +121,23 @@ the rendered matrices.
 
 ## Platforms
 
-Linux renders with OpenGL ES 3.0 through a surfaceless EGL context into a
-multisampled offscreen framebuffer and composites the result into the window.
-It uses the GPU render node when available and Mesa's software rasterizer
-otherwise. The browser (WebGL2) and Android (OpenGL ES 3.0) renderers are
-not implemented yet.
+Linux and Android render with OpenGL ES 3.0; browsers use WebGL 2. All three
+hosts use the same C scene parser, camera transforms, geometry, materials,
+picking and GLES renderer. The TypeScript entry only constructs the C canvas.
+The browser frontend supplies DOM events, image resources and presentation;
+Android composites the C frame through its Canvas host. A missing GLES 3 or
+WebGL 2 context fails explicitly.
+
+The shared surface uses a fixed 2 by 2 sampling grid and resolves it to the
+canvas size. Vertex output, including application vertex shaders, uses a
+1/16 sample-pixel grid so a driver's additional subpixel precision does not
+change edge coverage. This affects rasterization only; geometry and picking
+retain their original precision. Fragment coordinates and derivatives use
+the sampling surface's dimensions. The maximum canvas dimension is half
+the driver's maximum renderbuffer dimension.
+
+PNG textures use libpng's simplified RGBA decoder on every host, including
+its treatment of 16-bit PNG color. Other image formats use the host's decoder.
+Linux uses a surfaceless EGL context and composites the frame into the X11
+window. Android uses an offscreen EGL context; browser canvases require
+WebGL 2. Both native hosts read back premultiplied RGBA for composition.
