@@ -1,6 +1,6 @@
 # Three
 
-3D scenes for Tao applications, written with the element vocabulary of
+3D scenes for Ziran applications, written with the element vocabulary of
 [react-three-fiber](https://r3f.docs.pmnd.rs/). Scenes are ordinary TSX, so
 code written for `@react-three/fiber` needs only small changes: arrays instead
 of `Vector3`/`Color` instances, imported images instead of loaded textures,

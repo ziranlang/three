@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "ziran/three",
-  "description": "react-three-fiber style 3D scenes for portable ZX applications.",
+  "description": "3D scenes written like react-three-fiber.",
   "entries": {
     "fiber": {
       "source": "fiber.tsx",
