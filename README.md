@@ -1,6 +1,6 @@
 # Three
 
-3D scenes for Ziran applications, written with the element vocabulary of
+3D scenes, written with the element vocabulary of
 [react-three-fiber](https://r3f.docs.pmnd.rs/). Scenes are ordinary TSX, so
 code written for `@react-three/fiber` needs only small changes: arrays instead
 of `Vector3`/`Color` instances, imported images instead of loaded textures,
@@ -94,7 +94,7 @@ until a UI refresh, and event handlers retain their callback identity.
 `Canvas` accepts `camera` (`position`, `rotation`, `lookAt`, `fov`, `near`,
 `far`, `zoom` and three.js `view` offsets as set by `setViewOffset`),
 `orthographic`, `flat`, `linear`, `style`, `className`, `id`, `onFrame` and
-canvas pointer, click and wheel handlers. Tao passes component props once, so
+canvas pointer, click and wheel handlers. Ziran passes component props once, so
 give `camera` and `style` as functions when they read signals:
 `camera={() => ({ position: [eye.value, 1, 5] })}`. Like react-three-fiber, the default camera sits at `[0, 0, 5]`,
 looks at the origin and uses a 75 degree field of view. Colors are managed in
@@ -111,7 +111,7 @@ the rendered matrices.
 
 ## Differences from react-three-fiber
 
-- Tao has no hooks or refs. Components run once; read signals inside JSX
+- Ziran has no hooks or refs. Components run once; read signals inside JSX
   props (`rotation={[0, time.value, 0]}`) so updates rebuild the scene.
   `onFrame` on `Canvas` replaces `useFrame`.
 - Imported PNG/WebP resources replace `useTexture`/`TextureLoader`.

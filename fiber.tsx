@@ -3,7 +3,7 @@ import type { Element } from "ziran";
 import type { ClickEvent, PointerEvent, WheelEvent } from "ziran";
 
 /*
- * react-three-fiber for Tao. Children use the same lowercase three.js
+ * react-three-fiber for Ziran. Children use the same lowercase three.js
  * elements as @react-three/fiber: mesh, group, planeGeometry,
  * meshStandardMaterial, ambientLight, perspectiveCamera and so on. Arrays
  * replace Vector3/Color instances, imported images replace loaded textures,
