@@ -1,6 +1,6 @@
 /*
  * X11 painter for threeCanvas. Rendering uses a surfaceless EGL OpenGL ES 3.0
- * context with a multisampled offscreen framebuffer; the resolved pixels are
+ * context with a shared sampled offscreen framebuffer; the resolved pixels are
  * composited into the window frame with XRender, honouring the paint clip.
  */
 #include <EGL/egl.h>
@@ -12,17 +12,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "renderer.h"
-#include "../../src/platform/x11/images.h"
-#include "../../src/platform/x11/scene3d.h"
+#include "platform/x11/images.h"
+#include "platform/x11/scene3d.h"
+#include "surface.h"
 
 typedef struct {
   EGLDisplay display;
   EGLContext context;
-  ThreeRenderer *renderer;
-  GLuint multisample_framebuffer, resolve_framebuffer;
-  GLuint multisample_color, multisample_depth, resolve_color;
-  int width, height, samples;
+  ThreeSurface *surface;
   unsigned char *pixels;
   size_t pixel_capacity;
   XImage *image;
@@ -35,7 +32,7 @@ typedef struct {
 
 static X11Three three;
 
-static _Noreturn void fail(const char *message) {
+static void fail(const char *message) {
   fprintf(stderr, "three: %s\n", message);
   exit(1);
 }
@@ -85,54 +82,7 @@ static void start(void) {
     fail("EGL surfaceless contexts are unavailable");
   }
 
-  GLint samples = 0;
-  glGetIntegerv(GL_MAX_SAMPLES, &samples);
-  three.samples = samples < 4 ? samples : 4;
-  three.renderer = three_renderer_create(x11_image_pixels);
-}
-
-static void resize_framebuffers(int width, int height) {
-  if (width == three.width && height == three.height) {
-    return;
-  }
-  if (three.multisample_framebuffer) {
-    glDeleteFramebuffers(1, &three.multisample_framebuffer);
-    glDeleteFramebuffers(1, &three.resolve_framebuffer);
-    GLuint renderbuffers[] = {three.multisample_color, three.multisample_depth,
-                              three.resolve_color};
-    glDeleteRenderbuffers(3, renderbuffers);
-  }
-
-  glGenRenderbuffers(1, &three.multisample_color);
-  glBindRenderbuffer(GL_RENDERBUFFER, three.multisample_color);
-  glRenderbufferStorageMultisample(GL_RENDERBUFFER, three.samples, GL_RGBA8, width,
-                                   height);
-  glGenRenderbuffers(1, &three.multisample_depth);
-  glBindRenderbuffer(GL_RENDERBUFFER, three.multisample_depth);
-  glRenderbufferStorageMultisample(GL_RENDERBUFFER, three.samples, GL_DEPTH_COMPONENT24,
-                                   width, height);
-  glGenFramebuffers(1, &three.multisample_framebuffer);
-  glBindFramebuffer(GL_FRAMEBUFFER, three.multisample_framebuffer);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
-                            three.multisample_color);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
-                            three.multisample_depth);
-  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-    fail("the multisampled 3D framebuffer is incomplete");
-  }
-
-  glGenRenderbuffers(1, &three.resolve_color);
-  glBindRenderbuffer(GL_RENDERBUFFER, three.resolve_color);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
-  glGenFramebuffers(1, &three.resolve_framebuffer);
-  glBindFramebuffer(GL_FRAMEBUFFER, three.resolve_framebuffer);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
-                            three.resolve_color);
-  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-    fail("the 3D resolve framebuffer is incomplete");
-  }
-  three.width = width;
-  three.height = height;
+  three.surface = three_surface_create(x11_image_pixels);
 }
 
 static void prepare_pixmap(Display *display, Drawable target, int width, int height) {
@@ -170,30 +120,18 @@ static void draw(Display *display, Drawable target, const AppImage *source,
     start();
   }
   eglMakeCurrent(three.display, EGL_NO_SURFACE, EGL_NO_SURFACE, three.context);
-  resize_framebuffers(width, height);
-
-  glBindFramebuffer(GL_FRAMEBUFFER, three.multisample_framebuffer);
-  glViewport(0, 0, width, height);
-  three_renderer_draw(three.renderer, scene);
-
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, three.multisample_framebuffer);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, three.resolve_framebuffer);
-  glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT,
-                    GL_NEAREST);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, three.resolve_framebuffer);
-
+  three_surface_draw(three.surface, scene);
+  const unsigned char *rgba = three_surface_pixels(three.surface);
   size_t size = (size_t)width * height * 4;
   if (size > three.pixel_capacity) {
-    unsigned char *pixels = realloc(three.pixels, size * 2);
+    unsigned char *pixels = realloc(three.pixels, size);
     if (!pixels) {
       fail("out of memory");
     }
     three.pixels = pixels;
-    three.pixel_capacity = size * 2;
+    three.pixel_capacity = size;
   }
-  unsigned char *rgba = three.pixels, *argb = three.pixels + size;
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+  unsigned char *argb = three.pixels;
 
   /* GL rows start at the bottom; blending keeps colors premultiplied. */
   for (int y = 0; y < height; y++) {

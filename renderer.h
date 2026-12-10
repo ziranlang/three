@@ -9,7 +9,7 @@
  * opaque/transparent ordering, face culling and blending rules.
  */
 
-#include "../../src/ui/scene3d.h"
+#include "ui/scene3d.h"
 
 /* Decodes an image to tightly packed, top-down, unpremultiplied RGBA bytes. */
 typedef unsigned char *(*ThreeImageDecoder)(const AppImage *image, int *width,

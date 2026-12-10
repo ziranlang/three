@@ -15,7 +15,9 @@
     "include": [
       "renderer.c",
       "renderer.h",
-      "x11.c"
+      "x11.c",
+      "surface.c",
+      "surface.h"
     ],
     "native": "native.json"
   }
