@@ -1,3 +1,4 @@
+import { native } from "ziran";
 import type { Element } from "ziran";
 import type { ClickEvent, PointerEvent, WheelEvent } from "ziran";
 
@@ -67,26 +68,4 @@ export interface CanvasProps {
   onWheel?: (event: WheelEvent) => boolean | void;
 }
 
-export function Canvas(props: CanvasProps): Element {
-  return (
-    <threeCanvas
-      id={props.id}
-      className={props.className}
-      style={typeof props.style === "function" ? props.style() : props.style}
-      camera={typeof props.camera === "function" ? props.camera() : props.camera}
-      orthographic={props.orthographic}
-      flat={props.flat}
-      linear={props.linear}
-      onFrame={props.onFrame}
-      onClick={props.onClick}
-      onPointerDown={props.onPointerDown}
-      onPointerMove={props.onPointerMove}
-      onPointerUp={props.onPointerUp}
-      onPointerCancel={props.onPointerCancel}
-      onPointerLeave={props.onPointerLeave}
-      onWheel={props.onWheel}
-    >
-      {props.children}
-    </threeCanvas>
-  );
-}
+export const Canvas: (props: CanvasProps) => Element = native("three.Canvas");

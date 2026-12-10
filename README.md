@@ -86,6 +86,11 @@ with the chunk name.
 
 ## Canvas
 
+`Canvas` uses the shared `three.Canvas` C native. `fiber.tsx` supplies its
+TypeScript types and constants; Lua calls the same constructor through
+`require("three.fiber").Canvas`. Camera and style readers remain deferred
+until a UI refresh, and event handlers retain their callback identity.
+
 `Canvas` accepts `camera` (`position`, `rotation`, `lookAt`, `fov`, `near`,
 `far`, `zoom` and three.js `view` offsets as set by `setViewOffset`),
 `orthographic`, `flat`, `linear`, `style`, `className`, `id`, `onFrame` and
