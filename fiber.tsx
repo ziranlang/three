@@ -1,5 +1,5 @@
 import type { Element } from "ziran";
-import type { ClickEvent, PointerEvent, WheelEvent } from "ziran/ui";
+import type { ClickEvent, PointerEvent, WheelEvent } from "ziran";
 
 /*
  * react-three-fiber for Tao. Children use the same lowercase three.js
