@@ -9,7 +9,7 @@
     }
   },
   "dependencies": {
-    "ziran/ui": "fad7c3bdefa7e095f6cbc405b0c69dea900bef67"
+    "ziran/ui": "7be586beb4c3d38a758a016ddd6e3876361c5aab"
   },
   "hosts": {
     "include": [
