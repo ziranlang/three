@@ -119,6 +119,32 @@ the rendered matrices.
   post-processing, instancing and drei helpers are not available yet.
   Unsupported elements and properties fail with their name.
 
+## Skinned glTF and VRM models
+
+Pass an embedded model resource, byte string, or byte array to `SkinnedModel`
+inside `Canvas`. Import an embedded binary model as a `.bin` resource or open
+the model by path with `ziran/assets`. A pose callback can read signals and
+return XYZW quaternion deltas keyed by the VRM humanoid bone names. Each delta
+rotates the bone in its rest-local axes. An omitted bone stays in its rest
+rotation. Use `position`, `rotation`, and `scale` to place the complete model.
+
+```tsx
+import { Canvas, SkinnedModel } from "ziran/three/fiber";
+import model from "./figure.bin";
+
+<Canvas style="height: 320px" camera={{ position: [0, 1, 4], lookAt: [0, 1, 0] }}>
+  <ambientLight intensity={1} />
+  <SkinnedModel bytes={model} pose={() => ({ head: [0, 0.259, 0, 0.966] })} />
+</Canvas>;
+```
+
+The shared renderer updates a floating-point joint palette and applies the
+four vertex influences to positions and normals in the vertex shader. It draws
+the selected scene with base-color factors, embedded PNG base textures, and
+opaque, masked, or blended materials. This interface supports skeletal poses.
+Morph expressions, VRM-specific materials, and picking against deformed meshes
+are outside its current scope.
+
 ## Platforms
 
 Linux and Android render with OpenGL ES 3.0; browsers use WebGL 2. All three

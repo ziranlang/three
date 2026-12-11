@@ -9,12 +9,14 @@
     }
   },
   "dependencies": {
+    "ziran/gltf": "4ed62c2c1cd5cccc3850e340bb167856be2a8fe5",
     "ziran/ui": "4d5b3cd11971b0e00d1c96f2c6bdc9bddc7bcdad"
   },
   "hosts": {
     "include": [
       "renderer.c",
       "renderer.h",
+      "model.h",
       "surface.c",
       "surface.h",
       "x11.c",

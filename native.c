@@ -1,5 +1,7 @@
 #include "../ui/native.h"
 
+ZxValue zx_three_skinned_model(ZxRuntime *, ZxValue, const ZxValue *, size_t);
+
 enum {
   CANVAS_ID,
   CANVAS_CLASS,
@@ -53,4 +55,5 @@ static UI_NATIVE(canvas) {
 void zx_three_components_register(ZxRuntime *r, void *host) {
   (void)host;
   zx_register_native(r, "three.Canvas", canvas);
+  zx_register_native(r, "three.SkinnedModel", zx_three_skinned_model);
 }

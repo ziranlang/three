@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "model.h"
 
 #include <GLES3/gl3.h>
 #include <math.h>
@@ -15,11 +16,15 @@ enum {
   AttributeNormal,
   AttributeUv,
   AttributeColor,
+  AttributeSkinJoints,
+  AttributeSkinWeights,
+  GeometryBufferCount,
 };
 
 typedef struct GeometryBuffer {
   uint64_t key;
-  GLuint array, buffers[5];
+  GLuint array, buffers[GeometryBufferCount + 1];
+  int skin_resource;
   GLsizei count;
   int indexed, has_normal, has_uv, has_color;
   unsigned last_used;
@@ -55,6 +60,7 @@ typedef struct {
       fog_near, fog_far, view_direction;
   GLint light_count, light_kind, light_color, light_ground, light_position,
       light_direction, light_params;
+  GLint skin_enabled, skin_palette, model_alpha;
 } StandardProgram;
 
 struct ThreeRenderer {
@@ -65,6 +71,9 @@ struct ThreeRenderer {
   ShaderProgram *shaders;
   unsigned frame;
   int viewport[4];
+  GLuint palette;
+  int palette_resource;
+  float palette_revision;
 };
 
 typedef struct {
@@ -72,6 +81,13 @@ typedef struct {
   float depth;
   size_t order;
 } Item;
+
+typedef struct {
+  const AppImage *vertices, *palette, *map;
+  const float *node_matrix, *color;
+  float revision, alpha_cutoff;
+  int unlit, alpha, vertex_colors;
+} ModelMaterial;
 
 static _Noreturn void fail(const char *message) {
   fprintf(stderr, "three: %s\n", message);
@@ -114,15 +130,38 @@ static const char *const standard_vertex =
     "in vec3 normal;\n"
     "in vec2 uv;\n"
     "in vec3 color;\n"
+    "layout(location = 4) in highp uvec4 skinJoints;\n"
+    "layout(location = 5) in vec4 skinWeights;\n"
+    "uniform bool skinEnabled;\n"
+    "uniform highp sampler2D skinPalette;\n"
     "out vec3 vWorldPosition;\n"
     "out vec3 vNormal;\n"
     "out vec2 vUv;\n"
     "out vec3 vColor;\n"
     "out float vFogDepth;\n"
+    "mat4 jointMatrix(uint joint) {\n"
+    "  int row = int(joint);\n"
+    "  return mat4(texelFetch(skinPalette, ivec2(0, row), 0),\n"
+    "              texelFetch(skinPalette, ivec2(1, row), 0),\n"
+    "              texelFetch(skinPalette, ivec2(2, row), 0),\n"
+    "              texelFetch(skinPalette, ivec2(3, row), 0));\n"
+    "}\n"
     "void main() {\n"
-    "  vec4 world = modelMatrix * vec4(position, 1.0);\n"
+    "  vec4 local = vec4(position, 1.0);\n"
+    "  vec3 localNormal = normal;\n"
+    "  if (skinEnabled) {\n"
+    "    mat4 skin = jointMatrix(skinJoints.x) * skinWeights.x +\n"
+    "                jointMatrix(skinJoints.y) * skinWeights.y +\n"
+    "                jointMatrix(skinJoints.z) * skinWeights.z +\n"
+    "                jointMatrix(skinJoints.w) * skinWeights.w;\n"
+    "    local = skin * local;\n"
+    "    mat3 linear = mat3(skin);\n"
+    "    localNormal = abs(determinant(linear)) > 1e-10\n"
+    "        ? transpose(inverse(linear)) * normal : linear * normal;\n"
+    "  }\n"
+    "  vec4 world = modelMatrix * local;\n"
     "  vWorldPosition = world.xyz;\n"
-    "  vNormal = normalMatrix * normal;\n"
+    "  vNormal = normalMatrix * localNormal;\n"
     "  vUv = uv;\n"
     "  vColor = color;\n"
     "  vec4 viewPosition = viewMatrix * world;\n"
@@ -143,6 +182,7 @@ static const char *const standard_fragment_head =
     "uniform float roughness;\n"
     "uniform float metalness;\n"
     "uniform float alphaTest;\n"
+    "uniform int modelAlpha;\n"
     "uniform bool hasMap;\n"
     "uniform sampler2D map;\n"
     "uniform bool useVertexColors;\n"
@@ -216,6 +256,9 @@ static const char *const standard_fragment_body =
     "  }\n"
     "  if (alphaTest > 0.0 && diffuseColor.a < alphaTest) {\n"
     "    discard;\n"
+    "  }\n"
+    "  if (modelAlpha == 1 || modelAlpha == 2) {\n"
+    "    diffuseColor.a = 1.0;\n"
     "  }\n"
     "  vec3 outgoing = diffuseColor.rgb;\n"
     "  if (materialKind != 0) {\n"
@@ -474,6 +517,9 @@ static void create_standard(StandardProgram *p) {
   p->roughness = glGetUniformLocation(program, "roughness");
   p->metalness = glGetUniformLocation(program, "metalness");
   p->alpha_test = glGetUniformLocation(program, "alphaTest");
+  p->model_alpha = glGetUniformLocation(program, "modelAlpha");
+  p->skin_enabled = glGetUniformLocation(program, "skinEnabled");
+  p->skin_palette = glGetUniformLocation(program, "skinPalette");
   p->has_map = glGetUniformLocation(program, "hasMap");
   p->map = glGetUniformLocation(program, "map");
   p->vertex_colors = glGetUniformLocation(program, "useVertexColors");
@@ -638,9 +684,21 @@ static void upload_attribute(GLuint buffer, GLuint location, const float *data,
   glVertexAttribPointer(location, size, GL_FLOAT, GL_FALSE, 0, NULL);
 }
 
-static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *g) {
+static const unsigned char *model_buffer(const AppImage *source, const char *mime,
+                                         size_t *size) {
+  AppImage image = *source;
+  if (!app_load_image(&image) || !image.mime || strcmp(image.mime, mime)) {
+    fail("invalid glTF skin buffer");
+  }
+  *size = image.length;
+  return image.bytes;
+}
+
+static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *g,
+                                       const AppImage *skin) {
+  int skin_resource = skin ? skin->resource : 0;
   for (GeometryBuffer *b = r->geometries; b; b = b->next) {
-    if (b->key == g->key) {
+    if (b->key == g->key && b->skin_resource == skin_resource) {
       b->last_used = r->frame;
       return b;
     }
@@ -650,8 +708,9 @@ static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *
     fail("out of memory");
   }
   b->key = g->key;
+  b->skin_resource = skin_resource;
   glGenVertexArrays(1, &b->array);
-  glGenBuffers(5, b->buffers);
+  glGenBuffers(GeometryBufferCount + 1, b->buffers);
   glBindVertexArray(b->array);
 
   upload_attribute(b->buffers[0], AttributePosition, g->positions, g->vertex_count, 3);
@@ -667,8 +726,25 @@ static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *
     upload_attribute(b->buffers[3], AttributeColor, g->colors, g->vertex_count, 3);
     b->has_color = 1;
   }
+  if (skin) {
+    size_t size;
+    const unsigned char *data = model_buffer(skin, THREE_MODEL_VERTICES, &size);
+    if (size % sizeof(ThreeSkinVertex) ||
+        size / sizeof(ThreeSkinVertex) != g->vertex_count) {
+      fail("glTF skin attributes do not match the mesh");
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, b->buffers[AttributeSkinJoints]);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)size, data, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(AttributeSkinJoints);
+    glVertexAttribIPointer(AttributeSkinJoints, 4, GL_UNSIGNED_SHORT,
+                           sizeof(ThreeSkinVertex), NULL);
+    glEnableVertexAttribArray(AttributeSkinWeights);
+    glVertexAttribPointer(AttributeSkinWeights, 4, GL_FLOAT, GL_FALSE,
+                          sizeof(ThreeSkinVertex),
+                          (const void *)offsetof(ThreeSkinVertex, weights));
+  }
   if (g->index_count) {
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->buffers[4]);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->buffers[GeometryBufferCount]);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER,
                  (GLsizeiptr)(g->index_count * sizeof *g->indices), g->indices,
                  GL_STATIC_DRAW);
@@ -744,12 +820,87 @@ static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
   return t->name;
 }
 
+static ModelMaterial model_material(const Scene3dMaterial *material) {
+  ModelMaterial model = {0};
+  if (material->kind != Scene3dMaterialShader ||
+      strcmp(material->vertex_shader, THREE_MODEL_MATERIAL)) {
+    return model;
+  }
+  for (size_t index = 0; index < material->uniform_count; index++) {
+    const Scene3dUniform *u = &material->uniforms[index];
+    if (u->type == Scene3dUniformTexture) {
+      if (!strcmp(u->name, "jointAttributes")) {
+        model.vertices = &u->image;
+      } else if (!strcmp(u->name, "jointPalette")) {
+        model.palette = &u->image;
+      } else if (!strcmp(u->name, "baseTexture")) {
+        model.map = &u->image;
+      }
+    } else if (u->count == 16 && !strcmp(u->name, "nodeMatrix")) {
+      model.node_matrix = u->values;
+    } else if (u->count == 4 && !strcmp(u->name, "baseColor")) {
+      model.color = u->values;
+    } else if (u->count == 1) {
+      if (!strcmp(u->name, "poseRevision")) {
+        model.revision = u->values[0];
+      } else if (!strcmp(u->name, "unlit")) {
+        model.unlit = u->values[0] != 0;
+      } else if (!strcmp(u->name, "vertexColors")) {
+        model.vertex_colors = u->values[0] != 0;
+      } else if (!strcmp(u->name, "alphaCutoff")) {
+        model.alpha_cutoff = u->values[0];
+      } else if (!strcmp(u->name, "alphaMode")) {
+        for (int mode = 1; mode <= 3; mode++) {
+          if (u->values[0] == (float)mode) {
+            model.alpha = mode;
+          }
+        }
+      }
+    }
+  }
+  if (!model.color || !model.alpha || (!!model.vertices != !!model.palette) ||
+      (!model.node_matrix && !model.palette)) {
+    fail("invalid glTF model material");
+  }
+  return model;
+}
+
+static void use_skin_palette(ThreeRenderer *r, const ModelMaterial *model) {
+  glActiveTexture(GL_TEXTURE1);
+  if (!r->palette) {
+    glGenTextures(1, &r->palette);
+    glBindTexture(GL_TEXTURE_2D, r->palette);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, 1, 0, GL_RGBA, GL_FLOAT, identity);
+  } else {
+    glBindTexture(GL_TEXTURE_2D, r->palette);
+  }
+  if (model->palette && (model->palette->resource != r->palette_resource ||
+                         model->revision != r->palette_revision)) {
+    size_t size;
+    const unsigned char *data =
+        model_buffer(model->palette, THREE_MODEL_PALETTE, &size);
+    size_t row = sizeof(float[16]);
+    if (!size || size % row || size / row > 1024) {
+      fail("invalid glTF joint palette size");
+    }
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, (GLsizei)(size / row), 0, GL_RGBA,
+                 GL_FLOAT, data);
+    r->palette_resource = model->palette->resource;
+    r->palette_revision = model->revision;
+  }
+}
+
 static void prune(ThreeRenderer *r) {
   for (GeometryBuffer **at = &r->geometries; *at;) {
     GeometryBuffer *b = *at;
     if (r->frame - b->last_used > CACHE_FRAMES) {
       *at = b->next;
-      glDeleteBuffers(5, b->buffers);
+      glDeleteBuffers(GeometryBufferCount + 1, b->buffers);
       glDeleteVertexArrays(1, &b->array);
       free(b);
     } else {
@@ -948,12 +1099,12 @@ static void set_lights(const StandardProgram *p, const Scene3d *scene) {
   }
 }
 
-static void draw_standard(ThreeRenderer *r, const Scene3d *scene,
-                          const Scene3dDraw *d) {
+static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d,
+                          const ModelMaterial *model, const float world[16]) {
   const StandardProgram *p = &r->standard;
   const Scene3dMaterial *m = d->material;
   glUseProgram(p->program);
-  set_matrices(r, &p->matrices, scene, d->world, 0);
+  set_matrices(r, &p->matrices, scene, world, 0);
   set_lights(p, scene);
 
   int kind = m->kind == Scene3dMaterialLambert    ? 1
@@ -963,14 +1114,15 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene,
   for (int i = 0; i < 3; i++) {
     emissive[i] = m->emissive[i] * m->emissive_intensity;
   }
-  glUniform1i(p->material_kind, kind);
-  glUniform3fv(p->diffuse, 1, m->color);
-  glUniform1f(p->opacity, m->opacity);
+  glUniform1i(p->material_kind, model->color ? !model->unlit : kind);
+  glUniform3fv(p->diffuse, 1, model->color ? model->color : m->color);
+  glUniform1f(p->opacity, model->color ? model->color[3] : m->opacity);
   glUniform3fv(p->emissive, 1, emissive);
   glUniform1f(p->roughness, m->roughness);
   glUniform1f(p->metalness, m->metalness);
-  glUniform1f(p->alpha_test, m->alpha_test);
-  glUniform1i(p->vertex_colors, m->vertex_colors);
+  glUniform1f(p->alpha_test, model->alpha == 2 ? model->alpha_cutoff : m->alpha_test);
+  glUniform1i(p->model_alpha, model->alpha);
+  glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
   glUniform1i(p->tone_mapped, m->tone_mapped && scene->tone_mapping);
   glUniform1i(p->output_srgb, scene->output_srgb);
 
@@ -992,8 +1144,15 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene,
                              scene->camera_world[10]};
   glUniform3fv(p->view_direction, 1, view_direction);
 
-  GLuint map = m->has_map ? texture(r, &m->map, scene->output_srgb) : 0;
+  use_skin_palette(r, model);
+  glUniform1i(p->skin_enabled, model->palette != NULL);
+  glUniform1i(p->skin_palette, 1);
   glActiveTexture(GL_TEXTURE0);
+  const AppImage *map_image = model->color ? model->map : m->has_map ? &m->map : NULL;
+  GLuint map = map_image ? texture(r, map_image, scene->output_srgb) : 0;
+  if (model->map && !map) {
+    fail("cannot decode glTF base texture");
+  }
   glBindTexture(GL_TEXTURE_2D, map);
   glUniform1i(p->map, 0);
   glUniform1i(p->has_map, map != 0);
@@ -1069,10 +1228,18 @@ static void set_shader_uniforms(ThreeRenderer *r, const ShaderProgram *s,
 
 static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d) {
   const Scene3dMaterial *m = d->material;
-  GeometryBuffer *g = geometry_buffer(r, d->geometry);
-  apply_state(m, d->world);
+  ModelMaterial model = model_material(m);
+  GeometryBuffer *g = geometry_buffer(r, d->geometry, model.vertices);
+  float transformed[16];
+  const float *world = d->world;
+  if (model.node_matrix) {
+    multiply(transformed, d->world, model.node_matrix);
+    world = transformed;
+  }
+  apply_state(m, world);
 
-  if (m->kind == Scene3dMaterialShader || m->kind == Scene3dMaterialRawShader) {
+  if (!model.color &&
+      (m->kind == Scene3dMaterialShader || m->kind == Scene3dMaterialRawShader)) {
     ShaderProgram *s = shader_program(r, m);
     glUseProgram(s->program);
     set_matrices(r, &s->matrices, scene, d->world, 1);
@@ -1080,10 +1247,14 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
     glUniform1i(s->output_srgb, scene->output_srgb);
     set_shader_uniforms(r, s, m);
   } else {
-    draw_standard(r, scene, d);
+    draw_standard(r, scene, d, &model, world);
   }
 
   glBindVertexArray(g->array);
+  if (!model.vertices && (model.color || (m->kind != Scene3dMaterialShader &&
+                                          m->kind != Scene3dMaterialRawShader))) {
+    glVertexAttribI4ui(AttributeSkinJoints, 0, 0, 0, 0);
+  }
   if (!g->has_normal) {
     glVertexAttrib3f(AttributeNormal, 0, 0, 1);
   }
@@ -1179,5 +1350,6 @@ void three_renderer_destroy(ThreeRenderer *r) {
   }
   prune(r);
   glDeleteProgram(r->standard.program);
+  glDeleteTextures(1, &r->palette);
   free(r);
 }

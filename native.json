@@ -1,6 +1,8 @@
 {
   "register": "zx_three_components_register",
   "sources": [
-    "native.c"
-  ]
+    "native.c",
+    "model.c"
+  ],
+  "dependencies": ["gltf"]
 }

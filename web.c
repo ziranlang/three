@@ -5,6 +5,7 @@
 #include "platform.h"
 #include "zx/scene3d_values.h"
 #include "surface.h"
+#include "model.h"
 #include "png.h"
 #include "zx/events.h"
 #include <emscripten/html5.h>
@@ -116,6 +117,32 @@ static int image_value(void *host, ZxValue value, AppImage *out) {
     return 0;
   }
   int resource = dynamic ? -(int)id.number : (int)id.number;
+  if (dynamic && zx_truth(get(web, value, "__ziranThreeBuffer"))) {
+    const ZxImageProvider *provider = zx_image_provider_for(web->runtime, -resource);
+    if (!provider) {
+      zx_error("three: glTF buffer provider is unavailable");
+    }
+    AppImage source = {
+        .resource = resource, .load = provider->load, .source = provider->host};
+    if (!app_load_image(&source)) {
+      zx_error("three: glTF buffer is unavailable");
+    }
+    if (!strncmp(source.mime, THREE_MODEL_MIME_PREFIX,
+                 sizeof THREE_MODEL_MIME_PREFIX - 1)) {
+      *out = source;
+      return 1;
+    }
+    WebTexture *image = texture(web, resource);
+    image->used = web->generation;
+    if (!image->rgba) {
+      image->rgba = three_png_pixels(&source, &image->width, &image->height);
+      if (!image->rgba) {
+        zx_error("three: cannot decode glTF base texture");
+      }
+    }
+    *out = (AppImage){.resource = resource, .load = load_texture, .source = web};
+    return 1;
+  }
   WebTexture *image = texture(web, resource);
   image->used = web->generation;
   *out = (AppImage){.resource = resource, .load = load_texture, .source = web};

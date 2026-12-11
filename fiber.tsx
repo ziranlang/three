@@ -1,5 +1,5 @@
 import { native } from "ziran";
-import type { Element } from "ziran";
+import type { Element, Resource } from "ziran";
 import type { ClickEvent, PointerEvent, WheelEvent } from "ziran";
 
 /*
@@ -69,3 +69,21 @@ export interface CanvasProps {
 }
 
 export const Canvas: (props: CanvasProps) => Element = native("three.Canvas");
+
+export type Quaternion = [number, number, number, number];
+/** Rest-local XYZW rotations keyed by the canonical VRM humanoid bone names. */
+export type HumanoidPose = Record<string, Quaternion>;
+
+export interface SkinnedModelProps {
+  /** An embedded glTF/GLB/VRM resource, a byte string, or an array of bytes. */
+  bytes: Resource | string | number[];
+  /** Missing bones retain their rest-local rotation. */
+  pose?: HumanoidPose | (() => HumanoidPose);
+  position?: Vector3 | (() => Vector3);
+  rotation?: Vector3 | (() => Vector3);
+  scale?: number | Vector3 | (() => number | Vector3);
+  visible?: boolean | (() => boolean);
+}
+
+export const SkinnedModel: (props: SkinnedModelProps) => Element =
+  native("three.SkinnedModel");

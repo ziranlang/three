@@ -1,0 +1,469 @@
+#include "model.h"
+#include "../gltf/gltf.h"
+#include "../ui/native.h"
+
+#include <float.h>
+#include <stdint.h>
+
+typedef struct {
+  const unsigned char *bytes;
+  size_t size;
+  const char *mime;
+  int owned;
+} ModelBuffer;
+
+typedef struct ThreeModel ThreeModel;
+
+typedef struct {
+  ZxRuntime *runtime;
+  ThreeModel *models;
+  int base;
+} Models;
+
+struct ThreeModel {
+  Models *owner;
+  ThreeModel *next;
+  ZxGltfModel *asset;
+  unsigned char *owned_bytes;
+  float (*rotations)[4];
+  float (*next_rotations)[4];
+  float (*world)[16];
+  float (*palette)[16];
+  ModelBuffer *buffers;
+  size_t count, capacity;
+  int first;
+  unsigned revision;
+};
+
+/* Avoid reusing IDs after collection: a renderer may still cache their VBOs. */
+static int next_handle = 1;
+
+static int model_load(void *context, int id, const unsigned char **bytes, size_t *size,
+                      const char **mime, int *edge) {
+  Models *owner = context;
+  for (ThreeModel *model = owner->models; model; model = model->next) {
+    if (id >= model->first && (size_t)(id - model->first) < model->count) {
+      const ModelBuffer *buffer = &model->buffers[id - model->first];
+      *bytes = buffer->bytes;
+      *size = buffer->size;
+      *mime = buffer->mime;
+      *edge = 0;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void dispose_model(void *data) {
+  ThreeModel *model = data;
+  Models *owner = model->owner;
+  if (owner) {
+    ThreeModel **link = &owner->models;
+    while (*link != model) {
+      link = &(*link)->next;
+    }
+    *link = model->next;
+    if (!owner->models) {
+      zx_image_provider_close(owner->runtime, owner);
+      free(owner);
+    }
+  }
+  for (size_t slot = 0; slot < model->count; slot++) {
+    if (model->buffers[slot].owned) {
+      free((void *)model->buffers[slot].bytes);
+    }
+  }
+  free(model->buffers);
+  free(model->rotations);
+  free(model->next_rotations);
+  free(model->world);
+  free(model->palette);
+  zx_gltf_free(model->asset);
+  free(model->owned_bytes);
+  free(model);
+}
+
+static const ZxClass model_class = {"three.SkinnedModel", dispose_model, NULL};
+
+static void *allocate(size_t count, size_t size) {
+  void *result = calloc(count ? count : 1, size);
+  if (!result) {
+    zx_error("three: cannot allocate glTF model data");
+  }
+  return result;
+}
+
+static void register_model(ZxRuntime *r, ThreeModel *model, size_t capacity) {
+  if (capacity > (size_t)(ZX_IMAGE_SPAN - next_handle)) {
+    zx_error("three: too many glTF buffers");
+  }
+  model->first = next_handle;
+  next_handle += (int)capacity;
+  model->capacity = capacity;
+  model->buffers = allocate(capacity, sizeof *model->buffers);
+  Models *owner = NULL;
+  int available = 0;
+  for (int slot = 0; slot < ZX_IMAGE_PROVIDERS; slot++) {
+    available |= !r->image_providers[slot].load;
+    if (r->image_providers[slot].load == model_load) {
+      owner = r->image_providers[slot].host;
+      break;
+    }
+  }
+  if (!owner) {
+    /* Register only after confirming the runtime has a free slot. */
+    if (!available) {
+      zx_error("three: no model buffer provider slot is available");
+    }
+    owner = allocate(1, sizeof *owner);
+    owner->runtime = r;
+    owner->base = zx_image_provider(r, model_load, NULL, owner);
+  }
+  model->owner = owner;
+  model->next = owner->models;
+  owner->models = model;
+}
+
+static int add_buffer(ThreeModel *model, ModelBuffer buffer) {
+  if (model->count == model->capacity) {
+    zx_error("three: glTF buffer capacity exceeded");
+  }
+  int id = model->owner->base + model->first + (int)model->count;
+  model->buffers[model->count++] = buffer;
+  return id;
+}
+
+static void load_asset(UiScope *s, ThreeModel *model, ZxValue data) {
+  const unsigned char *bytes;
+  size_t size;
+  if (data.type == ZX_OBJECT) {
+    ZxValue id = u_get(s, data, "__ziranResource");
+    ZxProgram *program = &s->runtime->program;
+    if (id.type != ZX_NUMBER ||
+        !(id.number >= 0 && id.number < program->resource_count) ||
+        floor(id.number) != id.number) {
+      zx_error("three: model bytes must be a resource, byte string or byte array");
+    }
+    const ZxResource *resource = &program->resources[(uint32_t)id.number];
+    bytes = resource->bytes;
+    size = resource->length;
+  } else if (data.type == ZX_ARRAY || data.type == ZX_STRING) {
+    size = data.heap->length;
+    if (size > ZX_GLTF_BYTES_MAX) {
+      zx_error("three: glTF model exceeds the size limit");
+    }
+    model->owned_bytes = allocate(size, 1);
+    bytes = model->owned_bytes;
+    for (size_t index = 0; index < size; index++) {
+      ZxValue item = data.type == ZX_STRING ? zx_number(data.heap->text[index])
+                                            : data.heap->items[index];
+      if (item.type != ZX_NUMBER || !(item.number >= 0 && item.number <= 255) ||
+          item.number != floor(item.number)) {
+        zx_error("three: model bytes must be in the range 0–255");
+      }
+      model->owned_bytes[index] = (unsigned char)item.number;
+    }
+  } else {
+    zx_error("three: model bytes must be a resource, byte string or byte array");
+  }
+  char error[256];
+  model->asset = zx_gltf_load(bytes, size, error, sizeof error);
+  if (!model->asset) {
+    zx_error("three: %s", error);
+  }
+}
+
+static void update_pose(UiScope *s, ThreeModel *model, ZxValue pose) {
+  if (pose.type != ZX_VOID && pose.type != ZX_NULL && pose.type != ZX_OBJECT) {
+    zx_error("three: pose must name VRM humanoid bones");
+  }
+  size_t bytes = (size_t)model->asset->node_count * sizeof *model->rotations;
+  memset(model->next_rotations, 0, bytes);
+  for (int bone = 0; bone < ZX_GLTF_BONE_COUNT; bone++) {
+    int node = model->asset->vrm.bones[bone];
+    if (node < 0) {
+      continue;
+    }
+    const char *name = zx_gltf_bone_name((ZxGltfBone)bone);
+    ZxValue value = pose.type == ZX_OBJECT ? u_get(s, pose, name) : zx_void();
+    /* Some VRM 0 files name the same node for more than one role. Prefer the
+     * first specified role; an omitted role must not clear that rotation. */
+    if (value.type == ZX_VOID || value.type == ZX_NULL) {
+      continue;
+    }
+    if (value.type != ZX_ARRAY || value.heap->length != 4) {
+      zx_error("three: pose %s must be an XYZW quaternion", name);
+    }
+    float rotation[4];
+    for (int i = 0; i < 4; i++) {
+      ZxValue part = value.heap->items[i];
+      if (part.type != ZX_NUMBER || !isfinite(part.number) ||
+          fabs(part.number) > FLT_MAX) {
+        zx_error("three: pose %s must contain finite numbers", name);
+      }
+      rotation[i] = (float)part.number;
+    }
+    if (!rotation[0] && !rotation[1] && !rotation[2] && !rotation[3]) {
+      zx_error("three: pose %s cannot be a zero quaternion", name);
+    }
+    float *next = model->next_rotations[node];
+    if (!next[0] && !next[1] && !next[2] && !next[3]) {
+      memcpy(next, rotation, sizeof rotation);
+    }
+  }
+  if (model->revision && !memcmp(model->rotations, model->next_rotations, bytes)) {
+    return;
+  }
+  if (!zx_gltf_world_matrices(model->asset, (const float(*)[4])model->next_rotations,
+                              model->world)) {
+    zx_error("three: cannot resolve glTF node transforms");
+  }
+  for (int i = 0; i < model->asset->skin_count; i++) {
+    const ZxGltfSkin *skin = &model->asset->skins[i];
+    if (!zx_gltf_skin_matrices(model->asset, i, (const float(*)[16])model->world,
+                               model->palette + skin->joint_first)) {
+      zx_error("three: cannot resolve glTF joint transforms");
+    }
+  }
+  memcpy(model->rotations, model->next_rotations, bytes);
+  model->revision = model->revision % 0xffffff + 1;
+}
+
+static ZxValue vector(UiScope *s, const float *data, int count) {
+  ZxValue values[16];
+  for (int i = 0; i < count; i++) {
+    values[i] = zx_number(data[i]);
+  }
+  return u_keep(s, zx_array(s->runtime, values, (size_t)count));
+}
+
+static ZxValue handle(UiScope *s, int id) {
+  ZxValue value = u_object(s);
+  u_number(s, value, "__ziranImage", id);
+  u_number(s, value, "__ziranThreeBuffer", 1);
+  return value;
+}
+
+static void uniform(UiScope *s, ZxValue uniforms, const char *name, ZxValue value) {
+  ZxValue entry = u_object(s);
+  u_set(s, entry, "value", value);
+  u_set(s, uniforms, name, entry);
+}
+
+static UI_NATIVE(model_uniform) {
+  UI_SCOPE;
+  UI_CONTEXT;
+  ThreeModel *model = zx_userdata_data(context, &model_class);
+  UI_RETURN(op ? zx_number(model->revision) : vector(s, model->world[index], 16));
+}
+
+static UI_NATIVE(model_children) {
+  UI_SCOPE;
+  ZxValue *captures = self.heap->items;
+  ThreeModel *model = zx_userdata_data(captures[0], &model_class);
+  update_pose(s, model, u_eval(s, captures[1]));
+  UI_RETURN(captures[2]);
+}
+
+static ZxValue attribute(UiScope *s, const ZxGltfModel *asset, int accessor,
+                         const char *name, int width, int invert_v) {
+  const ZxGltfAccessor *input = &asset->accessors[accessor];
+  ZxValue array = u_array(s);
+  for (size_t index = 0; index < input->count; index++) {
+    float item[4];
+    if (!zx_gltf_read_float(asset, accessor, index, item, 4)) {
+      zx_error("three: cannot read glTF geometry attribute");
+    }
+    if (invert_v) {
+      item[1] = 1 - item[1];
+    }
+    for (int component = 0; component < width; component++) {
+      u_push(s, array, zx_number(item[component]));
+    }
+  }
+  ZxUiProperty props[] = {
+      {"attach", u_text(s, name)}, {"array", array}, {"itemSize", zx_number(width)}};
+  return u_keep(s, zx_ui_element(s->runtime, "bufferAttribute", props, 3, NULL, 0));
+}
+
+static int skin_attributes(ThreeModel *model, const ZxGltfPrimitive *primitive) {
+  const ZxGltfModel *asset = model->asset;
+  int joints = primitive->attributes[ZX_GLTF_ATTRIBUTE_JOINTS_0];
+  int weights = primitive->attributes[ZX_GLTF_ATTRIBUTE_WEIGHTS_0];
+  size_t count = asset->accessors[joints].count;
+  ThreeSkinVertex *vertices = allocate(count, sizeof *vertices);
+  int id = add_buffer(model,
+                      (ModelBuffer){(const unsigned char *)vertices,
+                                    count * sizeof *vertices, THREE_MODEL_VERTICES, 1});
+  for (size_t index = 0; index < count; index++) {
+    uint32_t ids[4];
+    float values[4];
+    if (!zx_gltf_read_uint(asset, joints, index, ids, 4) ||
+        !zx_gltf_read_float(asset, weights, index, values, 4)) {
+      zx_error("three: cannot read glTF joint attributes");
+    }
+    double total = 0;
+    for (int slot = 0; slot < 4; slot++) {
+      if (!isfinite(values[slot]) || values[slot] < 0) {
+        zx_error("three: glTF joint weights must be finite and nonnegative");
+      }
+      vertices[index].joints[slot] = (uint16_t)ids[slot];
+      total += values[slot];
+    }
+    if (!total) {
+      zx_error("three: glTF vertex has no joint weight");
+    }
+    for (int slot = 0; slot < 4; slot++) {
+      vertices[index].weights[slot] = (float)(values[slot] / total);
+    }
+  }
+  return id;
+}
+
+static ZxValue primitive_element(UiScope *s, ZxValue state, ThreeModel *model,
+                                 int node_index, const ZxGltfPrimitive *primitive) {
+  const ZxGltfModel *asset = model->asset;
+  const ZxGltfNode *node = &asset->nodes[node_index];
+  const ZxGltfMaterial white = {.base_color = {1, 1, 1, 1}, .base_texture = -1};
+  const ZxGltfMaterial *material =
+      primitive->material < 0 ? &white : &asset->materials[primitive->material];
+  int uv = material->base_texture >= 0 && material->base_texcoord == 1
+               ? ZX_GLTF_ATTRIBUTE_TEXCOORD_1
+               : ZX_GLTF_ATTRIBUTE_TEXCOORD_0;
+  int color = primitive->attributes[ZX_GLTF_ATTRIBUTE_COLOR_0];
+  int skin = node->skin >= 0 && primitive->attributes[ZX_GLTF_ATTRIBUTE_JOINTS_0] >= 0;
+
+  ZxValue attributes[5];
+  size_t count = 0;
+  const int inputs[] = {primitive->attributes[ZX_GLTF_ATTRIBUTE_POSITION],
+                        primitive->attributes[ZX_GLTF_ATTRIBUTE_NORMAL],
+                        primitive->attributes[uv], color, primitive->indices};
+  const int widths[] = {3, 3, 2, 3, 1};
+  const char *const names[] = {"attributes-position", "attributes-normal",
+                               "attributes-uv", "attributes-color", "index"};
+  if (asset->accessors[inputs[0]].count > 16777216) {
+    zx_error("three: glTF vertex count exceeds the exact index range");
+  }
+  for (int i = 0; i < 5; i++) {
+    if (inputs[i] >= 0) {
+      attributes[count++] = attribute(s, asset, inputs[i], names[i], widths[i], i == 2);
+    }
+  }
+  ZxValue geometry = u_keep(
+      s, zx_ui_element(s->runtime, "bufferGeometry", NULL, 0, attributes, count));
+  ZxValue uniforms = u_object(s);
+  uniform(s, uniforms, "baseColor", vector(s, material->base_color, 4));
+  uniform(s, uniforms, "alphaMode", zx_number(material->alpha_mode + 1));
+  uniform(s, uniforms, "unlit", zx_number(material->unlit));
+  uniform(s, uniforms, "vertexColors", zx_number(color >= 0));
+  uniform(s, uniforms, "alphaCutoff", zx_number(material->alpha_cutoff));
+  if (material->base_texture >= 0) {
+    int image = asset->textures[material->base_texture].image;
+    if (primitive->attributes[uv] < 0) {
+      zx_error("three: glTF base texture needs its UV attribute");
+    }
+    if (strcmp(asset->images[image].mime, "image/png")) {
+      zx_error("three: glTF base textures must be embedded PNG images");
+    }
+    uniform(s, uniforms, "baseTexture",
+            handle(s, model->owner->base + model->first + image));
+  }
+  if (skin) {
+    uniform(s, uniforms, "jointAttributes",
+            handle(s, skin_attributes(model, primitive)));
+    uniform(
+        s, uniforms, "jointPalette",
+        handle(s, model->owner->base + model->first + asset->image_count + node->skin));
+    uniform(s, uniforms, "poseRevision", u_bind(s, model_uniform, state, 1, 0));
+  } else {
+    uniform(s, uniforms, "nodeMatrix", u_bind(s, model_uniform, state, 0, node_index));
+  }
+  int blend = material->alpha_mode == ZX_GLTF_ALPHA_BLEND;
+  ZxUiProperty props[] = {{"vertexShader", u_text(s, THREE_MODEL_MATERIAL)},
+                          {"fragmentShader", u_text(s, THREE_MODEL_MATERIAL)},
+                          {"uniforms", uniforms},
+                          {"side", zx_number(material->double_sided ? 2 : 0)},
+                          {"transparent", zx_boolean(blend)},
+                          {"depthWrite", zx_boolean(!blend)}};
+  ZxValue shader = u_keep(s, zx_ui_element(s->runtime, "shaderMaterial", props,
+                                           sizeof props / sizeof *props, NULL, 0));
+  ZxValue children[] = {geometry, shader};
+  return u_keep(s, zx_ui_element(s->runtime, "mesh", NULL, 0, children, 2));
+}
+
+static void add_nodes(UiScope *s, ZxValue state, ThreeModel *model, ZxValue meshes,
+                      int index) {
+  const ZxGltfModel *asset = model->asset;
+  const ZxGltfNode *node = &asset->nodes[index];
+  if (node->mesh >= 0) {
+    const ZxGltfMesh *mesh = &asset->meshes[node->mesh];
+    for (int i = 0; i < mesh->primitive_count; i++) {
+      if (u_length(meshes) >= 128) {
+        zx_error("three: glTF scene exceeds the model primitive limit");
+      }
+      u_push(s, meshes,
+             primitive_element(s, state, model, index,
+                               &asset->primitives[mesh->primitive_first + i]));
+    }
+  }
+  for (int i = 0; i < node->child_count; i++) {
+    add_nodes(s, state, model, meshes, asset->children[node->child_first + i]);
+  }
+}
+
+ZxValue zx_three_skinned_model(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                               size_t count);
+
+UI_NATIVE(zx_three_skinned_model) {
+  UI_SCOPE;
+  if (count != 1 || args[0].type != ZX_OBJECT) {
+    zx_error("three: SkinnedModel needs model props");
+  }
+  ZxValue props = args[0];
+  ThreeModel *model = allocate(1, sizeof *model);
+  ZxValue state = u_keep(s, zx_userdata(r, &model_class, model, zx_void()));
+  load_asset(s, model, u_read(s, props, "bytes"));
+  const ZxGltfModel *asset = model->asset;
+  model->rotations = allocate((size_t)asset->node_count, sizeof *model->rotations);
+  model->next_rotations =
+      allocate((size_t)asset->node_count, sizeof *model->next_rotations);
+  model->world = allocate((size_t)asset->node_count, sizeof *model->world);
+  model->palette = allocate((size_t)asset->joint_count, sizeof *model->palette);
+  register_model(r, model,
+                 (size_t)asset->image_count + (size_t)asset->skin_count + 128);
+  for (int i = 0; i < asset->image_count; i++) {
+    const ZxGltfImage *image = &asset->images[i];
+    add_buffer(model, (ModelBuffer){image->data, image->length, image->mime, 0});
+  }
+  for (int i = 0; i < asset->skin_count; i++) {
+    const ZxGltfSkin *skin = &asset->skins[i];
+    add_buffer(model, (ModelBuffer){
+                          (const unsigned char *)(model->palette + skin->joint_first),
+                          (size_t)skin->joint_count * sizeof *model->palette,
+                          THREE_MODEL_PALETTE, 0});
+  }
+  ZxValue meshes = u_array(s);
+  if (asset->scene_count) {
+    const ZxGltfScene *scene = &asset->scenes[asset->scene < 0 ? 0 : asset->scene];
+    for (int i = 0; i < scene->node_count; i++) {
+      add_nodes(s, state, model, meshes, asset->scene_nodes[scene->node_first + i]);
+    }
+  } else {
+    for (int i = 0; i < asset->node_count; i++) {
+      if (asset->nodes[i].parent < 0) {
+        add_nodes(s, state, model, meshes, i);
+      }
+    }
+  }
+  if (!u_length(meshes)) {
+    zx_error("three: glTF scene has no mesh primitives");
+  }
+  ZxValue captures[] = {state, u_get(s, props, "pose"), meshes};
+  ZxValue children = u_keep(s, zx_native_closure(r, model_children, captures, 3));
+  ZxUiProperty group[] = {{"position", u_get(s, props, "position")},
+                          {"rotation", u_get(s, props, "rotation")},
+                          {"scale", u_get(s, props, "scale")},
+                          {"visible", u_get(s, props, "visible")}};
+  UI_RETURN(
+      zx_ui_element(r, "group", group, sizeof group / sizeof *group, &children, 1));
+}
