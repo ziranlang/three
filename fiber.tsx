@@ -77,6 +77,8 @@ export type HumanoidPose = Record<string, Quaternion>;
 export interface SkinnedModelProps {
   /** An embedded glTF/GLB/VRM resource, a byte string, or an array of bytes. */
   bytes: Resource | string | number[];
+  /** Exact glTF mesh names omitted when constructing the scene. */
+  hiddenMeshes?: string[];
   /** Missing bones retain their rest-local rotation. */
   pose?: HumanoidPose | (() => HumanoidPose);
   position?: Vector3 | (() => Vector3);

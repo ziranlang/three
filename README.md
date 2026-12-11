@@ -127,6 +127,8 @@ the model by path with `ziran/assets`. A pose callback can read signals and
 return XYZW quaternion deltas keyed by the VRM humanoid bone names. Each delta
 rotates the bone in its rest-local axes. An omitted bone stays in its rest
 rotation. Use `position`, `rotation`, and `scale` to place the complete model.
+Pass exact glTF mesh names in `hiddenMeshes` to omit them when building the
+scene. Descendant meshes and joints retain their transforms.
 
 ```tsx
 import { Canvas, SkinnedModel } from "ziran/three/fiber";

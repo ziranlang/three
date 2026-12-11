@@ -392,24 +392,46 @@ static ZxValue primitive_element(UiScope *s, ZxValue state, ThreeModel *model,
   return u_keep(s, zx_ui_element(s->runtime, "mesh", NULL, 0, children, 2));
 }
 
-static void add_nodes(UiScope *s, ZxValue state, ThreeModel *model, ZxValue meshes,
-                      int index) {
+static int mesh_hidden(UiScope *s, ZxValue hidden, const char *name) {
+  size_t count = u_length(hidden);
+  if (!count) {
+    return 0;
+  }
+  ZxHeap *mesh_name = zx_utf8(s->runtime, name).heap;
+  for (size_t i = 0; i < count; i++) {
+    ZxHeap *excluded = hidden.heap->items[i].heap;
+    if (excluded->length == mesh_name->length &&
+        !memcmp(excluded->text, mesh_name->text,
+                mesh_name->length * sizeof *mesh_name->text)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int add_nodes(UiScope *s, ZxValue state, ThreeModel *model, ZxValue meshes,
+                     ZxValue hidden, int index) {
   const ZxGltfModel *asset = model->asset;
   const ZxGltfNode *node = &asset->nodes[index];
-  if (node->mesh >= 0) {
+  int has_mesh = node->mesh >= 0;
+  if (has_mesh) {
     const ZxGltfMesh *mesh = &asset->meshes[node->mesh];
-    for (int i = 0; i < mesh->primitive_count; i++) {
-      if (u_length(meshes) >= 128) {
-        zx_error("three: glTF scene exceeds the model primitive limit");
+    if (!mesh_hidden(s, hidden, mesh->name)) {
+      for (int i = 0; i < mesh->primitive_count; i++) {
+        if (u_length(meshes) >= 128) {
+          zx_error("three: glTF scene exceeds the model primitive limit");
+        }
+        u_push(s, meshes,
+               primitive_element(s, state, model, index,
+                                 &asset->primitives[mesh->primitive_first + i]));
       }
-      u_push(s, meshes,
-             primitive_element(s, state, model, index,
-                               &asset->primitives[mesh->primitive_first + i]));
     }
   }
   for (int i = 0; i < node->child_count; i++) {
-    add_nodes(s, state, model, meshes, asset->children[node->child_first + i]);
+    has_mesh |= add_nodes(s, state, model, meshes, hidden,
+                          asset->children[node->child_first + i]);
   }
+  return has_mesh;
 }
 
 ZxValue zx_three_skinned_model(ZxRuntime *r, ZxValue self, const ZxValue *args,
@@ -421,6 +443,15 @@ UI_NATIVE(zx_three_skinned_model) {
     zx_error("three: SkinnedModel needs model props");
   }
   ZxValue props = args[0];
+  ZxValue hidden = u_get(s, props, "hiddenMeshes");
+  if (hidden.type != ZX_VOID && hidden.type != ZX_ARRAY) {
+    zx_error("three: hiddenMeshes must be an array of mesh names");
+  }
+  for (size_t i = 0; i < u_length(hidden); i++) {
+    if (hidden.heap->items[i].type != ZX_STRING) {
+      zx_error("three: hiddenMeshes must be an array of mesh names");
+    }
+  }
   ThreeModel *model = allocate(1, sizeof *model);
   ZxValue state = u_keep(s, zx_userdata(r, &model_class, model, zx_void()));
   load_asset(s, model, u_read(s, props, "bytes"));
@@ -444,19 +475,21 @@ UI_NATIVE(zx_three_skinned_model) {
                           THREE_MODEL_PALETTE, 0});
   }
   ZxValue meshes = u_array(s);
+  int has_mesh = 0;
   if (asset->scene_count) {
     const ZxGltfScene *scene = &asset->scenes[asset->scene < 0 ? 0 : asset->scene];
     for (int i = 0; i < scene->node_count; i++) {
-      add_nodes(s, state, model, meshes, asset->scene_nodes[scene->node_first + i]);
+      has_mesh |= add_nodes(s, state, model, meshes, hidden,
+                            asset->scene_nodes[scene->node_first + i]);
     }
   } else {
     for (int i = 0; i < asset->node_count; i++) {
       if (asset->nodes[i].parent < 0) {
-        add_nodes(s, state, model, meshes, i);
+        has_mesh |= add_nodes(s, state, model, meshes, hidden, i);
       }
     }
   }
-  if (!u_length(meshes)) {
+  if (!has_mesh) {
     zx_error("three: glTF scene has no mesh primitives");
   }
   ZxValue captures[] = {state, u_get(s, props, "pose"), meshes};
