@@ -1,4 +1,5 @@
 import { native } from "ziran";
+import { zx_three_canvas } from "./canvas.c";
 import type { Element, Resource } from "ziran";
 import type { ClickEvent, PointerEvent, WheelEvent } from "ziran";
 
@@ -68,7 +69,7 @@ export interface CanvasProps {
   onWheel?: (event: WheelEvent) => boolean | void;
 }
 
-export const Canvas: (props: CanvasProps) => Element = native("three.Canvas");
+export const Canvas = zx_three_canvas as (props: CanvasProps) => Element;
 
 export type Quaternion = [number, number, number, number];
 /** Rest-local XYZW rotations keyed by the canonical VRM humanoid bone names. */

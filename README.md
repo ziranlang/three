@@ -6,6 +6,10 @@ code written for `@react-three/fiber` needs only small changes: arrays instead
 of `Vector3`/`Color` instances, imported images instead of loaded textures,
 and signals with `onFrame` instead of `useFrame`.
 
+Canvas element construction and reactive bindings compile from `canvas.c` into
+portable ZX. Rendering and `SkinnedModel` still use the existing platform
+provider.
+
 ```tsx
 import { signal } from "ziran";
 import { Canvas, DoubleSide } from "../../modules/three/fiber";
