@@ -41,6 +41,7 @@ static int next_handle = 1;
 static int model_load(void *context, int id, const unsigned char **bytes, size_t *size,
                       const char **mime, int *edge) {
   Models *owner = context;
+  id -= owner->base;
   for (ThreeModel *model = owner->models; model; model = model->next) {
     if (id >= model->first && (size_t)(id - model->first) < model->count) {
       const ModelBuffer *buffer = &model->buffers[id - model->first];
