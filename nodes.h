@@ -713,6 +713,55 @@ static zx_value instance_values(zx_value cap, zx_value args) {
   return out;
 }
 
+/* Matrices, or colors, of the visible batch instances that use one geometry. */
+static zx_value batch_values(zx_value cap, zx_value args) {
+  (void)args;
+  zx_value obj = u_at(cap, 0), matrices = u_get(obj, "_matrices"),
+           colors = u_get(obj, "_colors"), active = u_get(obj, "_visible"),
+           ids = u_get(obj, "_geometryIds"), out = zxv_array();
+  int geometry = u_int(cap, 1), as_colors = u_int(cap, 2);
+  if (as_colors && !u_length(colors)) {
+    return out;
+  }
+  for (size_t i = 0; i < u_length(matrices); i++) {
+    if (u_int(ids, i) != geometry || !zxv_truth(u_at(active, i))) {
+      continue;
+    }
+    if (as_colors) {
+      zx_value color = u_at(colors, i);
+      int set = u_is_object(color);
+      u_push(out, zxv_number(set ? u_num(color, "r") : 1));
+      u_push(out, zxv_number(set ? u_num(color, "g") : 1));
+      u_push(out, zxv_number(set ? u_num(color, "b") : 1));
+      continue;
+    }
+    zx_value elements = u_get(u_at(matrices, i), "elements");
+    for (int j = 0; j < 16; j++) {
+      u_push(out, u_at(elements, j));
+    }
+  }
+  return out;
+}
+
+/* A batch draws one instanced element per geometry. The elements are kept,
+ * so only their instance data is read again on later frames. */
+static zx_value batch_parts(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value parts = u_get(obj, "_parts"), geometries = u_get(obj, "_geometries"),
+           material = u_get(obj, "material");
+  for (size_t i = u_length(parts); i < u_length(geometries); i++) {
+    zx_value part = u_element(zxv_string("instancedMesh"), zxv_object(),
+                              zxv_list(u_at(geometries, i)));
+    if (u_is_object(material) && !u_is_undefined(u_get(material, "tag"))) {
+      u_push(u_get(part, "children"), material);
+    }
+    u_attr(part, "instanceMatrix", u_bind(batch_values, obj, (int)i, 0));
+    u_attr(part, "instanceColor", u_bind(batch_values, obj, (int)i, 1));
+    u_push(parts, part);
+  }
+  return parts;
+}
+
 static zx_value number_list(const double *values, int count) {
   zx_value out = zxv_array();
   for (int i = 0; i < count; i++) {
@@ -849,6 +898,8 @@ static zx_value node_construct(zx_value cap, zx_value args) {
         u_push(matrices, matrix(4, zxv_array()));
       }
     } else {
+      u_set(obj, "_parts", zxv_array());
+      u_push(u_get(obj, "children"), zxv_bind(batch_parts, obj));
       u_set(obj, "maxInstanceCount", a);
       u_number(obj, "instanceCount", 0);
       u_set(obj, "unusedVertexCount", b);

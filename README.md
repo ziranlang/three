@@ -346,8 +346,9 @@ the origin without one. `PointLightHelper` and `HemisphereLightHelper` draw
 the edges of an octahedron. Dashes and point textures are not drawn.
 `InstancedMesh` draws every instance with its matrix and color when its
 material is one the renderer draws. `Sprite` draws a camera-facing quad with
-its `SpriteMaterial` color, map, rotation and center. Batched and skinned
-meshes support their data operations only. The existing native `SkinnedModel`
+its `SpriteMaterial` color, map, rotation and center. `BatchedMesh` draws its
+visible instances with their matrices and colors, grouped by geometry.
+`SkinnedMesh` supports its data operations only. The existing native `SkinnedModel`
 renderer is separate.
 `BoxHelper` currently uses the object's own position buffer, translation and
 scale. Camera helper line data covers the frustum and rays to the near plane.
