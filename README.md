@@ -236,3 +236,12 @@ its treatment of 16-bit PNG color. Other image formats use the host's decoder.
 Linux uses a surfaceless EGL context and composites the frame into the X11
 window. Android uses an offscreen EGL context; browser canvases require
 WebGL 2. Both native hosts read back premultiplied RGBA for composition.
+
+## Paths and sampling
+
+Build paths from lines, quadratic and cubic Bézier segments, circular arcs,
+ellipses or splines. `getPoint(t)` uses the curve parameter. `getPointAt(u)`
+uses a table of cumulative distances to sample at a fraction of the length.
+Call `updateArcLengths()` after editing control points. `ShapePath` keeps a
+separate path for each `moveTo`. `ShapeUtils.area` and `isClockWise` operate
+on an array of `Vector2` points.

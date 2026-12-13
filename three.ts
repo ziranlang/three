@@ -937,3 +937,196 @@ export interface Quaternion {
 export const Quaternion = numerics.Quaternion as {
   new (x?: number, y?: number, z?: number, w?: number): Quaternion;
 };
+
+import { three_curves } from "./curves.c";
+
+const curves: any = three_curves();
+export const ShapeUtils = curves.ShapeUtils as {
+  area(points: Vector2[]): number;
+  isClockWise(points: Vector2[]): boolean;
+};
+
+export interface Curve {
+  type: string;
+  arcLengthDivisions: number;
+  getPoint(t: number, target?: Vector2): Vector2;
+  getPointAt(u: number, target?: Vector2): Vector2;
+  getPoints(divisions?: number): Vector2[];
+  getSpacedPoints(divisions?: number): Vector2[];
+  getTangent(t: number, target?: Vector2): Vector2;
+  getLength(): number;
+  getLengths(divisions?: number): number[];
+  updateArcLengths(): void;
+  getUtoTmapping(u: number, distance?: number): number;
+}
+
+export interface LineCurve extends Curve {
+  v1: Vector2;
+  v2: Vector2;
+}
+
+export const LineCurve = curves.LineCurve as {
+  new (v1?: Vector2, v2?: Vector2): LineCurve;
+};
+
+export interface QuadraticBezierCurve extends Curve {
+  v0: Vector2;
+  v1: Vector2;
+  v2: Vector2;
+}
+
+export const QuadraticBezierCurve = curves.QuadraticBezierCurve as {
+  new (v0?: Vector2, v1?: Vector2, v2?: Vector2): QuadraticBezierCurve;
+};
+
+export interface CubicBezierCurve extends Curve {
+  v0: Vector2;
+  v1: Vector2;
+  v2: Vector2;
+  v3: Vector2;
+}
+
+export const CubicBezierCurve = curves.CubicBezierCurve as {
+  new (v0?: Vector2, v1?: Vector2, v2?: Vector2, v3?: Vector2): CubicBezierCurve;
+};
+
+export interface Curve3 {
+  type: string;
+  arcLengthDivisions: number;
+  getPoint(t: number, target?: Vector3): Vector3;
+  getPointAt(u: number, target?: Vector3): Vector3;
+  getPoints(divisions?: number): Vector3[];
+  getSpacedPoints(divisions?: number): Vector3[];
+  getTangent(t: number, target?: Vector3): Vector3;
+  getLength(): number;
+  getLengths(divisions?: number): number[];
+  updateArcLengths(): void;
+  getUtoTmapping(u: number, distance?: number): number;
+}
+
+export interface LineCurve3 extends Curve3 {
+  v1: Vector3;
+  v2: Vector3;
+}
+
+export const LineCurve3 = curves.LineCurve3 as {
+  new (v1?: Vector3, v2?: Vector3): LineCurve3;
+};
+
+export interface QuadraticBezierCurve3 extends Curve3 {
+  v0: Vector3;
+  v1: Vector3;
+  v2: Vector3;
+}
+
+export const QuadraticBezierCurve3 = curves.QuadraticBezierCurve3 as {
+  new (v0?: Vector3, v1?: Vector3, v2?: Vector3): QuadraticBezierCurve3;
+};
+
+export interface CubicBezierCurve3 extends Curve3 {
+  v0: Vector3;
+  v1: Vector3;
+  v2: Vector3;
+  v3: Vector3;
+}
+
+export const CubicBezierCurve3 = curves.CubicBezierCurve3 as {
+  new (v0?: Vector3, v1?: Vector3, v2?: Vector3, v3?: Vector3): CubicBezierCurve3;
+};
+export const Curve = curves.Curve as { new (): Curve };
+
+export interface EllipseCurve extends Curve {
+  aX: number;
+  aY: number;
+  xRadius: number;
+  yRadius: number;
+  aStartAngle: number;
+  aEndAngle: number;
+  aRotation: number;
+  aClockwise: boolean;
+}
+
+export const EllipseCurve = curves.EllipseCurve as {
+  new (
+    x?: number,
+    y?: number,
+    rx?: number,
+    ry?: number,
+    start?: number,
+    end?: number,
+    clockwise?: boolean,
+    rotation?: number
+  ): EllipseCurve;
+};
+export const ArcCurve = curves.ArcCurve as {
+  new (
+    x?: number,
+    y?: number,
+    radius?: number,
+    start?: number,
+    end?: number,
+    clockwise?: boolean
+  ): EllipseCurve;
+};
+
+export interface SplineCurve extends Curve {
+  points: Vector2[];
+}
+
+export const SplineCurve = curves.SplineCurve as {
+  new (points?: Vector2[]): SplineCurve;
+};
+
+export interface CatmullRomCurve3 extends Curve3 {
+  points: Vector3[];
+  closed: boolean;
+  curveType: string;
+  tension: number;
+}
+
+export const CatmullRomCurve3 = curves.CatmullRomCurve3 as {
+  new (
+    points?: Vector3[],
+    closed?: boolean,
+    curveType?: string,
+    tension?: number
+  ): CatmullRomCurve3;
+};
+
+export interface CurvePath extends Curve {
+  curves: Curve[];
+  autoClose: boolean;
+  add(curve: Curve): void;
+  closePath(): void;
+  getCurveLengths(): number[];
+}
+
+export const CurvePath = curves.CurvePath as { new (): CurvePath };
+
+export interface Path extends CurvePath {
+  currentPoint: Vector2;
+  moveTo(x: number, y: number): Path;
+  lineTo(x: number, y: number): Path;
+  quadraticCurveTo(a: number, b: number, x: number, y: number): Path;
+  bezierCurveTo(a: number, b: number, c: number, d: number, x: number, y: number): Path;
+}
+
+export const Path = curves.Path as { new (points?: Vector2[]): Path };
+
+export interface ShapePath {
+  subPaths: Path[];
+  currentPath: Path | null;
+  moveTo(x: number, y: number): ShapePath;
+  lineTo(x: number, y: number): ShapePath;
+  quadraticCurveTo(a: number, b: number, x: number, y: number): ShapePath;
+  bezierCurveTo(
+    a: number,
+    b: number,
+    c: number,
+    d: number,
+    x: number,
+    y: number
+  ): ShapePath;
+}
+
+export const ShapePath = curves.ShapePath as { new (): ShapePath };
