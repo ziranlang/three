@@ -81,6 +81,25 @@ geometry, basic, Lambert and standard materials, and ambient, directional and
 hemisphere lights. See `three.ts` for the supported arguments. These objects
 are scene descriptors with a subset of the upstream API.
 
+## Using the same compiled entry from different languages
+
+The public `three` entry exposes the r180 scalar constants, mouse, touch and
+sampling maps, and scene and geometry operations. Logic lives in portable C99.
+TypeScript and JavaScript construct attributes with `new THREE.Float32BufferAttribute(values, 3)`.
+From Lua call `local three = require("three.three")` in a source checkout and
+pass `table.array(...)` to `three.Float32BufferAttribute`. Ziran C callers use
+`zxv_import("ziran/three/three", "Float32BufferAttribute")` with `zxv_call2`.
+The C, TSX and Lua scene examples in `examples/frameworks/` show the source
+paths. A compiled `three.zx` can also be imported directly by all four frontends.
+
+`BufferGeometry` accepts attributes, indices and points. It can translate and
+scale position data, including strided views. Each renderer attribute reads the
+current values, converting normalized integers, packed half floats and interleaved
+storage into numeric arrays for the scene. `DataUtils` converts half floats in
+both directions. Instanced data and external GL buffer descriptors expose storage
+and metadata. Instanced draw submission and foreign GL handles are separate
+renderer capabilities and are not implied by those constructors.
+
 ## Elements
 
 The C core in `src/ui/scene3d*.c` reads these elements, builds world matrices

@@ -46,13 +46,14 @@ export interface MaterialParameters {
   transparent?: boolean;
   opacity?: number;
   depthWrite?: boolean;
+  vertexColors?: boolean;
   side?: number;
 }
 
 export const Group = three_group as unknown as { new (): Object3D };
 export const Scene = three_scene as unknown as { new (): Object3D };
 export const Mesh = three_mesh as unknown as {
-  new (geometry: Element, material: Element): Object3D;
+  new (geometry: Element | BufferGeometry, material: Element): Object3D;
 };
 export const MeshBasicMaterial = function (...args: any[]) {
   return three_basic(args[0]);
@@ -133,3 +134,417 @@ export const ShapeGeometry = function (...args: any[]) {
 export const ExtrudeGeometry = function (...args: any[]) {
   return three_extrude(args[0], args[1]);
 } as unknown as { new (shape: Shape, options?: ExtrudeOptions): Element };
+
+import { three_constants } from "./constants.c";
+
+const constants: any = three_constants();
+export const REVISION = constants.REVISION as string;
+export const MOUSE = constants.MOUSE as {
+  LEFT: number;
+  MIDDLE: number;
+  RIGHT: number;
+  ROTATE: number;
+  DOLLY: number;
+  PAN: number;
+};
+export const TOUCH = constants.TOUCH as {
+  ROTATE: number;
+  PAN: number;
+  DOLLY_PAN: number;
+  DOLLY_ROTATE: number;
+};
+export const CullFaceNone = constants.CullFaceNone as number;
+export const CullFaceBack = constants.CullFaceBack as number;
+export const CullFaceFront = constants.CullFaceFront as number;
+export const CullFaceFrontBack = constants.CullFaceFrontBack as number;
+export const BasicShadowMap = constants.BasicShadowMap as number;
+export const PCFShadowMap = constants.PCFShadowMap as number;
+export const PCFSoftShadowMap = constants.PCFSoftShadowMap as number;
+export const VSMShadowMap = constants.VSMShadowMap as number;
+export const FrontSide = constants.FrontSide as number;
+export const BackSide = constants.BackSide as number;
+export const DoubleSide = constants.DoubleSide as number;
+export const NoBlending = constants.NoBlending as number;
+export const NormalBlending = constants.NormalBlending as number;
+export const AdditiveBlending = constants.AdditiveBlending as number;
+export const SubtractiveBlending = constants.SubtractiveBlending as number;
+export const MultiplyBlending = constants.MultiplyBlending as number;
+export const CustomBlending = constants.CustomBlending as number;
+export const AddEquation = constants.AddEquation as number;
+export const SubtractEquation = constants.SubtractEquation as number;
+export const ReverseSubtractEquation = constants.ReverseSubtractEquation as number;
+export const MinEquation = constants.MinEquation as number;
+export const MaxEquation = constants.MaxEquation as number;
+export const ZeroFactor = constants.ZeroFactor as number;
+export const OneFactor = constants.OneFactor as number;
+export const SrcColorFactor = constants.SrcColorFactor as number;
+export const OneMinusSrcColorFactor = constants.OneMinusSrcColorFactor as number;
+export const SrcAlphaFactor = constants.SrcAlphaFactor as number;
+export const OneMinusSrcAlphaFactor = constants.OneMinusSrcAlphaFactor as number;
+export const DstAlphaFactor = constants.DstAlphaFactor as number;
+export const OneMinusDstAlphaFactor = constants.OneMinusDstAlphaFactor as number;
+export const DstColorFactor = constants.DstColorFactor as number;
+export const OneMinusDstColorFactor = constants.OneMinusDstColorFactor as number;
+export const SrcAlphaSaturateFactor = constants.SrcAlphaSaturateFactor as number;
+export const ConstantColorFactor = constants.ConstantColorFactor as number;
+export const OneMinusConstantColorFactor =
+  constants.OneMinusConstantColorFactor as number;
+export const ConstantAlphaFactor = constants.ConstantAlphaFactor as number;
+export const OneMinusConstantAlphaFactor =
+  constants.OneMinusConstantAlphaFactor as number;
+export const NeverDepth = constants.NeverDepth as number;
+export const AlwaysDepth = constants.AlwaysDepth as number;
+export const LessDepth = constants.LessDepth as number;
+export const LessEqualDepth = constants.LessEqualDepth as number;
+export const EqualDepth = constants.EqualDepth as number;
+export const GreaterEqualDepth = constants.GreaterEqualDepth as number;
+export const GreaterDepth = constants.GreaterDepth as number;
+export const NotEqualDepth = constants.NotEqualDepth as number;
+export const MultiplyOperation = constants.MultiplyOperation as number;
+export const MixOperation = constants.MixOperation as number;
+export const AddOperation = constants.AddOperation as number;
+export const NoToneMapping = constants.NoToneMapping as number;
+export const LinearToneMapping = constants.LinearToneMapping as number;
+export const ReinhardToneMapping = constants.ReinhardToneMapping as number;
+export const CineonToneMapping = constants.CineonToneMapping as number;
+export const ACESFilmicToneMapping = constants.ACESFilmicToneMapping as number;
+export const CustomToneMapping = constants.CustomToneMapping as number;
+export const AgXToneMapping = constants.AgXToneMapping as number;
+export const NeutralToneMapping = constants.NeutralToneMapping as number;
+export const AttachedBindMode = constants.AttachedBindMode as string;
+export const DetachedBindMode = constants.DetachedBindMode as string;
+export const UVMapping = constants.UVMapping as number;
+export const CubeReflectionMapping = constants.CubeReflectionMapping as number;
+export const CubeRefractionMapping = constants.CubeRefractionMapping as number;
+export const EquirectangularReflectionMapping =
+  constants.EquirectangularReflectionMapping as number;
+export const EquirectangularRefractionMapping =
+  constants.EquirectangularRefractionMapping as number;
+export const CubeUVReflectionMapping = constants.CubeUVReflectionMapping as number;
+export const RepeatWrapping = constants.RepeatWrapping as number;
+export const ClampToEdgeWrapping = constants.ClampToEdgeWrapping as number;
+export const MirroredRepeatWrapping = constants.MirroredRepeatWrapping as number;
+export const NearestFilter = constants.NearestFilter as number;
+export const NearestMipmapNearestFilter =
+  constants.NearestMipmapNearestFilter as number;
+export const NearestMipMapNearestFilter =
+  constants.NearestMipMapNearestFilter as number;
+export const NearestMipmapLinearFilter = constants.NearestMipmapLinearFilter as number;
+export const NearestMipMapLinearFilter = constants.NearestMipMapLinearFilter as number;
+export const LinearFilter = constants.LinearFilter as number;
+export const LinearMipmapNearestFilter = constants.LinearMipmapNearestFilter as number;
+export const LinearMipMapNearestFilter = constants.LinearMipMapNearestFilter as number;
+export const LinearMipmapLinearFilter = constants.LinearMipmapLinearFilter as number;
+export const LinearMipMapLinearFilter = constants.LinearMipMapLinearFilter as number;
+export const UnsignedByteType = constants.UnsignedByteType as number;
+export const ByteType = constants.ByteType as number;
+export const ShortType = constants.ShortType as number;
+export const UnsignedShortType = constants.UnsignedShortType as number;
+export const IntType = constants.IntType as number;
+export const UnsignedIntType = constants.UnsignedIntType as number;
+export const FloatType = constants.FloatType as number;
+export const HalfFloatType = constants.HalfFloatType as number;
+export const UnsignedShort4444Type = constants.UnsignedShort4444Type as number;
+export const UnsignedShort5551Type = constants.UnsignedShort5551Type as number;
+export const UnsignedInt248Type = constants.UnsignedInt248Type as number;
+export const UnsignedInt5999Type = constants.UnsignedInt5999Type as number;
+export const UnsignedInt101111Type = constants.UnsignedInt101111Type as number;
+export const AlphaFormat = constants.AlphaFormat as number;
+export const RGBFormat = constants.RGBFormat as number;
+export const RGBAFormat = constants.RGBAFormat as number;
+export const DepthFormat = constants.DepthFormat as number;
+export const DepthStencilFormat = constants.DepthStencilFormat as number;
+export const RedFormat = constants.RedFormat as number;
+export const RedIntegerFormat = constants.RedIntegerFormat as number;
+export const RGFormat = constants.RGFormat as number;
+export const RGIntegerFormat = constants.RGIntegerFormat as number;
+export const RGBIntegerFormat = constants.RGBIntegerFormat as number;
+export const RGBAIntegerFormat = constants.RGBAIntegerFormat as number;
+export const RGB_S3TC_DXT1_Format = constants.RGB_S3TC_DXT1_Format as number;
+export const RGBA_S3TC_DXT1_Format = constants.RGBA_S3TC_DXT1_Format as number;
+export const RGBA_S3TC_DXT3_Format = constants.RGBA_S3TC_DXT3_Format as number;
+export const RGBA_S3TC_DXT5_Format = constants.RGBA_S3TC_DXT5_Format as number;
+export const RGB_PVRTC_4BPPV1_Format = constants.RGB_PVRTC_4BPPV1_Format as number;
+export const RGB_PVRTC_2BPPV1_Format = constants.RGB_PVRTC_2BPPV1_Format as number;
+export const RGBA_PVRTC_4BPPV1_Format = constants.RGBA_PVRTC_4BPPV1_Format as number;
+export const RGBA_PVRTC_2BPPV1_Format = constants.RGBA_PVRTC_2BPPV1_Format as number;
+export const RGB_ETC1_Format = constants.RGB_ETC1_Format as number;
+export const RGB_ETC2_Format = constants.RGB_ETC2_Format as number;
+export const RGBA_ETC2_EAC_Format = constants.RGBA_ETC2_EAC_Format as number;
+export const RGBA_ASTC_4x4_Format = constants.RGBA_ASTC_4x4_Format as number;
+export const RGBA_ASTC_5x4_Format = constants.RGBA_ASTC_5x4_Format as number;
+export const RGBA_ASTC_5x5_Format = constants.RGBA_ASTC_5x5_Format as number;
+export const RGBA_ASTC_6x5_Format = constants.RGBA_ASTC_6x5_Format as number;
+export const RGBA_ASTC_6x6_Format = constants.RGBA_ASTC_6x6_Format as number;
+export const RGBA_ASTC_8x5_Format = constants.RGBA_ASTC_8x5_Format as number;
+export const RGBA_ASTC_8x6_Format = constants.RGBA_ASTC_8x6_Format as number;
+export const RGBA_ASTC_8x8_Format = constants.RGBA_ASTC_8x8_Format as number;
+export const RGBA_ASTC_10x5_Format = constants.RGBA_ASTC_10x5_Format as number;
+export const RGBA_ASTC_10x6_Format = constants.RGBA_ASTC_10x6_Format as number;
+export const RGBA_ASTC_10x8_Format = constants.RGBA_ASTC_10x8_Format as number;
+export const RGBA_ASTC_10x10_Format = constants.RGBA_ASTC_10x10_Format as number;
+export const RGBA_ASTC_12x10_Format = constants.RGBA_ASTC_12x10_Format as number;
+export const RGBA_ASTC_12x12_Format = constants.RGBA_ASTC_12x12_Format as number;
+export const RGBA_BPTC_Format = constants.RGBA_BPTC_Format as number;
+export const RGB_BPTC_SIGNED_Format = constants.RGB_BPTC_SIGNED_Format as number;
+export const RGB_BPTC_UNSIGNED_Format = constants.RGB_BPTC_UNSIGNED_Format as number;
+export const RED_RGTC1_Format = constants.RED_RGTC1_Format as number;
+export const SIGNED_RED_RGTC1_Format = constants.SIGNED_RED_RGTC1_Format as number;
+export const RED_GREEN_RGTC2_Format = constants.RED_GREEN_RGTC2_Format as number;
+export const SIGNED_RED_GREEN_RGTC2_Format =
+  constants.SIGNED_RED_GREEN_RGTC2_Format as number;
+export const LoopOnce = constants.LoopOnce as number;
+export const LoopRepeat = constants.LoopRepeat as number;
+export const LoopPingPong = constants.LoopPingPong as number;
+export const InterpolateDiscrete = constants.InterpolateDiscrete as number;
+export const InterpolateLinear = constants.InterpolateLinear as number;
+export const InterpolateSmooth = constants.InterpolateSmooth as number;
+export const ZeroCurvatureEnding = constants.ZeroCurvatureEnding as number;
+export const ZeroSlopeEnding = constants.ZeroSlopeEnding as number;
+export const WrapAroundEnding = constants.WrapAroundEnding as number;
+export const NormalAnimationBlendMode = constants.NormalAnimationBlendMode as number;
+export const AdditiveAnimationBlendMode =
+  constants.AdditiveAnimationBlendMode as number;
+export const TrianglesDrawMode = constants.TrianglesDrawMode as number;
+export const TriangleStripDrawMode = constants.TriangleStripDrawMode as number;
+export const TriangleFanDrawMode = constants.TriangleFanDrawMode as number;
+export const BasicDepthPacking = constants.BasicDepthPacking as number;
+export const RGBADepthPacking = constants.RGBADepthPacking as number;
+export const RGBDepthPacking = constants.RGBDepthPacking as number;
+export const RGDepthPacking = constants.RGDepthPacking as number;
+export const TangentSpaceNormalMap = constants.TangentSpaceNormalMap as number;
+export const ObjectSpaceNormalMap = constants.ObjectSpaceNormalMap as number;
+export const NoColorSpace = constants.NoColorSpace as string;
+export const SRGBColorSpace = constants.SRGBColorSpace as string;
+export const LinearSRGBColorSpace = constants.LinearSRGBColorSpace as string;
+export const LinearTransfer = constants.LinearTransfer as string;
+export const SRGBTransfer = constants.SRGBTransfer as string;
+export const ZeroStencilOp = constants.ZeroStencilOp as number;
+export const KeepStencilOp = constants.KeepStencilOp as number;
+export const ReplaceStencilOp = constants.ReplaceStencilOp as number;
+export const IncrementStencilOp = constants.IncrementStencilOp as number;
+export const DecrementStencilOp = constants.DecrementStencilOp as number;
+export const IncrementWrapStencilOp = constants.IncrementWrapStencilOp as number;
+export const DecrementWrapStencilOp = constants.DecrementWrapStencilOp as number;
+export const InvertStencilOp = constants.InvertStencilOp as number;
+export const NeverStencilFunc = constants.NeverStencilFunc as number;
+export const LessStencilFunc = constants.LessStencilFunc as number;
+export const EqualStencilFunc = constants.EqualStencilFunc as number;
+export const LessEqualStencilFunc = constants.LessEqualStencilFunc as number;
+export const GreaterStencilFunc = constants.GreaterStencilFunc as number;
+export const NotEqualStencilFunc = constants.NotEqualStencilFunc as number;
+export const GreaterEqualStencilFunc = constants.GreaterEqualStencilFunc as number;
+export const AlwaysStencilFunc = constants.AlwaysStencilFunc as number;
+export const NeverCompare = constants.NeverCompare as number;
+export const LessCompare = constants.LessCompare as number;
+export const EqualCompare = constants.EqualCompare as number;
+export const LessEqualCompare = constants.LessEqualCompare as number;
+export const GreaterCompare = constants.GreaterCompare as number;
+export const NotEqualCompare = constants.NotEqualCompare as number;
+export const GreaterEqualCompare = constants.GreaterEqualCompare as number;
+export const AlwaysCompare = constants.AlwaysCompare as number;
+export const StaticDrawUsage = constants.StaticDrawUsage as number;
+export const DynamicDrawUsage = constants.DynamicDrawUsage as number;
+export const StreamDrawUsage = constants.StreamDrawUsage as number;
+export const StaticReadUsage = constants.StaticReadUsage as number;
+export const DynamicReadUsage = constants.DynamicReadUsage as number;
+export const StreamReadUsage = constants.StreamReadUsage as number;
+export const StaticCopyUsage = constants.StaticCopyUsage as number;
+export const DynamicCopyUsage = constants.DynamicCopyUsage as number;
+export const StreamCopyUsage = constants.StreamCopyUsage as number;
+export const GLSL1 = constants.GLSL1 as string;
+export const GLSL3 = constants.GLSL3 as string;
+export const WebGLCoordinateSystem = constants.WebGLCoordinateSystem as number;
+export const WebGPUCoordinateSystem = constants.WebGPUCoordinateSystem as number;
+export const TimestampQuery = constants.TimestampQuery as {
+  COMPUTE: string;
+  RENDER: string;
+};
+export const InterpolationSamplingType = constants.InterpolationSamplingType as {
+  PERSPECTIVE: string;
+  LINEAR: string;
+  FLAT: string;
+};
+export const InterpolationSamplingMode = constants.InterpolationSamplingMode as {
+  NORMAL: string;
+  CENTROID: string;
+  SAMPLE: string;
+  FIRST: string;
+  EITHER: string;
+};
+
+import {
+  three_attributes,
+  three_gl_attribute,
+  three_data_utils,
+  three_buffer_geometry
+} from "./buffers.c";
+
+export const DataUtils = three_data_utils() as {
+  toHalfFloat(value: number): number;
+  fromHalfFloat(bits: number): number;
+};
+
+export interface BufferStorage {
+  array: number[];
+  count: number;
+  usage: number;
+  version: number;
+  updateRanges: { start: number; count: number }[];
+  setUsage(usage: number): BufferStorage;
+  addUpdateRange(start: number, count: number): void;
+  clearUpdateRanges(): void;
+  set(values: number[], offset?: number): BufferStorage;
+}
+
+export interface AttributeComponents {
+  array: number[];
+  count: number;
+  itemSize: number;
+  normalized: boolean;
+  getX(index: number): number;
+  getY(index: number): number;
+  getZ(index: number): number;
+  getW(index: number): number;
+  setX(index: number, x: number): AttributeComponents;
+  setY(index: number, y: number): AttributeComponents;
+  setZ(index: number, z: number): AttributeComponents;
+  setW(index: number, w: number): AttributeComponents;
+  setXY(index: number, x: number, y: number): AttributeComponents;
+  setXYZ(index: number, x: number, y: number, z: number): AttributeComponents;
+  setXYZW(
+    index: number,
+    x: number,
+    y: number,
+    z: number,
+    w: number
+  ): AttributeComponents;
+  getComponent(index: number, component: number): number;
+  setComponent(index: number, component: number, value: number): AttributeComponents;
+}
+
+export interface BufferAttribute extends AttributeComponents, BufferStorage {}
+
+export interface InterleavedBuffer extends BufferStorage {
+  stride: number;
+}
+
+export interface InterleavedBufferAttribute extends AttributeComponents {
+  data: InterleavedBuffer;
+  offset: number;
+}
+
+export interface InstancedBufferAttribute extends BufferAttribute {
+  meshPerAttribute: number;
+}
+
+export interface InstancedInterleavedBuffer extends InterleavedBuffer {
+  meshPerAttribute: number;
+}
+
+export interface GLBufferAttribute {
+  buffer: unknown;
+  type: number;
+  itemSize: number;
+  elementSize: number;
+  count: number;
+  normalized: boolean;
+  setBuffer(buffer: unknown): GLBufferAttribute;
+  setItemSize(size: number): GLBufferAttribute;
+  setType(type: number, elementSize: number): GLBufferAttribute;
+  setCount(count: number): GLBufferAttribute;
+}
+
+const attributeTypes: any = three_attributes();
+export type TypedAttributeConstructor = {
+  new (
+    array: number[] | number,
+    itemSize: number,
+    normalized?: boolean
+  ): BufferAttribute;
+};
+export const BufferAttribute = attributeTypes.BufferAttribute as {
+  new (array: number[], itemSize: number, normalized?: boolean): BufferAttribute;
+};
+export const Int8BufferAttribute =
+  attributeTypes.Int8BufferAttribute as TypedAttributeConstructor;
+export const Uint8BufferAttribute =
+  attributeTypes.Uint8BufferAttribute as TypedAttributeConstructor;
+export const Uint8ClampedBufferAttribute =
+  attributeTypes.Uint8ClampedBufferAttribute as TypedAttributeConstructor;
+export const Int16BufferAttribute =
+  attributeTypes.Int16BufferAttribute as TypedAttributeConstructor;
+export const Uint16BufferAttribute =
+  attributeTypes.Uint16BufferAttribute as TypedAttributeConstructor;
+export const Int32BufferAttribute =
+  attributeTypes.Int32BufferAttribute as TypedAttributeConstructor;
+export const Uint32BufferAttribute =
+  attributeTypes.Uint32BufferAttribute as TypedAttributeConstructor;
+export const Float16BufferAttribute =
+  attributeTypes.Float16BufferAttribute as TypedAttributeConstructor;
+export const Float32BufferAttribute =
+  attributeTypes.Float32BufferAttribute as TypedAttributeConstructor;
+export const InterleavedBuffer = attributeTypes.InterleavedBuffer as {
+  new (array: number[], stride: number): InterleavedBuffer;
+};
+export const InterleavedBufferAttribute = attributeTypes.InterleavedBufferAttribute as {
+  new (
+    data: InterleavedBuffer,
+    itemSize: number,
+    offset: number,
+    normalized?: boolean
+  ): InterleavedBufferAttribute;
+};
+export const InstancedBufferAttribute = attributeTypes.InstancedBufferAttribute as {
+  new (
+    array: number[],
+    itemSize: number,
+    normalized?: boolean,
+    meshPerAttribute?: number
+  ): InstancedBufferAttribute;
+};
+export const InstancedInterleavedBuffer = attributeTypes.InstancedInterleavedBuffer as {
+  new (
+    array: number[],
+    stride: number,
+    meshPerAttribute?: number
+  ): InstancedInterleavedBuffer;
+};
+export const GLBufferAttribute = function (...args: any[]) {
+  return three_gl_attribute(args);
+} as unknown as {
+  new (
+    buffer: unknown,
+    type: number,
+    itemSize: number,
+    elementSize: number,
+    count: number,
+    normalized?: boolean
+  ): GLBufferAttribute;
+};
+
+export interface BufferGeometry {
+  type: string;
+  attributes: Record<string, AttributeComponents>;
+  index: BufferAttribute | null;
+  setAttribute(name: string, attribute: AttributeComponents): BufferGeometry;
+  getAttribute(name: string): AttributeComponents;
+  hasAttribute(name: string): boolean;
+  deleteAttribute(name: string): BufferGeometry;
+  setIndex(index: number[] | BufferAttribute | null): BufferGeometry;
+  getIndex(): BufferAttribute | null;
+  setFromPoints(points: (Vector2 | Vector3)[]): BufferGeometry;
+  translate(x: number, y: number, z: number): BufferGeometry;
+  scale(x: number, y: number, z: number): BufferGeometry;
+}
+
+export interface InstancedBufferGeometry extends BufferGeometry {
+  instanceCount: number;
+}
+
+export const BufferGeometry = function () {
+  return three_buffer_geometry(false);
+} as unknown as { new (): BufferGeometry };
+export const InstancedBufferGeometry = function () {
+  return three_buffer_geometry(true);
+} as unknown as { new (): InstancedBufferGeometry };
