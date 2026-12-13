@@ -1,4 +1,4 @@
-#include "../ui/components.h"
+#include "core.h"
 
 static zx_value set_vector(zx_value captures, zx_value args) {
   zx_value v = u_at(captures, 0);
@@ -30,22 +30,102 @@ static zx_value read_transform(zx_value captures, zx_value args) {
   return zxv_list(u_get(v, "x"), u_get(v, "y"), u_get(v, "z"));
 }
 
-static zx_value add_child(zx_value captures, zx_value args) {
-  zx_value parent = u_at(captures, 0);
-  for (size_t i = 0; i < u_length(args); i++) {
-    zx_value child = u_at(args, i);
-    if (zxv_equal(child, parent)) {
-      zxv_throw(zxv_string("Object3D cannot contain itself"));
-    }
-    u_push(u_get(parent, "children"), child);
+enum {
+  ADD_OBJECT,
+  REMOVE_OBJECT,
+  DETACH_OBJECT,
+  CLEAR_OBJECT,
+  TRAVERSE,
+  TRAVERSE_VISIBLE,
+  LOOK_AT
+};
+
+static void detach(zx_value child) {
+  zx_value parent = u_get(child, "parent");
+  if (!u_is_object(parent)) {
+    return;
   }
-  return parent;
+  zx_value children = u_get(parent, "children");
+  three_remove(children, three_index(children, child));
+  u_set(child, "parent", zxv_null());
+  zxv_method1(child, "dispatchEvent", zxv_record("type", zxv_string("removed")));
+  zxv_method1(parent, "dispatchEvent",
+              zxv_record("type", zxv_string("childremoved"), "child", child));
+}
+
+static zx_value tree_action(zx_value captures, zx_value args) {
+  zx_value obj = u_at(captures, 0), children = u_get(obj, "children");
+  int op = u_int(captures, 1);
+  if (op == DETACH_OBJECT) {
+    detach(obj);
+  } else if (op == CLEAR_OBJECT) {
+    for (int i = (int)u_length(children) - 1; i >= 0; i--) {
+      zx_value child = u_at(children, i);
+      if (zxv_truth(u_get(child, "isObject3D"))) {
+        detach(child);
+      }
+    }
+  } else if (op == TRAVERSE || op == TRAVERSE_VISIBLE) {
+    if (op == TRAVERSE_VISIBLE && !zxv_truth(u_get(obj, "visible"))) {
+      return zxv_undefined();
+    }
+    zxv_call1(u_at(args, 0), obj);
+    for (size_t i = 0; i < u_length(children); i++) {
+      zx_value child = u_at(children, i);
+      if (zxv_truth(u_get(child, "isObject3D"))) {
+        zxv_call1(u_get(child, op == TRAVERSE ? "traverse" : "traverseVisible"),
+                  u_at(args, 0));
+      }
+    }
+    return zxv_undefined();
+  } else if (op == LOOK_AT) {
+    zx_value p = u_at(args, 0);
+    u_attr(obj, "lookAt",
+           u_is_object(p) ? zxv_list(u_get(p, "x"), u_get(p, "y"), u_get(p, "z"))
+                          : args);
+    return zxv_undefined();
+  } else {
+    for (size_t i = 0; i < u_length(args); i++) {
+      zx_value child = u_at(args, i);
+      if (!u_is_object(child) || !zxv_truth(u_get(child, "isObject3D"))) {
+        continue;
+      }
+      if (op == REMOVE_OBJECT) {
+        if (zxv_equal(u_get(child, "parent"), obj)) {
+          detach(child);
+        }
+        continue;
+      }
+      for (zx_value p = obj; u_is_object(p); p = u_get(p, "parent")) {
+        if (zxv_equal(p, child)) {
+          zxv_throw(zxv_string("Object3D cannot contain an ancestor"));
+        }
+      }
+      detach(child);
+      u_set(child, "parent", obj);
+      u_push(children, child);
+      zxv_method1(child, "dispatchEvent", zxv_record("type", zxv_string("added")));
+      zxv_method1(obj, "dispatchEvent",
+                  zxv_record("type", zxv_string("childadded"), "child", child));
+    }
+  }
+  return obj;
 }
 
 static zx_value object3d(zx_value tag, const char *type) {
   zx_value node = u_element(tag, zxv_object(), zxv_array());
   u_set(node, "type", zxv_string(type));
-  u_set(node, "add", u_bind(add_child, node, 0, 0));
+  attach_events(node);
+  u_set(node, "parent", zxv_null());
+  u_set(node, "name", zxv_string(""));
+  u_set(node, "isObject3D", zxv_boolean(1));
+  u_set(node, "layers", make_layers());
+  const char *methods[] = {"add",   "remove",   "removeFromParent",
+                           "clear", "traverse", "traverseVisible",
+                           "lookAt"};
+  for (int i = 0; i <= LOOK_AT; i++) {
+    u_set(node, methods[i], u_bind(tree_action, node, i, 0));
+  }
   u_set(node, "visible", zxv_boolean(1));
   u_attr(node, "visible", u_bind(read_transform, node, 1, 0));
   const char *axes[] = {"position", "rotation", "scale"};
@@ -126,6 +206,9 @@ static zx_value light(zx_value tag, const char *type, zx_value color,
   zx_value node = object3d(tag, type);
   u_attr(node, "color", u_is_undefined(color) ? zxv_string("#ffffff") : color);
   u_attr(node, "intensity", dimension(intensity, 1));
+  u_set(node, "intensity", dimension(intensity, 1));
+  u_set(node, "isLight", zxv_boolean(1));
+  u_set(node, "color", u_get(u_get(node, "props"), "color"));
   return node;
 }
 
@@ -146,4 +229,114 @@ zx_value three_hemisphere(zx_value sky, zx_value ground, zx_value intensity) {
   u_number(u_get(node, "position"), "y", 1);
   u_attr(node, "groundColor", u_is_undefined(ground) ? zxv_string("#ffffff") : ground);
   return node;
+}
+
+/* Read live numeric properties on each frame, including edits after construction. */
+static zx_value read_property(zx_value captured, zx_value args) {
+  (void)args;
+  return zxv_get(u_at(captured, 0), u_at(captured, 1));
+}
+
+static void scene_number(zx_value obj, const char *key, zx_value input,
+                         double initial) {
+  u_set(obj, key, three_option(input, initial));
+  u_attr(obj, key, zxv_bind(read_property, zxv_list(obj, zxv_string(key))));
+}
+
+enum {
+  OBJECT_NODE,
+  BONE_NODE,
+  LIGHT_NODE,
+  POINT_LIGHT,
+  SPOT_LIGHT,
+  RING_SHAPE,
+  CYLINDER_SHAPE,
+  CONE_SHAPE
+};
+
+static zx_value radial_geometry(int kind, zx_value args) {
+  const char *ring[] = {"innerRadius", "outerRadius", "thetaSegments",
+                        "phiSegments", "thetaStart",  "thetaLength"};
+  const char *cylinder[] = {"radiusTop",      "radiusBottom",   "height",
+                            "radialSegments", "heightSegments", "openEnded",
+                            "thetaStart",     "thetaLength"};
+  const char *cone[] = {"radius",    "height",     "radialSegments", "heightSegments",
+                        "openEnded", "thetaStart", "thetaLength"};
+  const char **keys = kind == RING_SHAPE ? ring : kind == CONE_SHAPE ? cone : cylinder;
+  int count = kind == RING_SHAPE ? 6 : kind == CONE_SHAPE ? 7 : 8;
+  const char *tag = kind == RING_SHAPE   ? "ringGeometry"
+                    : kind == CONE_SHAPE ? "coneGeometry"
+                                         : "cylinderGeometry";
+  const char *name = kind == RING_SHAPE   ? "RingGeometry"
+                     : kind == CONE_SHAPE ? "ConeGeometry"
+                                          : "CylinderGeometry";
+  zx_value params = zxv_object(), values = zxv_array();
+  for (int i = 0; i < count; i++) {
+    int open = kind != RING_SHAPE && i == count - 3;
+    double initial = i == count - 1                              ? 6.283185307179586
+                     : i == count - 2 || open                    ? 0
+                     : i == count - (kind == RING_SHAPE ? 4 : 5) ? 32
+                     : i == 0 && kind == RING_SHAPE              ? .5
+                                                                 : 1;
+    zx_value value = three_option(u_at(args, i), initial);
+    u_set(params, keys[i], open ? zxv_boolean(zxv_truth(value)) : value);
+    u_push(values, open ? zxv_number(zxv_truth(value)) : value);
+  }
+  zx_value node = geometry(zxv_string(tag), values);
+  u_set(node, "type", zxv_string(name));
+  u_set(node, "parameters", params);
+  return node;
+}
+
+static zx_value make_scene_item(zx_value which, zx_value args) {
+  int kind = (int)zxv_as_number(which);
+  if (kind >= RING_SHAPE) {
+    return radial_geometry(kind, args);
+  }
+  if (kind == OBJECT_NODE || kind == BONE_NODE) {
+    zx_value obj =
+        object3d(zxv_string("group"), kind == OBJECT_NODE ? "Object3D" : "Bone");
+    if (kind == BONE_NODE) {
+      u_set(obj, "isBone", zxv_boolean(1));
+    }
+    return obj;
+  }
+  const char *type = kind == POINT_LIGHT  ? "PointLight"
+                     : kind == SPOT_LIGHT ? "SpotLight"
+                                          : "Light";
+  zx_value node =
+      kind == LIGHT_NODE
+          ? object3d(zxv_string("group"), type)
+          : light(zxv_string(kind == POINT_LIGHT ? "pointLight" : "spotLight"), type,
+                  u_at(args, 0), u_at(args, 1));
+  u_set(node, "isLight", zxv_boolean(1));
+  if (kind == LIGHT_NODE) {
+    u_set(node, "color",
+          u_is_undefined(u_at(args, 0)) ? zxv_string("#ffffff") : u_at(args, 0));
+    u_set(node, "intensity", three_option(u_at(args, 1), 1));
+    return node;
+  }
+  scene_number(node, "intensity", u_at(args, 1), 1);
+  scene_number(node, "distance", u_at(args, 2), 0);
+  scene_number(node, "decay", u_at(args, kind == SPOT_LIGHT ? 5 : 3), 2);
+  if (kind == SPOT_LIGHT) {
+    u_set(node, "isSpotLight", zxv_boolean(1));
+    u_number(u_get(node, "position"), "y", 1);
+    scene_number(node, "angle", u_at(args, 3), 1.0471975511965976);
+    scene_number(node, "penumbra", u_at(args, 4), 0);
+  } else {
+    u_set(node, "isPointLight", zxv_boolean(1));
+  }
+  return node;
+}
+
+zx_value three_scene_items(void) {
+  const char *names[] = {"Object3D",         "Bone",        "Light",
+                         "PointLight",       "SpotLight",   "RingGeometry",
+                         "CylinderGeometry", "ConeGeometry"};
+  zx_value api = zxv_object();
+  for (int i = 0; i <= CONE_SHAPE; i++) {
+    u_set(api, names[i], zxv_bind(make_scene_item, zxv_number(i)));
+  }
+  return api;
 }

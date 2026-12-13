@@ -28,7 +28,17 @@ import {
   three_hemisphere
 } from "./objects.c";
 
-export interface Object3D {
+export interface Object3D extends EventDispatcher {
+  name: string;
+  isObject3D: boolean;
+  parent: Object3D | null;
+  layers: Layers;
+  remove(...objects: Object3D[]): Object3D;
+  removeFromParent(): Object3D;
+  clear(): Object3D;
+  traverse(callback: (object: Object3D) => void): void;
+  traverseVisible(callback: (object: Object3D) => void): void;
+  lookAt(x: number | Vector3, y?: number, z?: number): void;
   type: string;
   position: Vector3;
   rotation: Vector3;
@@ -53,7 +63,10 @@ export interface MaterialParameters {
 export const Group = three_group as unknown as { new (): Object3D };
 export const Scene = three_scene as unknown as { new (): Object3D };
 export const Mesh = three_mesh as unknown as {
-  new (geometry: Element | BufferGeometry, material: Element): Object3D;
+  new (
+    geometry: Element | BufferGeometry | RadialGeometry,
+    material: Element
+  ): Object3D;
 };
 export const MeshBasicMaterial = function (...args: any[]) {
   return three_basic(args[0]);
@@ -548,3 +561,144 @@ export const BufferGeometry = function () {
 export const InstancedBufferGeometry = function () {
   return three_buffer_geometry(true);
 } as unknown as { new (): InstancedBufferGeometry };
+
+import { three_core } from "./core.c";
+import { three_scene_items } from "./objects.c";
+
+const core: any = three_core();
+const sceneItems: any = three_scene_items();
+
+export interface EventDispatcher {
+  addEventListener(type: string, handler: (event: any) => void): void;
+  removeEventListener(type: string, handler: (event: any) => void): void;
+  hasEventListener(type: string, handler: (event: any) => void): boolean;
+  dispatchEvent(event: any): void;
+}
+
+export const EventDispatcher = core.EventDispatcher as { new (): EventDispatcher };
+
+export interface Layers {
+  mask: number;
+  set(channel: number): void;
+  enable(channel: number): void;
+  disable(channel: number): void;
+  enableAll(): void;
+  disableAll(): void;
+  toggle(channel: number): void;
+  test(other: Layers): boolean;
+  isEnabled(channel: number): boolean;
+}
+
+export const Layers = core.Layers as { new (): Layers };
+
+export interface Clock {
+  autoStart: boolean;
+  running: boolean;
+  elapsedTime: number;
+  oldTime: number;
+  startTime: number;
+  start(): void;
+  stop(): void;
+  getDelta(): number;
+  getElapsedTime(): number;
+}
+
+export const Clock = core.Clock as { new (autoStart?: boolean): Clock };
+
+export interface Timer {
+  update(timestamp?: number): Timer;
+  reset(): Timer;
+  setTimescale(timescale: number): Timer;
+  getTimescale(): number;
+  getDelta(): number;
+  getElapsed(): number;
+}
+
+export const Timer = core.Timer as { new (): Timer };
+export const Object3D = sceneItems.Object3D as { new (): Object3D };
+
+export interface Bone extends Object3D {
+  isBone: boolean;
+}
+
+export const Bone = sceneItems.Bone as { new (): Bone };
+
+export interface Light extends Object3D {
+  isLight: boolean;
+  intensity: number;
+  color: string;
+}
+
+export interface PointLight extends Light {
+  distance: number;
+  decay: number;
+}
+
+export interface SpotLight extends PointLight {
+  angle: number;
+  penumbra: number;
+}
+
+export const Light = sceneItems.Light as {
+  new (color?: string, intensity?: number): Light;
+};
+export const PointLight = sceneItems.PointLight as {
+  new (
+    color?: string,
+    intensity?: number,
+    distance?: number,
+    decay?: number
+  ): PointLight;
+};
+export const SpotLight = sceneItems.SpotLight as {
+  new (
+    color?: string,
+    intensity?: number,
+    distance?: number,
+    angle?: number,
+    penumbra?: number,
+    decay?: number
+  ): SpotLight;
+};
+
+export interface RadialGeometry {
+  type: string;
+  parameters: Record<string, any>;
+  tag: string;
+  props: any;
+  children: Element[];
+}
+
+export const RingGeometry = sceneItems.RingGeometry as {
+  new (
+    innerRadius?: number,
+    outerRadius?: number,
+    thetaSegments?: number,
+    phiSegments?: number,
+    thetaStart?: number,
+    thetaLength?: number
+  ): RadialGeometry;
+};
+export const CylinderGeometry = sceneItems.CylinderGeometry as {
+  new (
+    radiusTop?: number,
+    radiusBottom?: number,
+    height?: number,
+    radialSegments?: number,
+    heightSegments?: number,
+    openEnded?: boolean,
+    thetaStart?: number,
+    thetaLength?: number
+  ): RadialGeometry;
+};
+export const ConeGeometry = sceneItems.ConeGeometry as {
+  new (
+    radius?: number,
+    height?: number,
+    radialSegments?: number,
+    heightSegments?: number,
+    openEnded?: boolean,
+    thetaStart?: number,
+    thetaLength?: number
+  ): RadialGeometry;
+};

@@ -29,3 +29,5 @@ export declare function three_hemisphere(
   ground?: string,
   intensity?: number
 ): unknown;
+
+export declare function three_scene_items(): unknown;
