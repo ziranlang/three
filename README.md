@@ -71,14 +71,26 @@ export default <Canvas style="height: 320px" camera={{ position: [0, 0, 4] }}>
 </Canvas>;
 ```
 
-`Scene`, `Group` and `Mesh` expose mutable transforms, `visible` and `add`.
-`Vector3` supports `set` and `setScalar`. `Shape` accepts `Vector2` points or
+`Scene`, `Group`, `Mesh`, `Object3D` and `Bone` support mutable transforms,
+parenting, removal, traversal, scene events and layer masks. The geometry and
+material descriptors of a mesh are also present in its render children. Use
+`traverse` to visit just the objects. `Clock` and `Timer` measure seconds, and
+`Timer.update` accepts timestamps in milliseconds.
+
+`Vector2`, `Vector3` and `Vector4` share mutable vector operations. Matrices
+accept row-major arguments and store column-major elements. `Matrix3` and
+`Matrix4` can build transforms, multiply, transpose and invert. Rotations can
+be constructed from Euler angles or an axis and angle. `Spherical` and
+`Cylindrical` convert Cartesian coordinates.
+
+`Shape` accepts `Vector2` points or
 `moveTo`, `lineTo`, `absarc` and `closePath`. `ShapeGeometry` and
 `ExtrudeGeometry` triangulate a single simple contour, including concave
 polygons. Extrusions can have rounded bevels. Holes and extrusion along a path
-are unsupported. Other constructors cover plane, box, sphere and circle
-geometry, basic, Lambert and standard materials, and ambient, directional and
-hemisphere lights. See `three.ts` for the supported arguments. These objects
+are unsupported. Other constructors cover plane, box, sphere, circle, ring,
+cylinder and cone geometry, basic, Lambert and standard materials, and ambient,
+directional, point, spot and hemisphere lights. See `three.ts` for the supported
+arguments. These objects
 are scene descriptors with a subset of the upstream API.
 
 ## Using the same compiled entry from different languages

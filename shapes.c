@@ -1,6 +1,6 @@
 /* Build indexed BufferGeometry once in portable ZX. The native GL and WebGL
  * renderers consume its ordinary attributes, including for ray picking. */
-#include "../ui/components.h"
+#include "vectors.h"
 #include <stdlib.h>
 #define PI 3.141592653589793
 
@@ -13,10 +13,7 @@ typedef struct {
 } Buffers;
 
 zx_value three_vector2(zx_value x, zx_value y) {
-  zx_value p = zxv_object();
-  u_number(p, "x", u_value_number(x));
-  u_number(p, "y", u_value_number(y));
-  return p;
+  return vec2(u_value_number(x), u_value_number(y));
 }
 
 static zx_value command(zx_value captures, zx_value args) {

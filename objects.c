@@ -1,22 +1,9 @@
 #include "core.h"
 
-static zx_value set_vector(zx_value captures, zx_value args) {
-  zx_value v = u_at(captures, 0);
-  int scalar = u_int(captures, 1);
-  u_set(v, "x", u_at(args, 0));
-  u_set(v, "y", u_at(args, scalar ? 0 : 1));
-  u_set(v, "z", u_at(args, scalar ? 0 : 2));
-  return v;
-}
+#include "vectors.h"
 
 zx_value three_vector3(zx_value x, zx_value y, zx_value z) {
-  zx_value v = zxv_object();
-  u_number(v, "x", u_value_number(x));
-  u_number(v, "y", u_value_number(y));
-  u_number(v, "z", u_value_number(z));
-  u_set(v, "set", u_bind(set_vector, v, 0, 0));
-  u_set(v, "setScalar", u_bind(set_vector, v, 1, 0));
-  return v;
+  return vec3(u_value_number(x), u_value_number(y), u_value_number(z));
 }
 
 /* The same nodes work inside a Fiber Canvas and in a retained object tree.

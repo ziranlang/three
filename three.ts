@@ -4,8 +4,27 @@ export interface Vector3 {
   x: number;
   y: number;
   z: number;
+  isVector3: boolean;
   set(x: number, y: number, z: number): Vector3;
   setScalar(value: number): Vector3;
+  copy(other: Vector3): Vector3;
+  clone(): Vector3;
+  add(other: Vector3): Vector3;
+  sub(other: Vector3): Vector3;
+  multiplyScalar(scale: number): Vector3;
+  divideScalar(scale: number): Vector3;
+  dot(other: Vector3): number;
+  length(): number;
+  lengthSq(): number;
+  normalize(): Vector3;
+  distanceTo(other: Vector3): number;
+  distanceToSquared(other: Vector3): number;
+  lerp(other: Vector3, t: number): Vector3;
+  toArray(array?: number[], offset?: number): number[];
+  fromArray(array: number[], offset?: number): Vector3;
+  equals(other: Vector3): boolean;
+  cross(other: Vector3): Vector3;
+  applyMatrix4(matrix: Matrix4): Vector3;
 }
 
 export const Vector3 = function (...args: any[]) {
@@ -110,6 +129,27 @@ import {
 export interface Vector2 {
   x: number;
   y: number;
+  isVector2: boolean;
+  set(x: number, y: number): Vector2;
+  setScalar(value: number): Vector2;
+  copy(other: Vector2): Vector2;
+  clone(): Vector2;
+  add(other: Vector2): Vector2;
+  sub(other: Vector2): Vector2;
+  multiplyScalar(scale: number): Vector2;
+  divideScalar(scale: number): Vector2;
+  dot(other: Vector2): number;
+  length(): number;
+  lengthSq(): number;
+  normalize(): Vector2;
+  distanceTo(other: Vector2): number;
+  distanceToSquared(other: Vector2): number;
+  lerp(other: Vector2, t: number): Vector2;
+  toArray(array?: number[], offset?: number): number[];
+  fromArray(array: number[], offset?: number): Vector2;
+  equals(other: Vector2): boolean;
+  cross(other: Vector2): number;
+  applyMatrix3(matrix: Matrix3): Vector2;
 }
 
 export interface Shape {
@@ -701,4 +741,199 @@ export const ConeGeometry = sceneItems.ConeGeometry as {
     thetaStart?: number,
     thetaLength?: number
   ): RadialGeometry;
+};
+
+import { three_numerics } from "./numerics.c";
+
+const numerics: any = three_numerics();
+export const MathUtils = numerics.MathUtils as {
+  DEG2RAD: number;
+  RAD2DEG: number;
+  clamp(value: number, min: number, max: number): number;
+  euclideanModulo(n: number, m: number): number;
+  mapLinear(x: number, a1: number, a2: number, b1: number, b2: number): number;
+  inverseLerp(x: number, y: number, value: number): number;
+  lerp(x: number, y: number, t: number): number;
+  damp(x: number, y: number, lambda: number, dt: number): number;
+  pingpong(x: number, length?: number): number;
+  smoothstep(x: number, min: number, max: number): number;
+  smootherstep(x: number, min: number, max: number): number;
+  degToRad(degrees: number): number;
+  radToDeg(radians: number): number;
+  isPowerOfTwo(value: number): boolean;
+  ceilPowerOfTwo(value: number): number;
+  floorPowerOfTwo(value: number): number;
+};
+
+export interface Matrix2 {
+  isMatrix2: boolean;
+  elements: number[];
+  identity(): Matrix2;
+  set(...elements: number[]): Matrix2;
+  fromArray(array: number[], offset?: number): Matrix2;
+  toArray(array?: number[], offset?: number): number[];
+  copy(matrix: Matrix2): Matrix2;
+  clone(): Matrix2;
+  multiply(m: Matrix2): Matrix2;
+  premultiply(m: Matrix2): Matrix2;
+  multiplyMatrices(a: Matrix2, b: Matrix2): Matrix2;
+  multiplyScalar(n: number): Matrix2;
+  transpose(): Matrix2;
+  determinant(): number;
+  invert(): Matrix2;
+}
+
+export const Matrix2 = numerics.Matrix2 as { new (...values: number[]): Matrix2 };
+
+export interface Matrix3 {
+  isMatrix3: boolean;
+  elements: number[];
+  identity(): Matrix3;
+  set(...elements: number[]): Matrix3;
+  fromArray(array: number[], offset?: number): Matrix3;
+  toArray(array?: number[], offset?: number): number[];
+  copy(matrix: Matrix3): Matrix3;
+  clone(): Matrix3;
+  multiply(m: Matrix3): Matrix3;
+  premultiply(m: Matrix3): Matrix3;
+  multiplyMatrices(a: Matrix3, b: Matrix3): Matrix3;
+  multiplyScalar(n: number): Matrix3;
+  transpose(): Matrix3;
+  determinant(): number;
+  invert(): Matrix3;
+  makeTranslation(x: number, y: number): Matrix3;
+  makeScale(x: number, y: number): Matrix3;
+  makeRotation(angle: number): Matrix3;
+}
+
+export const Matrix3 = numerics.Matrix3 as { new (...values: number[]): Matrix3 };
+
+export interface Vector4 {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  isVector4: boolean;
+  set(x: number, y: number, z: number, w: number): Vector4;
+  setScalar(value: number): Vector4;
+  copy(other: Vector4): Vector4;
+  clone(): Vector4;
+  add(other: Vector4): Vector4;
+  sub(other: Vector4): Vector4;
+  multiplyScalar(scale: number): Vector4;
+  divideScalar(scale: number): Vector4;
+  dot(other: Vector4): number;
+  length(): number;
+  lengthSq(): number;
+  normalize(): Vector4;
+  distanceTo(other: Vector4): number;
+  distanceToSquared(other: Vector4): number;
+  lerp(other: Vector4, t: number): Vector4;
+  toArray(array?: number[], offset?: number): number[];
+  fromArray(array: number[], offset?: number): Vector4;
+  equals(other: Vector4): boolean;
+  applyMatrix4(matrix: Matrix4): Vector4;
+}
+
+export const Vector4 = numerics.Vector4 as {
+  new (x?: number, y?: number, z?: number, w?: number): Vector4;
+};
+
+export interface Matrix4 {
+  isMatrix4: boolean;
+  elements: number[];
+  identity(): Matrix4;
+  set(...elements: number[]): Matrix4;
+  fromArray(array: number[], offset?: number): Matrix4;
+  toArray(array?: number[], offset?: number): number[];
+  copy(matrix: Matrix4): Matrix4;
+  clone(): Matrix4;
+  multiply(m: Matrix4): Matrix4;
+  premultiply(m: Matrix4): Matrix4;
+  multiplyMatrices(a: Matrix4, b: Matrix4): Matrix4;
+  multiplyScalar(n: number): Matrix4;
+  transpose(): Matrix4;
+  determinant(): number;
+  invert(): Matrix4;
+  makeTranslation(x: number, y: number, z: number): Matrix4;
+  makeScale(x: number, y: number, z: number): Matrix4;
+  makeRotationX(angle: number): Matrix4;
+  makeRotationY(angle: number): Matrix4;
+  makeRotationZ(angle: number): Matrix4;
+}
+
+export const Matrix4 = numerics.Matrix4 as { new (...values: number[]): Matrix4 };
+
+export interface Spherical {
+  radius: number;
+  phi: number;
+  theta: number;
+  set(radius: number, phi: number, theta: number): Spherical;
+  copy(source: Spherical): Spherical;
+  clone(): Spherical;
+  setFromVector3(v: Vector3): Spherical;
+  setFromCartesianCoords(x: number, y: number, z: number): Spherical;
+  makeSafe(): Spherical;
+}
+
+export const Spherical = numerics.Spherical as {
+  new (radius?: number, phi?: number, theta?: number): Spherical;
+};
+
+export interface Cylindrical {
+  radius: number;
+  theta: number;
+  y: number;
+  set(radius: number, theta: number, y: number): Cylindrical;
+  copy(source: Cylindrical): Cylindrical;
+  clone(): Cylindrical;
+  setFromVector3(v: Vector3): Cylindrical;
+  setFromCartesianCoords(x: number, y: number, z: number): Cylindrical;
+}
+
+export const Cylindrical = numerics.Cylindrical as {
+  new (radius?: number, theta?: number, y?: number): Cylindrical;
+};
+
+export interface Euler {
+  x: number;
+  y: number;
+  z: number;
+  order: string;
+  set(x: number, y: number, z: number, order?: string): Euler;
+  copy(source: Euler): Euler;
+  clone(): Euler;
+  toArray(): any[];
+  fromArray(values: any[]): Euler;
+}
+
+export const Euler = numerics.Euler as {
+  new (x?: number, y?: number, z?: number, order?: string): Euler;
+};
+
+export interface Quaternion {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  set(x: number, y: number, z: number, w: number): Quaternion;
+  copy(source: Quaternion): Quaternion;
+  clone(): Quaternion;
+  toArray(): any[];
+  fromArray(values: any[]): Quaternion;
+  dot(q: Quaternion): number;
+  length(): number;
+  lengthSq(): number;
+  normalize(): Quaternion;
+  setFromAxisAngle(axis: Vector3, angle: number): Quaternion;
+  setFromEuler(euler: Euler): Quaternion;
+  multiply(q: Quaternion): Quaternion;
+  premultiply(q: Quaternion): Quaternion;
+  conjugate(): Quaternion;
+  invert(): Quaternion;
+  identity(): Quaternion;
+}
+
+export const Quaternion = numerics.Quaternion as {
+  new (x?: number, y?: number, z?: number, w?: number): Quaternion;
 };
