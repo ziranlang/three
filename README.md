@@ -291,3 +291,14 @@ clip releases a property. Normal blending, discrete, linear, cubic and
 quaternion interpolation, scalar properties such as `.position[x]`, and
 named scene children are supported. Group membership is available separately.
 Group playback, additive mixing and automatic crossfades are still pending.
+
+## Asset loading
+
+Frontends own I/O. Enable `Cache` and supply resolved keys with the `file:`,
+`image:` or `image-bitmap:` prefix. The C loaders read cached values and invoke
+callbacks synchronously. Cache misses call `onError` or throw. Supply decoded
+images and audio buffers, parsed JSON, and a `parse` callback for a custom data
+or compressed texture format. There is no network client or media decoder in
+this module. JSON parsing supports keyframe clips, simple typed geometry,
+material parameters and non-mesh scene hierarchies. The data, compressed and
+audio loader comparisons measure URL and request settings only.

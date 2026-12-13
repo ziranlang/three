@@ -2191,3 +2191,140 @@ export const AnimationMixer = motion.AnimationMixer as {
 export const AnimationAction = motion.AnimationAction as {
   new (mixer: AnimationMixer, clip: AnimationClip, root?: Object3D): AnimationAction;
 };
+
+import { three_loaders } from "./loaders.c";
+
+const loaders: any = three_loaders({
+  motion,
+  materials,
+  textures,
+  attributes: attributeTypes,
+  BufferGeometry,
+  nodes: { Scene, Group, Object3D, Bone }
+});
+export const Cache = loaders.Cache as {
+  enabled: boolean;
+  files: Record<string, any>;
+  add(key: string, data: any): void;
+  get(key: string): any;
+  remove(key: string): void;
+  clear(): void;
+};
+export const LoaderUtils = loaders.LoaderUtils as {
+  extractUrlBase(url: string): string;
+  resolveURL(url: string, path: string): string;
+};
+
+export interface LoadingManager {
+  onStart?: (url: string, loaded: number, total: number) => void;
+  onLoad?: () => void;
+  onProgress?: (url: string, loaded: number, total: number) => void;
+  onError?: (url: string) => void;
+  itemStart(url: string): void;
+  itemEnd(url: string): void;
+  itemError(url: string): void;
+  resolveURL(url: string): string;
+  setURLModifier(fn: (url: string) => string): LoadingManager;
+}
+
+export const LoadingManager = loaders.LoadingManager as {
+  new (
+    onLoad?: () => void,
+    onProgress?: (url: string, loaded: number, total: number) => void,
+    onError?: (url: string) => void
+  ): LoadingManager;
+};
+export const DefaultLoadingManager = loaders.DefaultLoadingManager as LoadingManager;
+
+export interface Loader {
+  manager: LoadingManager;
+  path: string;
+  resourcePath: string;
+  crossOrigin: string;
+  withCredentials: boolean;
+  requestHeader: Record<string, string>;
+  setPath(path: string): Loader;
+  setResourcePath(path: string): Loader;
+  setCrossOrigin(value: string): Loader;
+  setWithCredentials(value: boolean): Loader;
+  setRequestHeader(headers: Record<string, string>): Loader;
+}
+
+export interface AssetLoader extends Loader {
+  load(
+    url: string | string[],
+    onLoad?: (asset: any) => void,
+    onProgress?: any,
+    onError?: (url: any) => void
+  ): any;
+}
+
+export interface FileLoader extends AssetLoader {
+  setMimeType(value: string): FileLoader;
+  setResponseType(value: string): FileLoader;
+  mimeType: string;
+  responseType: string;
+}
+
+export interface ImageBitmapLoader extends AssetLoader {
+  setOptions(options: Record<string, any>): ImageBitmapLoader;
+  options: Record<string, any>;
+}
+
+export interface AnimationLoader extends AssetLoader {
+  parse(data: any[]): AnimationClip[];
+}
+
+export interface BufferGeometryLoader extends AssetLoader {
+  parse(data: any): BufferGeometry;
+}
+
+export interface MaterialLoader extends AssetLoader {
+  parse(data: any): any;
+}
+
+export interface ObjectLoader extends AssetLoader {
+  parse(data: any, onLoad?: (object: Object3D) => void): Object3D;
+}
+
+export interface TextureDataLoader extends AssetLoader {
+  parse: (input: any) => any;
+}
+
+export const Loader = loaders.Loader as { new (manager?: LoadingManager): Loader };
+export const FileLoader = loaders.FileLoader as {
+  new (manager?: LoadingManager): FileLoader;
+};
+export const ImageBitmapLoader = loaders.ImageBitmapLoader as {
+  new (manager?: LoadingManager): ImageBitmapLoader;
+};
+export const ImageLoader = loaders.ImageLoader as {
+  new (manager?: LoadingManager): AssetLoader;
+};
+export const TextureLoader = loaders.TextureLoader as {
+  new (manager?: LoadingManager): AssetLoader;
+};
+export const CubeTextureLoader = loaders.CubeTextureLoader as {
+  new (manager?: LoadingManager): AssetLoader;
+};
+export const AudioLoader = loaders.AudioLoader as {
+  new (manager?: LoadingManager): AssetLoader;
+};
+export const DataTextureLoader = loaders.DataTextureLoader as {
+  new (manager?: LoadingManager): TextureDataLoader;
+};
+export const CompressedTextureLoader = loaders.CompressedTextureLoader as {
+  new (manager?: LoadingManager): TextureDataLoader;
+};
+export const AnimationLoader = loaders.AnimationLoader as {
+  new (manager?: LoadingManager): AnimationLoader;
+};
+export const BufferGeometryLoader = loaders.BufferGeometryLoader as {
+  new (manager?: LoadingManager): BufferGeometryLoader;
+};
+export const MaterialLoader = loaders.MaterialLoader as {
+  new (manager?: LoadingManager): MaterialLoader;
+};
+export const ObjectLoader = loaders.ObjectLoader as {
+  new (manager?: LoadingManager): ObjectLoader;
+};
