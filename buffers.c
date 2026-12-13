@@ -6,34 +6,6 @@ enum Format { RAW, I8, U8, CLAMPED, I16, U16, I32, U32, F16, F32 };
 
 #include "precision.h"
 
-/* Three's conversion truncates the low bits of a float32 mantissa and
- * saturates magnitudes outside the finite binary16 range. */
-static int half_bits(double v) {
-  if (isnan(v)) {
-    return 0x7e00;
-  }
-  int sign = signbit(v) ? 0x8000 : 0;
-  double x = single_precision(fmin(65504, fabs(v)));
-  if (x < 1.0 / 16384) {
-    return sign + (int)floor(x * 16777216);
-  }
-  int exponent;
-  double mantissa = frexp(x, &exponent);
-  return sign + (exponent + 14) * 1024 + (int)floor(mantissa * 2048 - 1024);
-}
-
-static double half_value(int bits) {
-  int exponent = (bits >> 10) & 31, fraction = bits & 1023;
-  double sign = bits & 32768 ? -1 : 1;
-  if (exponent == 31) {
-    return fraction ? NAN : sign * INFINITY;
-  }
-  if (!exponent) {
-    return sign * fraction / 16777216;
-  }
-  return sign * ldexp(1024 + fraction, exponent - 25);
-}
-
 static zx_value convert_half(zx_value direction, zx_value arguments) {
   return zxv_number(zxv_truth(direction) ? half_value(u_int(arguments, 0))
                                          : half_bits(u_at_number(arguments, 0)));

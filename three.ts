@@ -2728,3 +2728,70 @@ export interface AudioAnalyser {
 export const AudioAnalyser = audio.AudioAnalyser as {
   new (audio: Audio, fftSize?: number): AudioAnalyser;
 };
+
+import { zx_three_canvas } from "./canvas.c";
+import { three_providers } from "./providers.c";
+
+const providers: any = three_providers({
+  Canvas: zx_three_canvas,
+  WebGLRenderTarget,
+  UniformsLib,
+  UniformsUtils
+});
+
+export interface ThreeCanvas extends Element {
+  width: number;
+  height: number;
+  style: { display: string; width?: string; height?: string };
+}
+
+export const createCanvasElement = providers.createCanvasElement as () => ThreeCanvas;
+
+export interface WebGLRenderer {
+  domElement: ThreeCanvas;
+  extensions: Record<string, unknown>;
+  info: { render: { frame: number; calls: number; triangles: number } };
+  setSize(width: number, height: number, updateStyle?: boolean): void;
+  getSize(target: Vector2): Vector2;
+  setPixelRatio(ratio: number): void;
+  getPixelRatio(): number;
+  getDrawingBufferSize(target: Vector2): Vector2;
+  getContext(): Record<string, number>;
+  render(scene: Object3D, camera: Camera): void;
+  readRenderTargetPixels(
+    target: RenderTarget,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    buffer: number[]
+  ): void;
+  dispose(): void;
+}
+
+export const WebGLRenderer = providers.WebGLRenderer as {
+  new (options?: { canvas?: ThreeCanvas }): WebGLRenderer;
+};
+export const WebGLUtils = providers.WebGLUtils as {
+  new (
+    context: Record<string, number>,
+    extensions?: Record<string, unknown>
+  ): { convert(type: number): number | null };
+};
+
+export interface PMREMGenerator {
+  fromEquirectangular(texture: Texture): RenderTarget;
+  dispose(): void;
+}
+
+export const PMREMGenerator = providers.PMREMGenerator as {
+  new (renderer: WebGLRenderer): PMREMGenerator;
+};
+export const ShaderChunk = providers.ShaderChunk as Record<string, string>;
+export const ShaderLib = providers.ShaderLib as {
+  basic: {
+    vertexShader: string;
+    fragmentShader: string;
+    uniforms: Record<string, Uniform>;
+  };
+};
