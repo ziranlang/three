@@ -2028,3 +2028,166 @@ export interface LightProbe extends Light {
 export const LightProbe = views.LightProbe as {
   new (sh?: SphericalHarmonics3, intensity?: number): LightProbe;
 };
+
+import { three_motion } from "./motion.c";
+
+const motion: any = three_motion();
+
+export interface Interpolant {
+  parameterPositions: number[];
+  sampleValues: any[];
+  valueSize: number;
+  resultBuffer: any[];
+  evaluate(t: number): any[];
+}
+
+type Interpolator = {
+  new (times: number[], values: any[], size: number, result?: any[]): Interpolant;
+};
+export const Interpolant = motion.Interpolant as Interpolator;
+export const DiscreteInterpolant = motion.DiscreteInterpolant as Interpolator;
+export const LinearInterpolant = motion.LinearInterpolant as Interpolator;
+export const CubicInterpolant = motion.CubicInterpolant as Interpolator;
+export const QuaternionLinearInterpolant =
+  motion.QuaternionLinearInterpolant as Interpolator;
+
+export interface KeyframeTrack {
+  name: string;
+  times: number[];
+  values: any[];
+  ValueTypeName: string;
+  getValueSize(): number;
+  getInterpolation(): number;
+  setInterpolation(method: number): KeyframeTrack;
+  createInterpolant(result?: any[]): Interpolant;
+  shift(seconds: number): KeyframeTrack;
+  scale(factor: number): KeyframeTrack;
+  trim(start: number, end: number): KeyframeTrack;
+  validate(): boolean;
+  clone(): KeyframeTrack;
+  optimize(): KeyframeTrack;
+}
+
+type TrackConstructor = {
+  new (
+    name: string,
+    times: number[],
+    values: any[],
+    interpolation?: number
+  ): KeyframeTrack;
+};
+export const KeyframeTrack = motion.KeyframeTrack as TrackConstructor;
+export const NumberKeyframeTrack = motion.NumberKeyframeTrack as TrackConstructor;
+export const VectorKeyframeTrack = motion.VectorKeyframeTrack as TrackConstructor;
+export const ColorKeyframeTrack = motion.ColorKeyframeTrack as TrackConstructor;
+export const QuaternionKeyframeTrack =
+  motion.QuaternionKeyframeTrack as TrackConstructor;
+export const BooleanKeyframeTrack = motion.BooleanKeyframeTrack as TrackConstructor;
+export const StringKeyframeTrack = motion.StringKeyframeTrack as TrackConstructor;
+
+export interface AnimationClip {
+  name: string;
+  duration: number;
+  tracks: KeyframeTrack[];
+  blendMode: number;
+  resetDuration(): AnimationClip;
+  trim(): AnimationClip;
+  validate(): boolean;
+  optimize(): AnimationClip;
+  clone(): AnimationClip;
+}
+
+export const AnimationClip = motion.AnimationClip as {
+  new (
+    name: string,
+    duration?: number,
+    tracks?: KeyframeTrack[],
+    blendMode?: number
+  ): AnimationClip;
+};
+export const AnimationUtils = motion.AnimationUtils as {
+  getKeyframeOrder(times: number[]): number[];
+  sortedArray(values: any[], stride: number, order: number[]): any[];
+};
+
+export interface PropertyBinding {
+  rootNode: Object3D;
+  path: string;
+  bind(): void;
+  unbind(): void;
+  getValue(buffer: any[], offset: number): void;
+  setValue(buffer: any[], offset: number): void;
+}
+
+export const PropertyBinding = motion.PropertyBinding as {
+  new (root: Object3D, path: string): PropertyBinding;
+};
+
+export interface PropertyMixer {
+  binding: PropertyBinding;
+  buffer: any[];
+  valueSize: number;
+  cumulativeWeight: number;
+  saveOriginalState(): void;
+  restoreOriginalState(): void;
+  accumulate(index: number, weight: number): void;
+  apply(index: number): void;
+}
+
+export const PropertyMixer = motion.PropertyMixer as {
+  new (binding: PropertyBinding, type: string, size: number): PropertyMixer;
+};
+
+export interface AnimationObjectGroup {
+  stats: { objects: { total: number; inUse: number } };
+  add(...objects: Object3D[]): void;
+  remove(...objects: Object3D[]): void;
+  uncache(...objects: Object3D[]): void;
+}
+
+export const AnimationObjectGroup = motion.AnimationObjectGroup as {
+  new (...objects: Object3D[]): AnimationObjectGroup;
+};
+
+export interface AnimationMixer extends EventDispatcher {
+  time: number;
+  timeScale: number;
+  getRoot(): Object3D;
+  clipAction(clip: AnimationClip, root?: Object3D): AnimationAction;
+  existingAction(clip: AnimationClip, root?: Object3D): AnimationAction | null;
+  stopAllAction(): AnimationMixer;
+  update(delta: number): AnimationMixer;
+  setTime(time: number): AnimationMixer;
+}
+
+export interface AnimationAction {
+  time: number;
+  timeScale: number;
+  weight: number;
+  enabled: boolean;
+  paused: boolean;
+  loop: number;
+  repetitions: number;
+  clampWhenFinished: boolean;
+  play(): AnimationAction;
+  stop(): AnimationAction;
+  reset(): AnimationAction;
+  isRunning(): boolean;
+  isScheduled(): boolean;
+  setLoop(loop: number, repetitions: number): AnimationAction;
+  setDuration(duration: number): AnimationAction;
+  setEffectiveWeight(weight: number): AnimationAction;
+  getEffectiveWeight(): number;
+  setEffectiveTimeScale(scale: number): AnimationAction;
+  getEffectiveTimeScale(): number;
+  getClip(): AnimationClip;
+  getRoot(): Object3D;
+  getMixer(): AnimationMixer;
+}
+
+export const AnimationMixer = motion.AnimationMixer as {
+  new (root: Object3D): AnimationMixer;
+};
+export const AnimationAction = motion.AnimationAction as {
+  new (mixer: AnimationMixer, clip: AnimationClip, root?: Object3D): AnimationAction;
+};

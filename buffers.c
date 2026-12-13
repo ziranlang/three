@@ -4,16 +4,7 @@
 
 enum Format { RAW, I8, U8, CLAMPED, I16, U16, I32, U32, F16, F32 };
 
-static double single_precision(double v) {
-  if (v == 0 || !isfinite(v)) {
-    return v;
-  }
-  int exponent;
-  frexp(fabs(v), &exponent);
-  double step = ldexp(1, exponent < -125 ? -149 : exponent - 24);
-  double rounded = rint(v / step) * step;
-  return fabs(rounded) > 3.4028234663852886e38 ? copysign(INFINITY, v) : rounded;
-}
+#include "precision.h"
 
 /* Three's conversion truncates the low bits of a float32 mantissa and
  * saturates magnitudes outside the finite binary16 range. */

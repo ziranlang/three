@@ -281,3 +281,13 @@ look-at target. Parent transforms and mesh-level intersection are still pending.
 `FrustumArray` checks visibility across multiple views. `WebXRController` provides
 space objects and event delivery. It does not connect to a headset. Area lights
 and light probes currently expose scene data only.
+
+## Keyframes and playback
+
+Create a `VectorKeyframeTrack` for `.position`, put it in an `AnimationClip`,
+then call `mixer.clipAction(clip).play()` and `mixer.update(deltaSeconds)` on
+each frame. `stop()` restores the pre-animation values when the last active
+clip releases a property. Normal blending, discrete, linear, cubic and
+quaternion interpolation, scalar properties such as `.position[x]`, and
+named scene children are supported. Group membership is available separately.
+Group playback, additive mixing and automatic crossfades are still pending.
