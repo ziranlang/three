@@ -1413,3 +1413,287 @@ export const ShaderMaterial = materials.ShaderMaterial as {
 export const RawShaderMaterial = materials.RawShaderMaterial as {
   new (options?: Record<string, any>): ShaderMaterial;
 };
+
+import { three_textures } from "./textures.c";
+
+const textures: any = three_textures();
+
+export interface Source {
+  data: any;
+  dataReady: boolean;
+  version: number;
+  getSize(target: Vector3): Vector3;
+  toJSON(): any;
+}
+
+export const Source = textures.Source as { new (data?: any): Source };
+
+export interface Texture extends EventDispatcher {
+  name: string;
+  source: Source;
+  image: any;
+  mapping: number;
+  wrapS: number;
+  wrapT: number;
+  magFilter: number;
+  minFilter: number;
+  format: number;
+  type: number;
+  anisotropy: number;
+  colorSpace: string;
+  offset: Vector2;
+  repeat: Vector2;
+  center: Vector2;
+  rotation: number;
+  matrix: Matrix3;
+  flipY: boolean;
+  generateMipmaps: boolean;
+  unpackAlignment: number;
+  version: number;
+  channel: number;
+  mipmaps: any[];
+  updateRanges: { start: number; count: number }[];
+  updateMatrix(): void;
+  transformUv(uv: Vector2): Vector2;
+  copy(source: Texture): Texture;
+  clone(): Texture;
+  dispose(): void;
+  setValues(values: Record<string, any>): void;
+  addUpdateRange(start: number, count: number): void;
+  clearUpdateRanges(): void;
+}
+
+export interface LayeredTexture extends Texture {
+  wrapR: number;
+  layerUpdates: { size: number; has(layer: number): boolean };
+  addLayerUpdate(layer: number): void;
+  clearLayerUpdates(): void;
+}
+
+export interface VolumeTexture extends Texture {
+  wrapR: number;
+}
+
+export interface CubeTexture extends Texture {
+  images: any[];
+}
+
+export interface DepthTexture extends Texture {
+  compareFunction: number | null;
+}
+
+export interface ExternalTexture extends Texture {
+  sourceTexture: any;
+}
+
+export interface VideoTexture extends Texture {
+  update(): void;
+}
+
+export interface VideoFrameTexture extends VideoTexture {
+  setFrame(frame: any): void;
+}
+
+export interface RenderTarget extends EventDispatcher {
+  width: number;
+  height: number;
+  depth: number;
+  viewport: Vector4;
+  scissor: Vector4;
+  scissorTest: boolean;
+  texture: Texture;
+  textures: Texture[];
+  depthBuffer: boolean;
+  stencilBuffer: boolean;
+  samples: number;
+  setSize(width: number, height: number, depth?: number): void;
+  dispose(): void;
+}
+
+export const ImageUtils = textures.ImageUtils as {
+  sRGBToLinear(image: { width: number; height: number; data: number[] }): {
+    width: number;
+    height: number;
+    data: number[];
+  };
+};
+export const TextureUtils = textures.TextureUtils as {
+  contain(texture: Texture, aspect: number): Texture;
+  cover(texture: Texture, aspect: number): Texture;
+  fill(texture: Texture): Texture;
+  getByteLength(width: number, height: number, format: number, type: number): number;
+};
+export const Texture = textures.Texture as {
+  new (
+    image?: any,
+    mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    format?: number,
+    type?: number,
+    anisotropy?: number,
+    colorSpace?: string
+  ): Texture;
+};
+export const CanvasTexture = textures.CanvasTexture as {
+  new (
+    canvas: any,
+    mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    format?: number,
+    type?: number,
+    anisotropy?: number,
+    colorSpace?: string
+  ): Texture;
+};
+export const DataTexture = textures.DataTexture as {
+  new (
+    data?: any,
+    width?: number,
+    height?: number,
+    format?: number,
+    type?: number,
+    mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    anisotropy?: number,
+    colorSpace?: string
+  ): Texture;
+};
+export const DataArrayTexture = textures.DataArrayTexture as {
+  new (data?: any, width?: number, height?: number, depth?: number): LayeredTexture;
+};
+export const Data3DTexture = textures.Data3DTexture as {
+  new (data?: any, width?: number, height?: number, depth?: number): VolumeTexture;
+};
+export const CubeTexture = textures.CubeTexture as {
+  new (
+    images?: any[],
+    mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    format?: number,
+    type?: number,
+    anisotropy?: number,
+    colorSpace?: string
+  ): CubeTexture;
+};
+export const CompressedTexture = textures.CompressedTexture as {
+  new (
+    mipmaps: any[],
+    width: number,
+    height: number,
+    format?: number,
+    type?: number,
+    mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    anisotropy?: number,
+    colorSpace?: string
+  ): Texture;
+};
+export const CompressedArrayTexture = textures.CompressedArrayTexture as {
+  new (
+    mipmaps: any[],
+    width: number,
+    height: number,
+    depth: number,
+    format?: number,
+    type?: number
+  ): LayeredTexture;
+};
+export const CompressedCubeTexture = textures.CompressedCubeTexture as {
+  new (images: any[], format?: number, type?: number): Texture;
+};
+export const DepthTexture = textures.DepthTexture as {
+  new (
+    width: number,
+    height: number,
+    type?: number,
+    mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    anisotropy?: number,
+    format?: number,
+    depth?: number
+  ): DepthTexture;
+};
+export const ExternalTexture = textures.ExternalTexture as {
+  new (sourceTexture?: any): ExternalTexture;
+};
+export const FramebufferTexture = textures.FramebufferTexture as {
+  new (width: number, height: number): Texture;
+};
+export const VideoTexture = textures.VideoTexture as {
+  new (
+    video: any,
+    mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    format?: number,
+    type?: number,
+    anisotropy?: number,
+    colorSpace?: string
+  ): VideoTexture;
+};
+export const VideoFrameTexture = textures.VideoFrameTexture as {
+  new (
+    mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    format?: number,
+    type?: number,
+    anisotropy?: number,
+    colorSpace?: string
+  ): VideoFrameTexture;
+};
+export const RenderTarget = textures.RenderTarget as {
+  new (width?: number, height?: number, options?: Record<string, any>): RenderTarget;
+};
+export const RenderTarget3D = textures.RenderTarget3D as {
+  new (
+    width?: number,
+    height?: number,
+    depth?: number,
+    options?: Record<string, any>
+  ): RenderTarget;
+};
+export const WebGLRenderTarget = textures.WebGLRenderTarget as {
+  new (width?: number, height?: number, options?: Record<string, any>): RenderTarget;
+};
+export const WebGL3DRenderTarget = textures.WebGL3DRenderTarget as {
+  new (
+    width?: number,
+    height?: number,
+    depth?: number,
+    options?: Record<string, any>
+  ): RenderTarget;
+};
+export const WebGLArrayRenderTarget = textures.WebGLArrayRenderTarget as {
+  new (
+    width?: number,
+    height?: number,
+    depth?: number,
+    options?: Record<string, any>
+  ): RenderTarget;
+};
+export const WebGLCubeRenderTarget = textures.WebGLCubeRenderTarget as {
+  new (size?: number, options?: Record<string, any>): RenderTarget;
+};

@@ -259,3 +259,13 @@ Phong, physical, line, sprite and points materials, support parameter editing,
 copying, cloning and disposal events. They have no native drawing provider yet.
 The `Mesh` declaration accepts the material types that can be drawn. `Fog`
 creates a render element, while `FogExp2` currently supports data operations.
+
+## Texture data and render targets
+
+Textures share a `Source` when cloned and keep independent UV transforms.
+`TextureUtils` fits images and estimates storage for uncompressed and S3TC
+formats. `ImageUtils.sRGBToLinear` operates on normalized numeric arrays.
+`Source.toJSON().url` serializes numeric image data. Canvas, external and video
+textures accept caller-supplied images, handles or frame data. Render targets
+manage attachment dimensions, viewports, scissor rectangles and disposal events.
+These operations do not allocate GPU textures, decode media or play video.
