@@ -275,6 +275,8 @@ static zx_value radial_geometry(int kind, zx_value args) {
   return node;
 }
 
+static zx_value update_bones(zx_value root, zx_value args);
+
 static zx_value make_scene_item(zx_value which, zx_value args) {
   int kind = (int)zxv_as_number(which);
   if (kind >= RING_SHAPE) {
@@ -285,6 +287,7 @@ static zx_value make_scene_item(zx_value which, zx_value args) {
         object3d(zxv_string("group"), kind == OBJECT_NODE ? "Object3D" : "Bone");
     if (kind == BONE_NODE) {
       u_set(obj, "isBone", zxv_boolean(1));
+      u_set(obj, "updateMatrixWorld", zxv_bind(update_bones, obj));
     }
     return obj;
   }
@@ -329,3 +332,5 @@ zx_value three_scene_items(void) {
 }
 
 #include "views.h"
+
+#include "nodes.h"

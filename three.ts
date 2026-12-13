@@ -659,6 +659,7 @@ export const Object3D = sceneItems.Object3D as { new (): Object3D };
 
 export interface Bone extends Object3D {
   isBone: boolean;
+  updateMatrixWorld(force?: boolean): void;
 }
 
 export const Bone = sceneItems.Bone as { new (): Bone };
@@ -2394,4 +2395,224 @@ export const EdgesGeometry = solids.EdgesGeometry as {
 };
 export const WireframeGeometry = solids.WireframeGeometry as {
   new (geometry: BufferGeometry): BufferGeometry;
+};
+import { three_nodes } from "./objects.c";
+
+const nodes: any = three_nodes({
+  BufferGeometry,
+  Float32BufferAttribute,
+  Color,
+  LineBasicMaterial,
+  PointsMaterial,
+  SpriteMaterial
+});
+
+export interface Line extends Object3D {
+  geometry: BufferGeometry;
+  material: LineBasicMaterial;
+  computeLineDistances(): Line;
+  clone(): Line;
+}
+
+type LineConstructor = {
+  new (geometry?: BufferGeometry, material?: LineBasicMaterial): Line;
+};
+export const Line = nodes.Line as LineConstructor;
+export const LineLoop = nodes.LineLoop as LineConstructor;
+export const LineSegments = nodes.LineSegments as LineConstructor;
+
+export interface Points extends Object3D {
+  geometry: BufferGeometry;
+  material: PointsMaterial;
+  clone(): Points;
+}
+
+export const Points = nodes.Points as {
+  new (geometry?: BufferGeometry, material?: PointsMaterial): Points;
+};
+
+export interface Sprite extends Object3D {
+  material: SpriteMaterial;
+  center: Vector2;
+  clone(): Sprite;
+}
+
+export const Sprite = nodes.Sprite as { new (material?: SpriteMaterial): Sprite };
+
+export interface InstancedMesh extends Object3D {
+  count: number;
+  geometry: BufferGeometry;
+  setMatrixAt(i: number, matrix: Matrix4): void;
+  getMatrixAt(i: number, matrix: Matrix4): void;
+  setColorAt(i: number, color: Color): void;
+  getColorAt(i: number, color: Color): void;
+}
+
+export const InstancedMesh = nodes.InstancedMesh as {
+  new (geometry: BufferGeometry, material: any, count: number): InstancedMesh;
+};
+
+export interface BatchedMesh extends Object3D {
+  instanceCount: number;
+  maxInstanceCount: number;
+  unusedVertexCount: number;
+  unusedIndexCount: number;
+  addGeometry(geometry: BufferGeometry): number;
+  addInstance(geometryId: number): number;
+  setMatrixAt(i: number, m: Matrix4): BatchedMesh;
+  getMatrixAt(i: number, m: Matrix4): Matrix4;
+  setColorAt(i: number, c: Color): BatchedMesh;
+  getColorAt(i: number, c: Color): Color;
+  setVisibleAt(i: number, visible: boolean): BatchedMesh;
+  getVisibleAt(i: number): boolean;
+  getGeometryIdAt(i: number): number;
+}
+
+export const BatchedMesh = nodes.BatchedMesh as {
+  new (
+    maxInstances: number,
+    maxVertices: number,
+    maxIndices?: number,
+    material?: any
+  ): BatchedMesh;
+};
+
+export interface SkinnedMesh extends Object3D {
+  geometry: BufferGeometry;
+  normalizeSkinWeights(): void;
+}
+
+export const SkinnedMesh = nodes.SkinnedMesh as {
+  new (geometry: BufferGeometry, material?: any): SkinnedMesh;
+};
+
+export interface Skeleton {
+  bones: Bone[];
+  boneInverses: Matrix4[];
+  boneMatrices: number[];
+  getBoneByName(name: string): Bone | undefined;
+  calculateInverses(): void;
+  update(): void;
+  clone(): Skeleton;
+}
+
+export const Skeleton = nodes.Skeleton as {
+  new (bones?: Bone[], inverses?: Matrix4[]): Skeleton;
+};
+
+export interface GridHelper extends Object3D {
+  geometry: BufferGeometry;
+}
+
+export interface AxesHelper extends GridHelper {
+  setColors(
+    x: ColorRepresentation,
+    y: ColorRepresentation,
+    z: ColorRepresentation
+  ): AxesHelper;
+}
+
+export const AxesHelper = nodes.AxesHelper as { new (size?: number): AxesHelper };
+export const GridHelper = nodes.GridHelper as {
+  new (
+    size?: number,
+    divisions?: number,
+    centerColor?: ColorRepresentation,
+    color?: ColorRepresentation
+  ): GridHelper;
+};
+export const PolarGridHelper = nodes.PolarGridHelper as {
+  new (
+    radius?: number,
+    sectors?: number,
+    rings?: number,
+    divisions?: number,
+    color1?: ColorRepresentation,
+    color2?: ColorRepresentation
+  ): GridHelper;
+};
+
+export interface ArrowHelper extends Object3D {
+  line: Object3D;
+  cone: Object3D;
+  setDirection(dir: Vector3): void;
+  setLength(value: number, headLength?: number, headWidth?: number): void;
+  setColor(color: ColorRepresentation): void;
+}
+
+export const ArrowHelper = nodes.ArrowHelper as {
+  new (
+    direction?: Vector3,
+    origin?: Vector3,
+    length?: number,
+    color?: ColorRepresentation,
+    headLength?: number,
+    headWidth?: number
+  ): ArrowHelper;
+};
+
+export interface SceneHelper extends GridHelper {
+  updateMatrixWorld(force?: boolean): void;
+  update(): void;
+}
+
+export interface PlaneHelper extends SceneHelper {
+  plane: Plane;
+  size: number;
+}
+
+export interface Box3Helper extends SceneHelper {
+  box: Box3;
+}
+
+export interface SkeletonHelper extends SceneHelper {
+  bones: Bone[];
+  root: Object3D;
+}
+
+export interface LightHelper extends SceneHelper {
+  light: Object3D;
+  color?: ColorRepresentation;
+  material: LineBasicMaterial;
+}
+
+export interface DirectionalLightHelper extends LightHelper {
+  targetLine: Object3D;
+  lightPlane: Object3D;
+}
+
+export interface SpotLightHelper extends LightHelper {
+  cone: Object3D;
+}
+
+export const Box3Helper = nodes.Box3Helper as {
+  new (box: Box3, color?: ColorRepresentation): Box3Helper;
+};
+export const BoxHelper = nodes.BoxHelper as {
+  new (object: Object3D, color?: ColorRepresentation): SceneHelper;
+};
+export const PlaneHelper = nodes.PlaneHelper as {
+  new (plane: Plane, size?: number, color?: ColorRepresentation): PlaneHelper;
+};
+export const CameraHelper = nodes.CameraHelper as {
+  new (camera: ProjectionCamera): SceneHelper;
+};
+export const SkeletonHelper = nodes.SkeletonHelper as {
+  new (root: Object3D): SkeletonHelper;
+};
+export const DirectionalLightHelper = nodes.DirectionalLightHelper as {
+  new (
+    light: Object3D,
+    size?: number,
+    color?: ColorRepresentation
+  ): DirectionalLightHelper;
+};
+export const HemisphereLightHelper = nodes.HemisphereLightHelper as {
+  new (light: Object3D, size: number, color?: ColorRepresentation): LightHelper;
+};
+export const PointLightHelper = nodes.PointLightHelper as {
+  new (light: PointLight, size?: number, color?: ColorRepresentation): LightHelper;
+};
+export const SpotLightHelper = nodes.SpotLightHelper as {
+  new (light: SpotLight, color?: ColorRepresentation): SpotLightHelper;
 };

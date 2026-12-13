@@ -310,3 +310,14 @@ ordinary `BufferGeometry` with position, normal and UV attributes. Supply a
 `Curve3` as the tube path. Pass a `BufferGeometry` to `EdgesGeometry` to keep
 boundaries and creases or to `WireframeGeometry` to keep every distinct edge.
 The resulting segments are position pairs.
+
+## Scene data and helpers
+
+`Line`, `LineLoop` and `LineSegments` compute cumulative line distances.
+Instances store individual transforms and colors. Batches track geometry IDs,
+visibility and capacity. Skeletons keep inverse bind matrices and recalculate
+bone offsets. `SkinnedMesh.normalizeSkinWeights` normalizes four weights per
+vertex. These scene objects, sprites, points and helper objects support their
+data operations only. The existing native `SkinnedModel` renderer is separate.
+`BoxHelper` currently uses the object's own position buffer, translation and
+scale. Camera helper line data covers the frustum and rays to the near plane.

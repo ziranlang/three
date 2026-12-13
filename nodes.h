@@ -1,0 +1,648 @@
+#ifndef THREE_NODES_H
+#define THREE_NODES_H
+#include "views.h"
+#include "precision.h"
+
+enum {
+  LINE_PATH,
+  LINE_LOOP,
+  LINE_PAIRS,
+  DOTS,
+  BILLBOARD,
+  INSTANCES,
+  BATCH,
+  SKIN,
+  SKELETON,
+  AXES,
+  GRID,
+  POLAR,
+  ARROW,
+  BOX_BOUNDS,
+  BOX_OBJECT,
+  PLANE_GUIDE,
+  CAMERA_GUIDE,
+  BONES_GUIDE,
+  DIR_GUIDE,
+  HEMI_GUIDE,
+  POINT_GUIDE,
+  SPOT_GUIDE
+};
+
+static const char *node_name(int k) {
+  const char *names[] = {"Line",
+                         "LineLoop",
+                         "LineSegments",
+                         "Points",
+                         "Sprite",
+                         "InstancedMesh",
+                         "BatchedMesh",
+                         "SkinnedMesh",
+                         "Skeleton",
+                         "AxesHelper",
+                         "GridHelper",
+                         "PolarGridHelper",
+                         "ArrowHelper",
+                         "Box3Helper",
+                         "BoxHelper",
+                         "PlaneHelper",
+                         "CameraHelper",
+                         "SkeletonHelper",
+                         "DirectionalLightHelper",
+                         "HemisphereLightHelper",
+                         "PointLightHelper",
+                         "SpotLightHelper"};
+  return names[k];
+}
+
+static void set_node_ops(zx_value o, const char **keys, int count,
+                         zx_value (*fn)(zx_value, zx_value)) {
+  for (int i = 0; i < count; i++) {
+    u_set(o, keys[i], u_bind(fn, o, i, 0));
+  }
+}
+
+static zx_value node_construct(zx_value cap, zx_value args);
+
+static zx_value new_node(zx_value api, int kind, zx_value args) {
+  return node_construct(zxv_list(api, zxv_number(kind)), args);
+}
+
+static zx_value node_attr(zx_value geo, const char *name) {
+  return u_get(u_get(geo, "attributes"), name);
+}
+
+static void node_buffer(zx_value obj, const char *name, zx_value values, int size) {
+  zx_value attr = zxv_call2(u_get(u_get(obj, "_api"), "Float32BufferAttribute"), values,
+                            zxv_number(size));
+  zxv_call2(u_get(u_get(obj, "geometry"), "setAttribute"), zxv_string(name), attr);
+}
+
+static XYZ read_point(zx_value pos, int i) {
+  zx_value index = zxv_number(i);
+  return xyz(u_value_number(zxv_call1(u_get(pos, "getX"), index)),
+             u_value_number(zxv_call1(u_get(pos, "getY"), index)),
+             u_value_number(zxv_call1(u_get(pos, "getZ"), index)));
+}
+
+static void append_point(zx_value a, XYZ p) {
+  u_push(a, zxv_number(p.x));
+  u_push(a, zxv_number(p.y));
+  u_push(a, zxv_number(p.z));
+}
+
+static zx_value line_distance(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value geo = u_get(obj, "geometry"), pos = node_attr(geo, "position"),
+           distances = zxv_array();
+  if (!u_is_null(u_get(geo, "index"))) {
+    return obj;
+  }
+  double distance = 0;
+  XYZ last = xyz(0, 0, 0);
+  for (int i = 0; i < (int)u_num(pos, "count"); i++) {
+    XYZ p = read_point(pos, i);
+    if (i && (!zxv_truth(u_get(obj, "isLineSegments")) || i % 2)) {
+      distance += len3(minus3(p, last));
+    }
+    u_push(distances, zxv_number(distance));
+    last = p;
+  }
+  node_buffer(obj, "lineDistance", distances, 1);
+  return obj;
+}
+
+static zx_value clone_node(zx_value obj, zx_value args) {
+  (void)args;
+  int k = (int)u_num(obj, "_kind");
+  zx_value copy = new_node(
+      u_get(obj, "_api"), k,
+      k == BILLBOARD ? zxv_list(u_get(obj, "material"))
+                     : zxv_list(u_get(obj, "geometry"), u_get(obj, "material")));
+  const char *keys[] = {"position", "scale", "rotation", "center"};
+  for (int i = 0; i < (k == BILLBOARD ? 4 : 3); i++) {
+    put3(u_get(copy, keys[i]), field3(obj, keys[i]));
+  }
+  u_set(copy, "visible", u_get(obj, "visible"));
+  u_set(copy, "name", u_get(obj, "name"));
+  return copy;
+}
+
+static zx_value instance_op(zx_value cap, zx_value args) {
+  zx_value obj = u_at(cap, 0), index = u_at(args, 0), value = u_at(args, 1),
+           matrices = u_get(obj, "_matrices"), colors = u_get(obj, "_colors"),
+           active = u_get(obj, "_visible"), geos = u_get(obj, "_geometries");
+  int op = u_int(cap, 1), i = u_int(args, 0);
+  int batch = zxv_truth(u_get(obj, "isBatchedMesh"));
+  if (op == 4) {
+    int id = (int)u_length(geos);
+    zx_value pos = node_attr(index, "position");
+    int count = (int)u_num(pos, "count"),
+        indices = u_is_object(u_get(index, "index"))
+                      ? (int)u_num(u_get(index, "index"), "count")
+                      : 0;
+    if (count > u_num(obj, "unusedVertexCount") ||
+        indices > u_num(obj, "unusedIndexCount")) {
+      zxv_throw(zxv_string("BatchedMesh geometry exceeds storage"));
+    }
+    u_number(obj, "unusedVertexCount", u_num(obj, "unusedVertexCount") - count);
+    u_number(obj, "unusedIndexCount", u_num(obj, "unusedIndexCount") - indices);
+    u_push(geos, index);
+    return zxv_number(id);
+  }
+  if (op == 5) {
+    if (i < 0 || i >= (int)u_length(geos) ||
+        u_num(obj, "instanceCount") >= u_num(obj, "maxInstanceCount")) {
+      zxv_throw(zxv_string("Invalid batch instance"));
+    }
+    int id = (int)u_length(matrices);
+    u_push(matrices, matrix(4, zxv_array()));
+    u_push(active, zxv_boolean(1));
+    u_push(u_get(obj, "_geometryIds"), index);
+    u_number(obj, "instanceCount", id + 1);
+    return zxv_number(id);
+  }
+  if (i < 0 || i >= (int)u_length(matrices)) {
+    zxv_throw(zxv_string("Invalid mesh instance index"));
+  }
+  if (op == 0) {
+    zx_value elements = u_get(u_at(matrices, i), "elements"),
+             src = u_get(value, "elements");
+    for (int j = 0; j < 16; j++) {
+      zxv_set(elements, zxv_number(j),
+              zxv_number(single_precision(u_at_number(src, j))));
+    }
+  }
+  if (op == 1) {
+    zxv_call1(u_get(value, "copy"), u_at(matrices, i));
+    return batch ? value : zxv_undefined();
+  }
+  if (op == 2) {
+    zxv_set(colors, index, zxv_call0(u_get(value, "clone")));
+  }
+  if (op == 3) {
+    zx_value color = u_at(colors, i);
+    if (u_is_object(color)) {
+      zxv_call1(u_get(value, "copy"), color);
+    } else {
+      zxv_call1(u_get(value, "set"), zxv_number(0xffffff));
+    }
+    return batch ? value : zxv_undefined();
+  }
+  if (op == 6) {
+    zxv_set(active, index, value);
+  }
+  if (op == 7) {
+    return u_at(active, i);
+  }
+  if (op == 8) {
+    return u_at(u_get(obj, "_geometryIds"), i);
+  }
+  return batch ? obj : zxv_undefined();
+}
+
+static zx_value normalize_weights(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value attr = node_attr(u_get(obj, "geometry"), "skinWeight");
+  const char *keys[] = {"getX", "getY", "getZ", "getW"};
+  for (int i = 0; i < (int)u_num(attr, "count"); i++) {
+    double w[4], length = 0;
+    for (int j = 0; j < 4; j++) {
+      w[j] = u_value_number(zxv_call1(u_get(attr, keys[j]), zxv_number(i)));
+      length += fabs(w[j]);
+    }
+    for (int j = 0; j < 4; j++) {
+      w[j] = length ? w[j] / length : j == 0;
+    }
+    zxv_invoke(u_get(attr, "setXYZW"), zxv_number(i), zxv_number(w[0]),
+               zxv_number(w[1]), zxv_number(w[2]), zxv_number(w[3]));
+  }
+  return zxv_undefined();
+}
+
+static void bone_world(zx_value bone) {
+  if (!u_is_object(u_get(bone, "matrixWorld"))) {
+    u_set(bone, "matrixWorld", matrix(4, zxv_array()));
+    u_set(bone, "matrixWorldInverse", matrix(4, zxv_array()));
+    u_set(bone, "up", vec3(0, 1, 0));
+  }
+  camera_world(bone);
+  zx_value parent = u_get(bone, "parent");
+  if (u_is_object(parent) && zxv_truth(u_get(parent, "isBone"))) {
+    bone_world(parent);
+    zxv_call1(u_get(u_get(bone, "matrixWorld"), "premultiply"),
+              u_get(parent, "matrixWorld"));
+  }
+}
+
+static zx_value update_bones(zx_value root, zx_value args) {
+  bone_world(root);
+  zx_value children = u_get(root, "children");
+  for (size_t i = 0; i < u_length(children); i++) {
+    zx_value child = u_at(children, i);
+    if (zxv_truth(u_get(child, "isBone"))) {
+      update_bones(child, args);
+    }
+  }
+  return zxv_undefined();
+}
+
+static zx_value skeleton_op(zx_value cap, zx_value args) {
+  zx_value obj = u_at(cap, 0), bones = u_get(obj, "bones"),
+           inv = u_get(obj, "boneInverses"), storage = u_get(obj, "boneMatrices");
+  int op = u_int(cap, 1);
+  if (op == 3) {
+    return new_node(u_get(obj, "_api"), SKELETON, zxv_list(bones, inv));
+  }
+  for (size_t i = 0; i < u_length(bones); i++) {
+    zx_value bone = u_at(bones, i);
+    if (op == 0) {
+      if (zxv_equal(u_get(bone, "name"), u_at(args, 0))) {
+        return bone;
+      }
+      continue;
+    }
+    bone_world(bone);
+    zx_value world = u_get(bone, "matrixWorld");
+    if (op == 1) {
+      zx_value m = matrix(4, zxv_array());
+      inverse4(m, world);
+      zxv_set(inv, zxv_number(i), m);
+    } else {
+      zx_value elements = zxv_array();
+      matrix_product(elements, u_get(world, "elements"),
+                     u_get(u_at(inv, i), "elements"), 4);
+      for (int j = 0; j < 16; j++) {
+        zxv_set(storage, zxv_number(i * 16 + j),
+                zxv_number(single_precision(u_at_number(elements, j))));
+      }
+    }
+  }
+  return zxv_undefined();
+}
+
+static double node_number(zx_value args, int i, double initial) {
+  return u_value_number(three_option(u_at(args, i), initial));
+}
+
+static void line_pair(zx_value out, XYZ a, XYZ b) {
+  append_point(out, a);
+  append_point(out, b);
+}
+
+static zx_value arrow_op(zx_value cap, zx_value args) {
+  zx_value obj = u_at(cap, 0), arg = u_at(args, 0), shaft = u_get(obj, "line"),
+           cone = u_get(obj, "cone");
+  int op = u_int(cap, 1);
+  if (op == 0) {
+    double length = u_value_number(arg), head = node_number(args, 1, length * .2),
+           width = node_number(args, 2, head * .2);
+    put3(u_get(shaft, "scale"), xyz(1, fmax(.0001, length - head), 1));
+    put3(u_get(cone, "scale"), xyz(width, head, width));
+    u_number(u_get(cone, "position"), "y", length);
+  }
+  if (op == 1) {
+    XYZ dir = unit3(coord(arg));
+    put3(u_get(obj, "rotation"),
+         xyz(atan2(dir.z, dir.y), 0, -asin(limit3(dir.x, -1, 1))));
+  }
+  if (op == 2) {
+    zxv_call1(u_get(u_get(u_get(shaft, "material"), "color"), "set"), arg);
+    zxv_call1(u_get(u_get(u_get(cone, "material"), "color"), "set"), arg);
+  }
+  return zxv_undefined();
+}
+
+static void create_grid(zx_value obj, zx_value args, int kind) {
+  double size = node_number(args, 0, kind == AXES ? 1 : 10);
+  int sections = (int)node_number(args, 1, kind == GRID ? 10 : 16);
+  zx_value out = zxv_array(), colors = zxv_array();
+  XYZ zero = xyz(0, 0, 0);
+  if (kind == AXES) {
+    line_pair(out, zero, xyz(size, 0, 0));
+    line_pair(out, zero, xyz(0, size, 0));
+    line_pair(out, zero, xyz(0, 0, size));
+    line_pair(colors, xyz(1, 0, 0), xyz(1, .6, 0));
+    line_pair(colors, xyz(0, 1, 0), xyz(.6, 1, 0));
+    line_pair(colors, xyz(0, 0, 1), xyz(0, .6, 1));
+  } else {
+    int rings = (int)node_number(args, 2, 8), div = (int)node_number(args, 3, 64);
+    int first = kind == GRID ? 2 : 4;
+    XYZ palette[2];
+    for (int i = 0; i < 2; i++) {
+      zx_value color =
+          zxv_call1(u_get(u_get(obj, "_api"), "Color"),
+                    three_option(u_at(args, first + i), i ? 0x888888 : 0x444444));
+      palette[i] = xyz(u_num(color, "r"), u_num(color, "g"), u_num(color, "b"));
+    }
+    if (kind == GRID) {
+      double h = size / 2;
+      for (int i = 0; i <= sections; i++) {
+        double x = -h + i * size / sections;
+        line_pair(out, xyz(-h, 0, x), xyz(h, 0, x));
+        line_pair(out, xyz(x, 0, -h), xyz(x, 0, h));
+        for (int j = 0; j < 4; j++) {
+          append_point(colors, palette[2 * i == sections ? 0 : 1]);
+        }
+      }
+    } else {
+      for (int i = 0; i < sections; i++) {
+        double v = 6.283185307179586 * i / sections;
+        line_pair(out, zero, xyz(sin(v) * size, 0, cos(v) * size));
+        line_pair(colors, palette[i % 2], palette[i % 2]);
+      }
+      for (int i = 0; i < rings; i++) {
+        double radius = size * (1 - (double)i / rings);
+        for (int j = 0; j < div; j++) {
+          double a = 6.283185307179586 * j / div, b = 6.283185307179586 * (j + 1) / div;
+          line_pair(out, xyz(radius * sin(a), 0, radius * cos(a)),
+                    xyz(radius * sin(b), 0, radius * cos(b)));
+          line_pair(colors, palette[i % 2], palette[i % 2]);
+        }
+      }
+    }
+  }
+  node_buffer(obj, "position", out, 3);
+  node_buffer(obj, "color", colors, 3);
+}
+
+static zx_value axes_colors(zx_value obj, zx_value args) {
+  zx_value values = zxv_array();
+  for (int i = 0; i < 3; i++) {
+    zx_value c = zxv_call1(u_get(u_get(obj, "_api"), "Color"), u_at(args, i));
+    XYZ rgb = xyz(u_num(c, "r"), u_num(c, "g"), u_num(c, "b"));
+    line_pair(values, rgb, rgb);
+  }
+  node_buffer(obj, "color", values, 3);
+  return obj;
+}
+
+static void bone_lines(zx_value bone, zx_value list, zx_value points, XYZ parent) {
+  XYZ position = plus3(parent, field3(bone, "position"));
+  if (zxv_truth(u_get(bone, "isBone"))) {
+    u_push(list, bone);
+    zx_value p = u_get(bone, "parent");
+    if (u_is_object(p) && zxv_truth(u_get(p, "isBone"))) {
+      line_pair(points, position, parent);
+    }
+  }
+  zx_value children = u_get(bone, "children");
+  for (size_t i = 0; i < u_length(children); i++) {
+    zx_value item = u_at(children, i);
+    if (zxv_truth(u_get(item, "isObject3D"))) {
+      bone_lines(item, list, points, position);
+    }
+  }
+}
+
+static void box_points(zx_value obj, zx_value root) {
+  zx_value points = zxv_array(), geo = u_get(root, "geometry");
+  if (!u_is_object(geo)) {
+    return;
+  }
+  zx_value pos = node_attr(geo, "position");
+  if (!u_is_object(pos) || !u_num(pos, "count")) {
+    return;
+  }
+  XYZ center = field3(root, "position"), scale = field3(root, "scale"),
+      low = xyz(INFINITY, INFINITY, INFINITY),
+      high = xyz(-INFINITY, -INFINITY, -INFINITY);
+  for (int i = 0; i < (int)u_num(pos, "count"); i++) {
+    XYZ p = read_point(pos, i);
+    p = plus3(center, xyz(scale.x * p.x, scale.y * p.y, scale.z * p.z));
+    low = xyz(fmin(low.x, p.x), fmin(low.y, p.y), fmin(low.z, p.z));
+    high = xyz(fmax(high.x, p.x), fmax(high.y, p.y), fmax(high.z, p.z));
+  }
+  for (int i = 0; i < 8; i++) {
+    append_point(points, xyz(i % 4 == 1 || i % 4 == 2 ? low.x : high.x,
+                             i % 4 < 2 ? high.y : low.y, i < 4 ? high.z : low.z));
+  }
+  node_buffer(obj, "position", points, 3);
+  const int pairs[] = {0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6,
+                       6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7};
+  zx_value indices = zxv_array();
+  for (size_t i = 0; i < u_count(pairs); i++) {
+    u_push(indices, zxv_number(pairs[i]));
+  }
+  zxv_call1(u_get(u_get(obj, "geometry"), "setIndex"), indices);
+}
+
+static void camera_lines(zx_value obj, zx_value cam) {
+  zx_value out = zxv_array(), inv = u_get(cam, "projectionMatrixInverse"),
+           point = vec3(0, 0, 0);
+  XYZ corners[8];
+  for (int i = 0; i < 8; i++) {
+    put3(point, xyz(i % 4 == 0 || i % 4 == 3 ? -1 : 1, i % 4 < 2 ? -1 : 1,
+                    i < 4 ? (u_num(cam, "coordinateSystem") == 2001 ? 0 : -1) : 1));
+    zxv_call1(u_get(point, "applyMatrix4"), inv);
+    corners[i] = coord(point);
+  }
+  for (int i = 0; i < 8; i++) {
+    line_pair(out, corners[i], corners[i % 4 == 3 ? i - 3 : i + 1]);
+  }
+  for (int i = 0; i < 4; i++) {
+    line_pair(out, corners[i], corners[4 + i]);
+  }
+  for (int i = 0; i < 4; i++) {
+    line_pair(out, xyz(0, 0, 0), corners[i]);
+  }
+  node_buffer(obj, "position", out, 3);
+}
+
+static zx_value helper_update(zx_value obj, zx_value args) {
+  (void)args;
+  int kind = (int)u_num(obj, "_kind");
+  zx_value src = u_get(obj, "_source");
+  if (kind == BOX_BOUNDS) {
+    if (!zxv_truth(zxv_call0(u_get(src, "isEmpty")))) {
+      zxv_call1(u_get(src, "getCenter"), u_get(obj, "position"));
+      zxv_call1(u_get(src, "getSize"), u_get(obj, "scale"));
+      zxv_call1(u_get(u_get(obj, "scale"), "multiplyScalar"), zxv_number(.5));
+    }
+  }
+  if (kind == BOX_OBJECT) {
+    box_points(obj, src);
+  }
+  if (kind == PLANE_GUIDE) {
+    double half = u_num(obj, "size") * .5;
+    put3(u_get(obj, "scale"), xyz(half, half, 1));
+    put3(u_get(obj, "position"),
+         scale3(unit3(field3(src, "normal")), -u_num(src, "constant")));
+    zxv_call1(u_get(obj, "lookAt"), u_get(src, "normal"));
+  }
+  if (kind == CAMERA_GUIDE) {
+    camera_lines(obj, src);
+  }
+  if (kind == BONES_GUIDE) {
+    zx_value bones = zxv_array(), points = zxv_array();
+    bone_lines(src, bones, points, scale3(field3(src, "position"), -1));
+    u_set(obj, "bones", bones);
+    node_buffer(obj, "position", points, 3);
+  }
+  if (kind >= DIR_GUIDE) {
+    zx_value color = u_get(obj, "color");
+    if (u_is_undefined(color)) {
+      color = u_get(src, "color");
+    }
+    zxv_call1(u_get(u_get(u_get(obj, "material"), "color"), "set"), color);
+    if (kind == DIR_GUIDE) {
+      zx_value target = u_get(src, "target");
+      XYZ point = u_is_object(target) ? field3(target, "position") : xyz(0, 0, 0);
+      u_number(u_get(u_get(obj, "targetLine"), "scale"), "z",
+               len3(minus3(point, field3(src, "position"))));
+    }
+    if (kind == SPOT_GUIDE) {
+      double d = u_num(src, "distance");
+      if (!d) {
+        d = 1000;
+      }
+      double r = d * tan(u_num(src, "angle"));
+      put3(u_get(u_get(obj, "cone"), "scale"), xyz(r, r, d));
+    }
+  }
+  return zxv_undefined();
+}
+
+static zx_value node_part(zx_value obj, const char *key) {
+  zx_value part = three_group();
+  u_set(part, "material", u_get(obj, "material"));
+  u_set(obj, key, part);
+  zxv_call1(u_get(obj, "add"), part);
+  return part;
+}
+
+static zx_value node_construct(zx_value cap, zx_value args) {
+  int k = u_int(cap, 1);
+  zx_value api = u_at(cap, 0), a = u_at(args, 0), b = u_at(args, 1), d = u_at(args, 2);
+  zx_value obj =
+      k == SKELETON ? zxv_object() : object3d(zxv_string("group"), node_name(k));
+  u_set(obj, "_api", api);
+  u_number(obj, "_kind", k);
+  zxv_set(obj, zxv_concat(zxv_string("is"), zxv_string(node_name(k))), zxv_boolean(1));
+  if (k == SKELETON) {
+    zx_value bones = zxv_is_array(a) ? zxv_method0(a, "slice") : zxv_array(),
+             inv = zxv_is_array(b) ? b : zxv_array(), storage = zxv_array();
+    u_set(obj, "bones", bones);
+    u_set(obj, "boneInverses", inv);
+    u_set(obj, "boneMatrices", storage);
+    for (size_t i = 0; i < u_length(bones) * 16; i++) {
+      u_push(storage, zxv_number(0));
+    }
+    const char *names[] = {"getBoneByName", "calculateInverses", "update", "clone"};
+    set_node_ops(obj, names, 4, skeleton_op);
+    if (!u_length(inv)) {
+      zxv_call0(u_get(obj, "calculateInverses"));
+    }
+    return obj;
+  }
+  int hasGeo = k <= DOTS || k == INSTANCES || k == SKIN;
+  zx_value geo = hasGeo && u_is_object(a) ? a : zxv_call0(u_get(api, "BufferGeometry"));
+  u_set(obj, "geometry", geo);
+  zx_value mat = hasGeo           ? b
+                 : k == BILLBOARD ? a
+                 : k == BATCH     ? u_at(args, 3)
+                                  : zxv_undefined();
+  if (!u_is_object(mat)) {
+    mat = zxv_call0(u_get(api, k == DOTS        ? "PointsMaterial"
+                               : k == BILLBOARD ? "SpriteMaterial"
+                                                : "LineBasicMaterial"));
+  }
+  u_set(obj, "material", mat);
+  if (k <= LINE_PAIRS) {
+    u_set(obj, "isLine", zxv_boolean(1));
+    u_set(obj, "computeLineDistances", zxv_bind(line_distance, obj));
+  }
+  if (k <= BILLBOARD) {
+    u_set(obj, "clone", zxv_bind(clone_node, obj));
+  }
+  if (k == BILLBOARD) {
+    u_set(obj, "center", vec2(.5, .5));
+  }
+  if (k == INSTANCES || k == BATCH) {
+    zx_value matrices = zxv_array();
+    u_set(obj, "_matrices", matrices);
+    u_set(obj, "_colors", zxv_array());
+    u_set(obj, "_visible", zxv_array());
+    u_set(obj, "_geometries", zxv_array());
+    u_set(obj, "_geometryIds", zxv_array());
+    if (k == INSTANCES) {
+      u_set(obj, "count", d);
+      for (int j = 0; j < u_int(args, 2); j++) {
+        u_push(matrices, matrix(4, zxv_array()));
+      }
+    } else {
+      u_set(obj, "maxInstanceCount", a);
+      u_number(obj, "instanceCount", 0);
+      u_set(obj, "unusedVertexCount", b);
+      u_set(obj, "unusedIndexCount", three_option(d, 2 * u_value_number(b)));
+    }
+    const char *names[] = {"setMatrixAt",  "getMatrixAt",  "setColorAt",
+                           "getColorAt",   "addGeometry",  "addInstance",
+                           "setVisibleAt", "getVisibleAt", "getGeometryIdAt"};
+    set_node_ops(obj, names, k == BATCH ? 9 : 4, instance_op);
+  }
+  if (k == SKIN) {
+    u_set(obj, "normalizeSkinWeights", zxv_bind(normalize_weights, obj));
+  }
+  if (k == AXES || k == GRID || k == POLAR) {
+    create_grid(obj, args, k);
+    if (k == AXES) {
+      u_set(obj, "setColors", zxv_bind(axes_colors, obj));
+    }
+  }
+  if (k == ARROW) {
+    node_part(obj, "line");
+    node_part(obj, "cone");
+    if (u_is_object(b)) {
+      put3(u_get(obj, "position"), coord(b));
+    }
+    const char *names[] = {"setLength", "setDirection", "setColor"};
+    set_node_ops(obj, names, 3, arrow_op);
+    zxv_call3(u_get(obj, "setLength"), three_option(d, 1), u_at(args, 4),
+              u_at(args, 5));
+    zxv_call1(u_get(obj, "setDirection"), u_is_object(a) ? a : vec3(0, 0, 1));
+    zxv_call1(u_get(obj, "setColor"), three_option(u_at(args, 3), 0xffff00));
+  }
+  if (k >= BOX_BOUNDS) {
+    u_set(obj, "_source", a);
+    u_set(obj, "update", zxv_bind(helper_update, obj));
+    u_set(obj, "updateMatrixWorld", zxv_bind(helper_update, obj));
+    if (k == BOX_BOUNDS) {
+      u_set(obj, "box", a);
+    }
+    if (k == BOX_OBJECT) {
+      u_set(obj, "object", a);
+    }
+    if (k == PLANE_GUIDE) {
+      u_set(obj, "plane", a);
+      u_set(obj, "size", three_option(b, 1));
+    }
+    if (k == CAMERA_GUIDE) {
+      u_set(obj, "camera", a);
+    }
+    if (k == BONES_GUIDE) {
+      u_set(obj, "root", a);
+    }
+    if (k >= DIR_GUIDE) {
+      u_set(obj, "light", a);
+      u_set(obj, "color", k == SPOT_GUIDE ? b : d);
+      if (k == DIR_GUIDE) {
+        node_part(obj, "lightPlane");
+        node_part(obj, "targetLine");
+      }
+      if (k == SPOT_GUIDE) {
+        node_part(obj, "cone");
+      }
+    }
+    helper_update(obj, zxv_array());
+  }
+  return obj;
+}
+
+zx_value three_nodes(zx_value api) {
+  zx_value out = zxv_object();
+  for (int k = 0; k <= SPOT_GUIDE; k++) {
+    u_set(out, node_name(k), u_bind(node_construct, api, k, 0));
+  }
+  return out;
+}
+#endif
