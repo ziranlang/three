@@ -3,6 +3,7 @@
   "name": "ziran/three",
   "description": "3D scenes written like react-three-fiber.",
   "entries": {
+    "three": { "source": "three.ts", "kind": "library" },
     "fiber": {
       "source": "fiber.tsx",
       "kind": "library"

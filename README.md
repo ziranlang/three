@@ -49,6 +49,38 @@ export function Scene() {
 
 `examples/three/main.tsx` is a runnable scene with lights, picking and hover.
 
+## Constructor API
+
+Import `ziran/three/three` to build a scene with constructors. `objects.c` and
+`shapes.c` compile to portable ZX. The resulting scene uses the same C renderer,
+picking and camera as the declarative elements. No browser engine is involved
+on Linux or Android.
+
+```tsx
+import * as THREE from "ziran/three/three";
+import { Canvas } from "ziran/three/fiber";
+
+const scene = new THREE.Scene();
+const cube = new THREE.Mesh(
+  new THREE.BoxGeometry(1, 1, 1),
+  new THREE.MeshStandardMaterial({ color: "#8052e6" }),
+);
+scene.add(cube, new THREE.AmbientLight("#ffffff", 1.5));
+export default <Canvas style="height: 320px" camera={{ position: [0, 0, 4] }}>
+  {scene}
+</Canvas>;
+```
+
+`Scene`, `Group` and `Mesh` expose mutable transforms, `visible` and `add`.
+`Vector3` supports `set` and `setScalar`. `Shape` accepts `Vector2` points or
+`moveTo`, `lineTo`, `absarc` and `closePath`. `ShapeGeometry` and
+`ExtrudeGeometry` triangulate a single simple contour, including concave
+polygons. Extrusions can have rounded bevels. Holes and extrusion along a path
+are unsupported. Other constructors cover plane, box, sphere and circle
+geometry, basic, Lambert and standard materials, and ambient, directional and
+hemisphere lights. See `three.ts` for the supported arguments. These objects
+are scene descriptors with a subset of the upstream API.
+
 ## Elements
 
 The C core in `src/ui/scene3d*.c` reads these elements, builds world matrices
@@ -119,7 +151,7 @@ the rendered matrices.
   props (`rotation={[0, time.value, 0]}`) so updates rebuild the scene.
   `onFrame` on `Canvas` replaces `useFrame`.
 - Imported PNG/WebP resources replace `useTexture`/`TextureLoader`.
-- `new THREE.*` objects, `primitive`, shadows, environment maps,
+- `primitive`, shadows, environment maps,
   post-processing, instancing and drei helpers are not available yet.
   Unsupported elements and properties fail with their name.
 

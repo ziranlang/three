@@ -23,7 +23,12 @@ static zx_value canvas_binding(zx_value captures, zx_value arguments) {
 }
 
 zx_value zx_three_canvas(zx_value props) {
-  zx_value node = u_node("threeCanvas", "", zxv_undefined());
+  /* Keep the element tag and its key together. Shared inline builders can
+   * be linked from a different C unit than the canvas capability. */
+  zx_value node = zxv_object();
+  u_set(node, "tag", zxv_string("threeCanvas"));
+  u_set(node, "props", zxv_object());
+  u_set(node, "children", zxv_array());
   for (int i = CANVAS_ID; i < CANVAS_CHILDREN; i++) {
     u_attr(node, bindings[i], u_bind(canvas_binding, props, i, 0));
   }
