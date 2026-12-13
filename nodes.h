@@ -582,6 +582,9 @@ static const char *node_tag(int k) {
   if (k == DOTS) {
     return "points";
   }
+  if (k == BILLBOARD) {
+    return "sprite";
+  }
   if (k == INSTANCES) {
     return "instancedMesh";
   }
@@ -606,13 +609,18 @@ enum {
   DRAWN_SHARED,
   DRAWN_SIZE = DRAWN_SHARED,
   DRAWN_ATTENUATION,
-  DRAWN_WIDTH
+  DRAWN_WIDTH,
+  DRAWN_ROTATION,
+  DRAWN_MAP
 };
+
+enum { DRAWN_LINE, DRAWN_POINTS, DRAWN_SPRITE };
 
 static const char *drawn_key(int property) {
   const char *keys[] = {"color",     "opacity",         "transparent", "vertexColors",
                         "depthTest", "depthWrite",      "fog",         "toneMapped",
-                        "size",      "sizeAttenuation", "linewidth"};
+                        "size",      "sizeAttenuation", "linewidth",   "rotation",
+                        "map"};
   return keys[property];
 }
 
@@ -621,6 +629,11 @@ static zx_value drawn_property(zx_value cap, zx_value args) {
   (void)args;
   int property = u_int(cap, 1);
   zx_value value = u_get(u_get(u_at(cap, 0), "material"), drawn_key(property));
+  if (property == DRAWN_MAP) {
+    /* A texture draws the image it was given. */
+    zx_value image = u_is_object(value) ? u_get(value, "image") : value;
+    return u_is_undefined(image) ? value : image;
+  }
   if (property != DRAWN_COLOR) {
     return value;
   }
@@ -634,26 +647,43 @@ static void bind_drawn(zx_value element, zx_value obj, int property) {
   u_attr(element, drawn_key(property), u_bind(drawn_property, obj, property, 0));
 }
 
-/* Lines and points draw through an unlit material element. A material that
- * already is an element, such as a ShaderMaterial, draws as it is. */
-static zx_value drawn_material(zx_value obj, int points) {
+/* Lines, points and sprites draw through an unlit material element. A
+ * material that already is an element, such as a ShaderMaterial, draws as it
+ * is. */
+static zx_value drawn_material(zx_value obj, int kind) {
   zx_value material = u_get(obj, "material");
   if (!u_is_undefined(u_get(material, "tag"))) {
     return material;
   }
-  zx_value element =
-      u_element(zxv_string(points ? "pointsMaterial" : "lineBasicMaterial"),
-                zxv_object(), zxv_array());
+  const char *tags[] = {"lineBasicMaterial", "pointsMaterial", "spriteMaterial"};
+  zx_value element = u_element(zxv_string(tags[kind]), zxv_object(), zxv_array());
   for (int i = DRAWN_COLOR; i < DRAWN_SHARED; i++) {
-    bind_drawn(element, obj, i);
+    if (kind != DRAWN_SPRITE || i != DRAWN_VERTEX_COLORS) {
+      bind_drawn(element, obj, i);
+    }
   }
-  if (points) {
-    bind_drawn(element, obj, DRAWN_SIZE);
-    bind_drawn(element, obj, DRAWN_ATTENUATION);
-  } else {
+  if (kind == DRAWN_LINE) {
     bind_drawn(element, obj, DRAWN_WIDTH);
+    return element;
+  }
+  bind_drawn(element, obj, DRAWN_ATTENUATION);
+  if (kind == DRAWN_POINTS) {
+    bind_drawn(element, obj, DRAWN_SIZE);
+    return element;
+  }
+  bind_drawn(element, obj, DRAWN_ROTATION);
+  zx_value map = u_get(material, "map");
+  if (!u_is_undefined(map) && !u_is_null(map)) {
+    bind_drawn(element, obj, DRAWN_MAP);
   }
   return element;
+}
+
+/* The point of a sprite's quad that sits on its position. */
+static zx_value sprite_center(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value center = u_get(obj, "center");
+  return zxv_list(u_get(center, "x"), u_get(center, "y"));
 }
 
 /* Flatten the instance matrices, or the instance colors, for the renderer.
@@ -788,9 +818,13 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_attr(obj, "count", zxv_bind(read_property, zxv_list(obj, zxv_string("count"))));
     u_attr(obj, "instanceMatrix", u_bind(instance_values, obj, 0, 0));
     u_attr(obj, "instanceColor", u_bind(instance_values, obj, 1, 0));
+  } else if (k == BILLBOARD) {
+    u_push(u_get(obj, "children"), drawn_material(obj, DRAWN_SPRITE));
+    u_attr(obj, "center", zxv_bind(sprite_center, obj));
   } else if (!u_is(zxv_string(node_tag(k)), "group")) {
     u_push(u_get(obj, "children"), geo);
-    u_push(u_get(obj, "children"), drawn_material(obj, k == DOTS));
+    u_push(u_get(obj, "children"),
+           drawn_material(obj, k == DOTS ? DRAWN_POINTS : DRAWN_LINE));
   }
   if (k <= LINE_PAIRS) {
     u_set(obj, "isLine", zxv_boolean(1));

@@ -119,11 +119,11 @@ and answers picking. The renderer in this module draws exactly that frame.
 
 | Kind | Elements |
 | --- | --- |
-| Objects | `group`, `mesh`, `instancedMesh`, `threeLine`, `lineSegments`, `lineLoop`, `points` |
+| Objects | `group`, `mesh`, `instancedMesh`, `sprite`, `threeLine`, `lineSegments`, `lineLoop`, `points` |
 | Cameras | `perspectiveCamera`, `orthographicCamera` (`makeDefault`) |
 | Lights | `ambientLight`, `directionalLight`, `pointLight`, `spotLight`, `hemisphereLight` |
 | Geometry | `planeGeometry`, `boxGeometry`, `sphereGeometry`, `circleGeometry`, `ringGeometry`, `cylinderGeometry`, `coneGeometry`, `bufferGeometry` with `bufferAttribute` |
-| Materials | `meshBasicMaterial`, `meshLambertMaterial`, `meshStandardMaterial`, `shaderMaterial`, `rawShaderMaterial`, `lineBasicMaterial`, `pointsMaterial` |
+| Materials | `meshBasicMaterial`, `meshLambertMaterial`, `meshStandardMaterial`, `shaderMaterial`, `rawShaderMaterial`, `lineBasicMaterial`, `pointsMaterial`, `spriteMaterial` |
 | Scene | `<color attach="background" args={[color]} />`, `<fog attach="fog" args={[color, near, far]} />` |
 
 Objects take `position`, `rotation` (XYZ Euler radians), `scale` (number or
@@ -157,6 +157,12 @@ take part in picking.
 transform. `instanceColor` holds three linear RGB numbers per instance and
 multiplies the material color. `count` limits how many instances are drawn.
 Each instance is submitted as its own draw.
+
+`sprite` draws a quad that always faces the camera, sized by the element's
+scale. Its `spriteMaterial` takes `color`, `map`, `opacity`, `rotation` around
+the view axis and `sizeAttenuation`. Without attenuation a sprite keeps its
+size on screen in a perspective view. `center={[x, y]}` chooses the point of
+the quad that sits on the sprite's position. `[0.5, 0.5]` is the middle.
 
 `shaderMaterial` receives the three.js ShaderMaterial prelude: `position`,
 `normal`, `uv`, `modelMatrix`, `modelViewMatrix`, `projectionMatrix`,
@@ -339,8 +345,9 @@ helpers are drawn at their light's world position and aim at its target, or
 the origin without one. `PointLightHelper` and `HemisphereLightHelper` draw
 the edges of an octahedron. Dashes and point textures are not drawn.
 `InstancedMesh` draws every instance with its matrix and color when its
-material is one the renderer draws. Sprites and batched and skinned meshes
-support their data operations only. The existing native `SkinnedModel`
+material is one the renderer draws. `Sprite` draws a camera-facing quad with
+its `SpriteMaterial` color, map, rotation and center. Batched and skinned
+meshes support their data operations only. The existing native `SkinnedModel`
 renderer is separate.
 `BoxHelper` currently uses the object's own position buffer, translation and
 scale. Camera helper line data covers the frustum and rays to the near plane.
