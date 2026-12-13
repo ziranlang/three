@@ -1697,3 +1697,334 @@ export const WebGLArrayRenderTarget = textures.WebGLArrayRenderTarget as {
 export const WebGLCubeRenderTarget = textures.WebGLCubeRenderTarget as {
   new (size?: number, options?: Record<string, any>): RenderTarget;
 };
+
+import { three_spatial } from "./spatial.c";
+
+const spatial: any = three_spatial();
+
+export interface Box2 {
+  min: Vector2;
+  max: Vector2;
+  makeEmpty(): Box2;
+  setFromPoints(points: Vector2[]): Box2;
+  expandByPoint(point: Vector2): Box2;
+  isEmpty(): boolean;
+  getCenter(target: Vector2): Vector2;
+  getSize(target: Vector2): Vector2;
+  intersectsBox(box: Box2): boolean;
+  translate(offset: Vector2): Box2;
+  clone(): Box2;
+  containsPoint(point: Vector2): boolean;
+  clampPoint(point: Vector2, target: Vector2): Vector2;
+  distanceToPoint(point: Vector2): number;
+}
+
+export const Box2 = spatial.Box2 as { new (min?: Vector2, max?: Vector2): Box2 };
+
+export interface Box3 {
+  min: Vector3;
+  max: Vector3;
+  makeEmpty(): Box3;
+  setFromPoints(points: Vector3[]): Box3;
+  expandByPoint(point: Vector3): Box3;
+  isEmpty(): boolean;
+  getCenter(target: Vector3): Vector3;
+  getSize(target: Vector3): Vector3;
+  intersectsBox(box: Box3): boolean;
+  translate(offset: Vector3): Box3;
+  clone(): Box3;
+  containsPoint(point: Vector3): boolean;
+  clampPoint(point: Vector3, target: Vector3): Vector3;
+  distanceToPoint(point: Vector3): number;
+}
+
+export const Box3 = spatial.Box3 as { new (min?: Vector3, max?: Vector3): Box3 };
+
+export interface Line3 {
+  start: Vector3;
+  end: Vector3;
+  distance(): number;
+  distanceSq(): number;
+  delta(target: Vector3): Vector3;
+  getCenter(target: Vector3): Vector3;
+  at(t: number, target: Vector3): Vector3;
+  closestPointToPointParameter(point: Vector3, clamp: boolean): number;
+  closestPointToPoint(point: Vector3, clamp: boolean, target: Vector3): Vector3;
+}
+
+export const Line3 = spatial.Line3 as { new (start?: Vector3, end?: Vector3): Line3 };
+
+export interface Plane {
+  normal: Vector3;
+  constant: number;
+  normalize(): Plane;
+  negate(): Plane;
+  setFromNormalAndCoplanarPoint(normal: Vector3, point: Vector3): Plane;
+  translate(offset: Vector3): Plane;
+  coplanarPoint(target: Vector3): Vector3;
+  distanceToPoint(p: Vector3): number;
+  projectPoint(p: Vector3, target: Vector3): Vector3;
+  intersectLine(line: Line3, target: Vector3): Vector3 | null;
+}
+
+export const Plane = spatial.Plane as {
+  new (normal?: Vector3, constant?: number): Plane;
+};
+
+export interface Sphere {
+  center: Vector3;
+  radius: number;
+  isEmpty(): boolean;
+  intersectsSphere(sphere: Sphere): boolean;
+  translate(offset: Vector3): Sphere;
+  setFromPoints(points: Vector3[], center?: Vector3): Sphere;
+  containsPoint(point: Vector3): boolean;
+  distanceToPoint(point: Vector3): number;
+  clampPoint(point: Vector3, target: Vector3): Vector3;
+  expandByPoint(point: Vector3): Sphere;
+}
+
+export const Sphere = spatial.Sphere as {
+  new (center?: Vector3, radius?: number): Sphere;
+};
+
+export interface Ray {
+  origin: Vector3;
+  direction: Vector3;
+  set(origin: Vector3, direction: Vector3): Ray;
+  lookAt(target: Vector3): Ray;
+  at(t: number, target: Vector3): Vector3;
+  closestPointToPoint(point: Vector3, target: Vector3): Vector3;
+  distanceToPoint(point: Vector3): number;
+  distanceToPlane(plane: Plane): number | null;
+  intersectPlane(shape: Plane, target: Vector3): Vector3 | null;
+  intersectSphere(shape: Sphere, target: Vector3): Vector3 | null;
+  intersectBox(box: Box3, target: Vector3): Vector3 | null;
+}
+
+export const Ray = spatial.Ray as { new (origin?: Vector3, direction?: Vector3): Ray };
+
+export interface Triangle {
+  a: Vector3;
+  b: Vector3;
+  c: Vector3;
+  getArea(): number;
+  getNormal(target: Vector3): Vector3;
+  getMidpoint(target: Vector3): Vector3;
+  containsPoint(point: Vector3): boolean;
+  getBarycoord(point: Vector3, target: Vector3): Vector3 | null;
+}
+
+export const Triangle = spatial.Triangle as {
+  new (a?: Vector3, b?: Vector3, c?: Vector3): Triangle;
+};
+
+export interface Frustum {
+  planes: Plane[];
+  setFromProjectionMatrix(
+    matrix: Matrix4,
+    coordinateSystem?: number,
+    reversedDepth?: boolean
+  ): Frustum;
+  containsPoint(point: Vector3): boolean;
+  intersectsSphere(sphere: Sphere): boolean;
+  intersectsBox(box: Box3): boolean;
+}
+
+export const Frustum = spatial.Frustum as {
+  new (p0?: Plane, p1?: Plane, p2?: Plane, p3?: Plane, p4?: Plane, p5?: Plane): Frustum;
+};
+
+export interface FrustumArray {
+  containsPoint(
+    point: Vector3,
+    cameras: { cameras: { projectionMatrix: Matrix4; matrixWorldInverse: Matrix4 }[] }
+  ): boolean;
+  intersectsSphere(
+    sphere: Sphere,
+    cameras: { cameras: { projectionMatrix: Matrix4; matrixWorldInverse: Matrix4 }[] }
+  ): boolean;
+  intersectsBox(
+    box: Box3,
+    cameras: { cameras: { projectionMatrix: Matrix4; matrixWorldInverse: Matrix4 }[] }
+  ): boolean;
+}
+
+export const FrustumArray = spatial.FrustumArray as { new (): FrustumArray };
+
+export interface Raycaster {
+  camera: Camera | null;
+  setFromCamera(position: Vector2, camera: Camera): void;
+  ray: Ray;
+  near: number;
+  far: number;
+  layers: Layers;
+  set(origin: Vector3, direction: Vector3): void;
+}
+
+export const Raycaster = spatial.Raycaster as {
+  new (origin?: Vector3, direction?: Vector3, near?: number, far?: number): Raycaster;
+};
+
+export interface SphericalHarmonics3 {
+  coefficients: Vector3[];
+  scale(s: number): SphericalHarmonics3;
+  zero(): SphericalHarmonics3;
+  fromArray(data: number[], offset?: number): SphericalHarmonics3;
+  toArray(data?: number[], offset?: number): number[];
+  getAt(normal: Vector3, target: Vector3): Vector3;
+  getIrradianceAt(normal: Vector3, target: Vector3): Vector3;
+}
+
+export const SphericalHarmonics3 = spatial.SphericalHarmonics3 as {
+  new (): SphericalHarmonics3;
+};
+import { three_views } from "./objects.c";
+
+const views: any = three_views(SphericalHarmonics3);
+
+export interface Camera extends Object3D {
+  up: Vector3;
+  matrixWorld: Matrix4;
+  matrixWorldInverse: Matrix4;
+  projectionMatrix: Matrix4;
+  projectionMatrixInverse: Matrix4;
+  coordinateSystem: number;
+  getWorldDirection(target: Vector3): Vector3;
+  updateMatrixWorld(force?: boolean): void;
+}
+
+export interface ProjectionCamera extends Camera {
+  near: number;
+  far: number;
+  zoom: number;
+  updateProjectionMatrix(): void;
+  setViewOffset(
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    viewWidth: number,
+    viewHeight: number
+  ): void;
+  clearViewOffset(): void;
+}
+
+export interface PerspectiveCamera extends ProjectionCamera {
+  fov: number;
+  aspect: number;
+  focus: number;
+  filmGauge: number;
+  filmOffset: number;
+  getFocalLength(): number;
+  setFocalLength(mm: number): void;
+  getFilmWidth(): number;
+  getFilmHeight(): number;
+  getEffectiveFOV(): number;
+  getViewSize(distance: number, target: Vector2): Vector2;
+}
+
+export interface OrthographicCamera extends ProjectionCamera {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export interface ArrayCamera extends PerspectiveCamera {
+  cameras: PerspectiveCamera[];
+}
+
+export interface StereoCamera {
+  aspect: number;
+  eyeSep: number;
+  cameraL: PerspectiveCamera;
+  cameraR: PerspectiveCamera;
+  update(camera: PerspectiveCamera): void;
+}
+
+export interface CubeCamera extends Object3D {
+  coordinateSystem: number | null;
+  renderTarget: RenderTarget;
+  activeMipmapLevel: number;
+  updateCoordinateSystem(): void;
+}
+
+export const Camera = views.Camera as { new (): Camera };
+export const PerspectiveCamera = views.PerspectiveCamera as {
+  new (fov?: number, aspect?: number, near?: number, far?: number): PerspectiveCamera;
+};
+export const OrthographicCamera = views.OrthographicCamera as {
+  new (
+    left?: number,
+    right?: number,
+    top?: number,
+    bottom?: number,
+    near?: number,
+    far?: number
+  ): OrthographicCamera;
+};
+export const StereoCamera = views.StereoCamera as { new (): StereoCamera };
+export const ArrayCamera = views.ArrayCamera as {
+  new (cameras?: PerspectiveCamera[]): ArrayCamera;
+};
+export const CubeCamera = views.CubeCamera as {
+  new (near: number, far: number, renderTarget: RenderTarget): CubeCamera;
+};
+
+export interface Controls extends EventDispatcher {
+  object: Object3D;
+  enabled: boolean;
+  domElement: any;
+  state: number;
+  connect(element: any): void;
+}
+
+export const Controls = views.Controls as {
+  new (object: Object3D, element?: any): Controls;
+};
+
+export interface WebXRController {
+  getHandSpace(): Object3D;
+  getGripSpace(): Object3D;
+  getTargetRaySpace(): Object3D;
+  connect(input: any): void;
+  disconnect(input: any): void;
+  dispatchEvent(event: any): void;
+}
+
+export const WebXRController = views.WebXRController as { new (): WebXRController };
+
+export interface LOD extends Object3D {
+  levels: { object: Object3D; distance: number; hysteresis: number }[];
+  autoUpdate: boolean;
+  addLevel(object: Object3D, distance?: number, hysteresis?: number): LOD;
+  removeLevel(distance: number): boolean;
+  getObjectForDistance(distance: number): Object3D | null;
+}
+
+export const LOD = views.LOD as { new (): LOD };
+
+export interface RectAreaLight extends Light {
+  width: number;
+  height: number;
+  clone(): RectAreaLight;
+}
+
+export const RectAreaLight = views.RectAreaLight as {
+  new (
+    color?: string,
+    intensity?: number,
+    width?: number,
+    height?: number
+  ): RectAreaLight;
+};
+
+export interface LightProbe extends Light {
+  sh: SphericalHarmonics3;
+  fromJSON(json: { intensity: number; sh: number[] }): LightProbe;
+}
+
+export const LightProbe = views.LightProbe as {
+  new (sh?: SphericalHarmonics3, intensity?: number): LightProbe;
+};

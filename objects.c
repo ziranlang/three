@@ -327,3 +327,5 @@ zx_value three_scene_items(void) {
   }
   return api;
 }
+
+#include "views.h"

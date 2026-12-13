@@ -269,3 +269,15 @@ formats. `ImageUtils.sRGBToLinear` operates on normalized numeric arrays.
 textures accept caller-supplied images, handles or frame data. Render targets
 manage attachment dimensions, viewports, scissor rectangles and disposal events.
 These operations do not allocate GPU textures, decode media or play video.
+
+## Visibility and picking
+
+`Raycaster.setFromCamera` projects normalized device coordinates into a ray
+using the current camera matrices. Call `updateProjectionMatrix` after changing
+the lens and `updateMatrixWorld` after moving the camera. Use `ray.intersectBox`,
+`ray.intersectPlane` or `ray.intersectSphere` to find the point or detect a miss.
+Camera world transforms currently use local position, scale, XYZ angles or a
+look-at target. Parent transforms and mesh-level intersection are still pending.
+`FrustumArray` checks visibility across multiple views. `WebXRController` provides
+space objects and event delivery. It does not connect to a headset. Area lights
+and light probes currently expose scene data only.
