@@ -2616,3 +2616,115 @@ export const PointLightHelper = nodes.PointLightHelper as {
 export const SpotLightHelper = nodes.SpotLightHelper as {
   new (light: SpotLight, color?: ColorRepresentation): SpotLightHelper;
 };
+
+import { three_audio } from "./audio.c";
+
+const audio: any = three_audio({ Object3D });
+
+/** The host's audio graph. It has the Web Audio node interface. */
+export interface AudioHost {
+  currentTime: number;
+  destination: unknown;
+  listener: unknown;
+}
+
+export const AudioContext = audio.AudioContext as {
+  getContext(): AudioHost;
+  setContext(context: AudioHost): void;
+};
+
+export interface AudioListener extends Object3D {
+  context: AudioHost;
+  gain: any;
+  filter: unknown;
+  timeDelta: number;
+  getInput(): unknown;
+  getFilter(): unknown;
+  setFilter(filter: unknown): AudioListener;
+  removeFilter(): AudioListener;
+  getMasterVolume(): number;
+  setMasterVolume(volume: number): AudioListener;
+  updateMatrixWorld(force?: boolean): void;
+}
+
+export const AudioListener = audio.AudioListener as { new (): AudioListener };
+
+export interface Audio extends Object3D {
+  listener: AudioListener;
+  context: AudioHost;
+  gain: any;
+  autoplay: boolean;
+  buffer: unknown;
+  detune: number;
+  loop: boolean;
+  loopStart: number;
+  loopEnd: number;
+  offset: number;
+  duration: number | undefined;
+  playbackRate: number;
+  isPlaying: boolean;
+  hasPlaybackControl: boolean;
+  source: any;
+  sourceType: string;
+  filters: unknown[];
+  getOutput(): unknown;
+  setNodeSource(node: unknown): Audio;
+  setMediaElementSource(element: unknown): Audio;
+  setMediaStreamSource(stream: unknown): Audio;
+  setBuffer(buffer: unknown): Audio;
+  play(delay?: number): Audio | undefined;
+  pause(): Audio | undefined;
+  stop(delay?: number): Audio | undefined;
+  connect(): Audio;
+  disconnect(): Audio | undefined;
+  getFilters(): unknown[];
+  setFilters(filters: unknown[]): Audio;
+  getFilter(): unknown;
+  setFilter(filter: unknown): Audio;
+  getDetune(): number;
+  setDetune(cents: number): Audio;
+  getPlaybackRate(): number;
+  setPlaybackRate(rate: number): Audio | undefined;
+  onEnded(): void;
+  getLoop(): boolean;
+  setLoop(loop: boolean): Audio | undefined;
+  setLoopStart(seconds: number): Audio;
+  setLoopEnd(seconds: number): Audio;
+  getVolume(): number;
+  setVolume(volume: number): Audio;
+  updateMatrixWorld(force?: boolean): void;
+}
+
+export const Audio = audio.Audio as { new (listener: AudioListener): Audio };
+
+export interface PositionalAudio extends Audio {
+  panner: any;
+  getRefDistance(): number;
+  setRefDistance(distance: number): PositionalAudio;
+  getRolloffFactor(): number;
+  setRolloffFactor(factor: number): PositionalAudio;
+  getDistanceModel(): string;
+  setDistanceModel(model: string): PositionalAudio;
+  getMaxDistance(): number;
+  setMaxDistance(distance: number): PositionalAudio;
+  setDirectionalCone(
+    innerAngle: number,
+    outerAngle: number,
+    outerGain: number
+  ): PositionalAudio;
+}
+
+export const PositionalAudio = audio.PositionalAudio as {
+  new (listener: AudioListener): PositionalAudio;
+};
+
+export interface AudioAnalyser {
+  analyser: any;
+  data: number[];
+  getFrequencyData(): number[];
+  getAverageFrequency(): number;
+}
+
+export const AudioAnalyser = audio.AudioAnalyser as {
+  new (audio: Audio, fftSize?: number): AudioAnalyser;
+};
