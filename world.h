@@ -78,20 +78,28 @@ static void world_look_axes(XYZ eye, XYZ target, XYZ up, XYZ *x, XYZ *y, XYZ *z)
   *y = cross3(*z, *x);
 }
 
-static void world_local(zx_value node, double *m) {
+/* Object3D.lookAt orients a node in world space. Remove the parent's rotation
+ * to get the local axes, as the native scene layout does. */
+static void world_local(zx_value node, const double *parent, double *m) {
   XYZ p = field3(node, "position"), s = field3(node, "scale"), x, y, z;
   zx_value target = u_get(u_get(node, "props"), "lookAt");
   if (zxv_is_array(target)) {
     XYZ to =
         xyz(u_at_number(target, 0), u_at_number(target, 1), u_at_number(target, 2));
     XYZ up = u_is_object(u_get(node, "up")) ? field3(node, "up") : xyz(0, 1, 0);
+    XYZ eye = world_point(parent, p), wx, wy, wz;
     int looks_back =
         zxv_truth(u_get(node, "isCamera")) || zxv_truth(u_get(node, "isLight"));
     if (looks_back) {
-      world_look_axes(p, to, up, &x, &y, &z);
+      world_look_axes(eye, to, up, &wx, &wy, &wz);
     } else {
-      world_look_axes(to, p, up, &x, &y, &z);
+      world_look_axes(to, eye, up, &wx, &wy, &wz);
     }
+    XYZ px = unit3(world_column(parent, 0)), py = unit3(world_column(parent, 1)),
+        pz = unit3(world_column(parent, 2));
+    x = xyz(dot3(px, wx), dot3(py, wx), dot3(pz, wx));
+    y = xyz(dot3(px, wy), dot3(py, wy), dot3(pz, wy));
+    z = xyz(dot3(px, wz), dot3(py, wz), dot3(pz, wz));
   } else {
     world_euler_axes(field3(node, "rotation"), &x, &y, &z);
   }
@@ -102,13 +110,15 @@ static void world_local(zx_value node, double *m) {
 }
 
 static void world_matrix(zx_value node, double *m) {
-  world_local(node, m);
-  for (zx_value parent = u_get(node, "parent"); u_is_object(parent);
-       parent = u_get(parent, "parent")) {
-    double local[16];
-    world_local(parent, local);
-    world_multiply(m, local, m);
+  double parent[16], local[16];
+  zx_value owner = u_get(node, "parent");
+  if (u_is_object(owner)) {
+    world_matrix(owner, parent);
+  } else {
+    world_identity(parent);
   }
+  world_local(node, parent, local);
+  world_multiply(m, parent, local);
 }
 
 static double world_determinant3(const double *m) {

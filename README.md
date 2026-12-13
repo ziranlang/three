@@ -321,3 +321,16 @@ vertex. These scene objects, sprites, points and helper objects support their
 data operations only. The existing native `SkinnedModel` renderer is separate.
 `BoxHelper` currently uses the object's own position buffer, translation and
 scale. Camera helper line data covers the frustum and rays to the near plane.
+
+## Audio
+
+The host owns audio. Give `AudioContext.setContext` an object with the Web
+Audio node interface before creating an `AudioListener`: `createGain`,
+`createBufferSource`, `createPanner`, `createAnalyser`, `destination`,
+`listener` and `currentTime`. `Audio` and `PositionalAudio` connect sources,
+filters, gain and panner nodes, start and stop buffer sources, and keep the
+playback offset across `pause`. `updateMatrixWorld` on a listener or a playing
+positional source sends its world position and orientation to the host,
+including parent transforms. `AudioAnalyser` reads byte frequency data into a
+numeric array. Decoding, mixing and output are the host's work, and
+`getContext` reports an error until a context has been supplied.
