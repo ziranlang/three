@@ -333,12 +333,15 @@ Instances store individual transforms and colors. Batches track geometry IDs,
 visibility and capacity. Skeletons keep inverse bind matrices and recalculate
 bone offsets. `SkinnedMesh.normalizeSkinWeights` normalizes four weights per
 vertex. `Line`, `LineLoop`, `LineSegments` and `Points` draw through the native
-renderer with `LineBasicMaterial` and `PointsMaterial`, and so do the axes,
-grid, polar grid, `BoxHelper`, camera and skeleton helpers. Dashes and point
-textures are not drawn. `InstancedMesh` draws every instance with its matrix and color
-when its material is one the renderer draws. Sprites, batched and skinned
-meshes and the arrow, plane, `Box3Helper` and light helpers support their data
-operations only. The existing native `SkinnedModel` renderer is separate.
+renderer with `LineBasicMaterial` and `PointsMaterial`, and so do all thirteen
+helpers. Arrow heads and the plane helper's fill are unlit meshes. Light
+helpers are drawn at their light's world position and aim at its target, or
+the origin without one. `PointLightHelper` and `HemisphereLightHelper` draw
+the edges of an octahedron. Dashes and point textures are not drawn.
+`InstancedMesh` draws every instance with its matrix and color when its
+material is one the renderer draws. Sprites and batched and skinned meshes
+support their data operations only. The existing native `SkinnedModel`
+renderer is separate.
 `BoxHelper` currently uses the object's own position buffer, translation and
 scale. Camera helper line data covers the frustum and rays to the near plane.
 
