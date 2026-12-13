@@ -61,6 +61,7 @@ typedef struct {
   GLint light_count, light_kind, light_color, light_ground, light_position,
       light_direction, light_params;
   GLint skin_enabled, skin_palette, model_alpha;
+  GLint point_size, point_scale;
 } StandardProgram;
 
 struct ThreeRenderer {
@@ -134,6 +135,8 @@ static const char *const standard_vertex =
     "layout(location = 5) in vec4 skinWeights;\n"
     "uniform bool skinEnabled;\n"
     "uniform highp sampler2D skinPalette;\n"
+    "uniform float pointSize;\n"
+    "uniform float pointScale;\n"
     "out vec3 vWorldPosition;\n"
     "out vec3 vNormal;\n"
     "out vec2 vUv;\n"
@@ -167,6 +170,8 @@ static const char *const standard_vertex =
     "  vec4 viewPosition = viewMatrix * world;\n"
     "  vFogDepth = -viewPosition.z;\n"
     "  gl_Position = projectionMatrix * viewPosition;\n"
+    "  gl_PointSize = pointScale > 0.0\n"
+    "      ? pointSize * pointScale / max(-viewPosition.z, 1e-6) : pointSize;\n"
     "}\n";
 
 static const char *const standard_fragment_head =
@@ -520,6 +525,8 @@ static void create_standard(StandardProgram *p) {
   p->model_alpha = glGetUniformLocation(program, "modelAlpha");
   p->skin_enabled = glGetUniformLocation(program, "skinEnabled");
   p->skin_palette = glGetUniformLocation(program, "skinPalette");
+  p->point_size = glGetUniformLocation(program, "pointSize");
+  p->point_scale = glGetUniformLocation(program, "pointScale");
   p->has_map = glGetUniformLocation(program, "hasMap");
   p->map = glGetUniformLocation(program, "map");
   p->vertex_colors = glGetUniformLocation(program, "useVertexColors");
@@ -1115,7 +1122,11 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
     emissive[i] = m->emissive[i] * m->emissive_intensity;
   }
   glUniform1i(p->material_kind, model->color ? !model->unlit : kind);
-  glUniform3fv(p->diffuse, 1, model->color ? model->color : m->color);
+  float tinted[3];
+  for (int i = 0; i < 3; i++) {
+    tinted[i] = m->color[i] * d->tint[i];
+  }
+  glUniform3fv(p->diffuse, 1, model->color ? model->color : tinted);
   glUniform1f(p->opacity, model->color ? model->color[3] : m->opacity);
   glUniform3fv(p->emissive, 1, emissive);
   glUniform1f(p->roughness, m->roughness);
@@ -1125,6 +1136,13 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
   glUniform1i(p->tone_mapped, m->tone_mapped && scene->tone_mapping);
   glUniform1i(p->output_srgb, scene->output_srgb);
+
+  /* Sizes are canvas pixels. A perspective view shrinks points with distance,
+   * as three.js does with half the drawing height as the reference. */
+  float sampling = scene->height > 0 ? r->viewport[3] / (float)scene->height : 1;
+  int attenuate = m->size_attenuation && !scene->orthographic;
+  glUniform1f(p->point_size, attenuate ? m->size : m->size * sampling);
+  glUniform1f(p->point_scale, attenuate ? r->viewport[3] / 2 : 0);
 
   int fog = m->fog && scene->has_fog;
   glUniform1i(p->use_fog, fog);
@@ -1226,6 +1244,30 @@ static void set_shader_uniforms(ThreeRenderer *r, const ShaderProgram *s,
   }
 }
 
+static GLenum draw_mode(int primitive) {
+  switch (primitive) {
+  case Scene3dLineList:
+    return GL_LINES;
+  case Scene3dLineStrip:
+    return GL_LINE_STRIP;
+  case Scene3dLineRing:
+    return GL_LINE_LOOP;
+  case Scene3dPointList:
+    return GL_POINTS;
+  default:
+    return GL_TRIANGLES;
+  }
+}
+
+/* Width in canvas pixels, limited to what the driver can rasterize. */
+static void set_line_width(const ThreeRenderer *r, const Scene3d *scene, float width) {
+  GLfloat range[2] = {1, 1};
+  glGetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, range);
+  float sampling = scene->height > 0 ? r->viewport[3] / (float)scene->height : 1;
+  float samples = width * sampling;
+  glLineWidth(samples < range[0] ? range[0] : samples > range[1] ? range[1] : samples);
+}
+
 static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d) {
   const Scene3dMaterial *m = d->material;
   ModelMaterial model = model_material(m);
@@ -1264,10 +1306,15 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
   if (!g->has_color) {
     glVertexAttrib3f(AttributeColor, 1, 1, 1);
   }
-  if (g->indexed) {
-    glDrawElements(GL_TRIANGLES, g->count, GL_UNSIGNED_INT, NULL);
+  GLenum mode = draw_mode(d->primitive);
+  if (mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) {
+    set_line_width(r, scene, m->line_width);
+  }
+  if (g->indexed && mode != GL_POINTS) {
+    glDrawElements(mode, g->count, GL_UNSIGNED_INT, NULL);
   } else {
-    glDrawArrays(GL_TRIANGLES, 0, g->count);
+    glDrawArrays(mode, 0,
+                 mode == GL_POINTS ? (GLsizei)d->geometry->vertex_count : g->count);
   }
   glBindVertexArray(0);
 }

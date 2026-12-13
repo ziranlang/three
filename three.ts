@@ -2449,7 +2449,11 @@ export interface InstancedMesh extends Object3D {
 }
 
 export const InstancedMesh = nodes.InstancedMesh as {
-  new (geometry: BufferGeometry, material: any, count: number): InstancedMesh;
+  new (
+    geometry: Element | BufferGeometry | RadialGeometry,
+    material: any,
+    count: number
+  ): InstancedMesh;
 };
 
 export interface BatchedMesh extends Object3D {

@@ -119,11 +119,11 @@ and answers picking. The renderer in this module draws exactly that frame.
 
 | Kind | Elements |
 | --- | --- |
-| Objects | `group`, `mesh` |
+| Objects | `group`, `mesh`, `instancedMesh`, `threeLine`, `lineSegments`, `lineLoop`, `points` |
 | Cameras | `perspectiveCamera`, `orthographicCamera` (`makeDefault`) |
 | Lights | `ambientLight`, `directionalLight`, `pointLight`, `spotLight`, `hemisphereLight` |
 | Geometry | `planeGeometry`, `boxGeometry`, `sphereGeometry`, `circleGeometry`, `ringGeometry`, `cylinderGeometry`, `coneGeometry`, `bufferGeometry` with `bufferAttribute` |
-| Materials | `meshBasicMaterial`, `meshLambertMaterial`, `meshStandardMaterial`, `shaderMaterial`, `rawShaderMaterial` |
+| Materials | `meshBasicMaterial`, `meshLambertMaterial`, `meshStandardMaterial`, `shaderMaterial`, `rawShaderMaterial`, `lineBasicMaterial`, `pointsMaterial` |
 | Scene | `<color attach="background" args={[color]} />`, `<fog attach="fog" args={[color, near, far]} />` |
 
 Objects take `position`, `rotation` (XYZ Euler radians), `scale` (number or
@@ -142,6 +142,21 @@ material adds `roughness` and `metalness`. Colors are CSS strings (`"hotpink"`,
 `"#ff8800"`, `rgb()`, `hsl()`) or linear `[r, g, b]` arrays. Import `FrontSide`,
 `BackSide`, `DoubleSide`, `NoBlending`, `NormalBlending` and `AdditiveBlending`
 from `fiber`.
+
+`threeLine` connects its positions in order, `lineLoop` also closes the path
+and `lineSegments` draws each pair. The element is named `threeLine` because
+`line` is the SVG shape. `points` draws one square per position. Their
+materials are unlit: `lineBasicMaterial` takes `linewidth` in pixels, limited
+to the widths the graphics driver supports, and `pointsMaterial` takes `size`
+and `sizeAttenuation`. An attenuated size shrinks with distance in a
+perspective view, as in three.js. Lines and points are drawn only and do not
+take part in picking.
+
+`instancedMesh` draws its geometry once per instance. `instanceMatrix` holds
+16 column-major numbers per instance, placed below the element's own
+transform. `instanceColor` holds three linear RGB numbers per instance and
+multiplies the material color. `count` limits how many instances are drawn.
+Each instance is submitted as its own draw.
 
 `shaderMaterial` receives the three.js ShaderMaterial prelude: `position`,
 `normal`, `uv`, `modelMatrix`, `modelViewMatrix`, `projectionMatrix`,
@@ -317,8 +332,13 @@ The resulting segments are position pairs.
 Instances store individual transforms and colors. Batches track geometry IDs,
 visibility and capacity. Skeletons keep inverse bind matrices and recalculate
 bone offsets. `SkinnedMesh.normalizeSkinWeights` normalizes four weights per
-vertex. These scene objects, sprites, points and helper objects support their
-data operations only. The existing native `SkinnedModel` renderer is separate.
+vertex. `Line`, `LineLoop`, `LineSegments` and `Points` draw through the native
+renderer with `LineBasicMaterial` and `PointsMaterial`, and so do the axes,
+grid, polar grid, `BoxHelper`, camera and skeleton helpers. Dashes and point
+textures are not drawn. `InstancedMesh` draws every instance with its matrix and color
+when its material is one the renderer draws. Sprites, batched and skinned
+meshes and the arrow, plane, `Box3Helper` and light helpers support their data
+operations only. The existing native `SkinnedModel` renderer is separate.
 `BoxHelper` currently uses the object's own position buffer, translation and
 scale. Camera helper line data covers the frustum and rays to the near plane.
 

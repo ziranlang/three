@@ -510,11 +510,121 @@ static zx_value node_part(zx_value obj, const char *key) {
   return part;
 }
 
+/* The element each kind draws through. Helpers built from line segments use
+ * the same element as LineSegments. Other kinds are groups. */
+static const char *node_tag(int k) {
+  if (k == LINE_PATH) {
+    return "threeLine";
+  }
+  if (k == LINE_LOOP) {
+    return "lineLoop";
+  }
+  if (k == DOTS) {
+    return "points";
+  }
+  if (k == INSTANCES) {
+    return "instancedMesh";
+  }
+  int segments = k == LINE_PAIRS || k == AXES || k == GRID || k == POLAR ||
+                 k == BOX_BOUNDS || k == BOX_OBJECT || k == CAMERA_GUIDE ||
+                 k == BONES_GUIDE;
+  return segments ? "lineSegments" : "group";
+}
+
+enum {
+  DRAWN_COLOR,
+  DRAWN_OPACITY,
+  DRAWN_TRANSPARENT,
+  DRAWN_VERTEX_COLORS,
+  DRAWN_DEPTH_TEST,
+  DRAWN_DEPTH_WRITE,
+  DRAWN_FOG,
+  DRAWN_TONE_MAPPED,
+  DRAWN_SHARED,
+  DRAWN_SIZE = DRAWN_SHARED,
+  DRAWN_ATTENUATION,
+  DRAWN_WIDTH
+};
+
+static const char *drawn_key(int property) {
+  const char *keys[] = {"color",     "opacity",         "transparent", "vertexColors",
+                        "depthTest", "depthWrite",      "fog",         "toneMapped",
+                        "size",      "sizeAttenuation", "linewidth"};
+  return keys[property];
+}
+
+/* Read the owner's current material, so edits and replacements are drawn. */
+static zx_value drawn_property(zx_value cap, zx_value args) {
+  (void)args;
+  int property = u_int(cap, 1);
+  zx_value value = u_get(u_get(u_at(cap, 0), "material"), drawn_key(property));
+  if (property != DRAWN_COLOR) {
+    return value;
+  }
+  if (!u_is_object(value) || !u_is_function(u_get(value, "getHexString"))) {
+    return zxv_string("#ffffff");
+  }
+  return zxv_concat(zxv_string("#"), zxv_call0(u_get(value, "getHexString")));
+}
+
+static void bind_drawn(zx_value element, zx_value obj, int property) {
+  u_attr(element, drawn_key(property), u_bind(drawn_property, obj, property, 0));
+}
+
+/* Lines and points draw through an unlit material element. A material that
+ * already is an element, such as a ShaderMaterial, draws as it is. */
+static zx_value drawn_material(zx_value obj, int points) {
+  zx_value material = u_get(obj, "material");
+  if (!u_is_undefined(u_get(material, "tag"))) {
+    return material;
+  }
+  zx_value element =
+      u_element(zxv_string(points ? "pointsMaterial" : "lineBasicMaterial"),
+                zxv_object(), zxv_array());
+  for (int i = DRAWN_COLOR; i < DRAWN_SHARED; i++) {
+    bind_drawn(element, obj, i);
+  }
+  if (points) {
+    bind_drawn(element, obj, DRAWN_SIZE);
+    bind_drawn(element, obj, DRAWN_ATTENUATION);
+  } else {
+    bind_drawn(element, obj, DRAWN_WIDTH);
+  }
+  return element;
+}
+
+/* Flatten the instance matrices, or the instance colors, for the renderer.
+ * An instance without a color of its own is white. */
+static zx_value instance_values(zx_value cap, zx_value args) {
+  (void)args;
+  zx_value obj = u_at(cap, 0), matrices = u_get(obj, "_matrices"),
+           colors = u_get(obj, "_colors"), out = zxv_array();
+  int as_colors = u_int(cap, 1);
+  if (as_colors && !u_length(colors)) {
+    return out;
+  }
+  for (size_t i = 0; i < u_length(matrices); i++) {
+    if (as_colors) {
+      zx_value color = u_at(colors, i);
+      int set = u_is_object(color);
+      u_push(out, zxv_number(set ? u_num(color, "r") : 1));
+      u_push(out, zxv_number(set ? u_num(color, "g") : 1));
+      u_push(out, zxv_number(set ? u_num(color, "b") : 1));
+      continue;
+    }
+    zx_value elements = u_get(u_at(matrices, i), "elements");
+    for (int j = 0; j < 16; j++) {
+      u_push(out, u_at(elements, j));
+    }
+  }
+  return out;
+}
+
 static zx_value node_construct(zx_value cap, zx_value args) {
   int k = u_int(cap, 1);
   zx_value api = u_at(cap, 0), a = u_at(args, 0), b = u_at(args, 1), d = u_at(args, 2);
   zx_value obj =
-      k == SKELETON ? zxv_object() : object3d(zxv_string("group"), node_name(k));
+      k == SKELETON ? zxv_object() : object3d(zxv_string(node_tag(k)), node_name(k));
   u_set(obj, "_api", api);
   u_number(obj, "_kind", k);
   zxv_set(obj, zxv_concat(zxv_string("is"), zxv_string(node_name(k))), zxv_boolean(1));
@@ -547,6 +657,19 @@ static zx_value node_construct(zx_value cap, zx_value args) {
                                                 : "LineBasicMaterial"));
   }
   u_set(obj, "material", mat);
+  if (k == INSTANCES) {
+    /* Mesh materials that can be drawn are elements themselves. */
+    u_push(u_get(obj, "children"), geo);
+    if (u_is_object(mat) && !u_is_undefined(u_get(mat, "tag"))) {
+      u_push(u_get(obj, "children"), mat);
+    }
+    u_attr(obj, "count", zxv_bind(read_property, zxv_list(obj, zxv_string("count"))));
+    u_attr(obj, "instanceMatrix", u_bind(instance_values, obj, 0, 0));
+    u_attr(obj, "instanceColor", u_bind(instance_values, obj, 1, 0));
+  } else if (!u_is(zxv_string(node_tag(k)), "group")) {
+    u_push(u_get(obj, "children"), geo);
+    u_push(u_get(obj, "children"), drawn_material(obj, k == DOTS));
+  }
   if (k <= LINE_PAIRS) {
     u_set(obj, "isLine", zxv_boolean(1));
     u_set(obj, "computeLineDistances", zxv_bind(line_distance, obj));
@@ -584,6 +707,8 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_set(obj, "normalizeSkinWeights", zxv_bind(normalize_weights, obj));
   }
   if (k == AXES || k == GRID || k == POLAR) {
+    u_set(mat, "vertexColors", zxv_boolean(1));
+    u_set(mat, "toneMapped", zxv_boolean(0));
     create_grid(obj, args, k);
     if (k == AXES) {
       u_set(obj, "setColors", zxv_bind(axes_colors, obj));
