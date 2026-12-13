@@ -1,5 +1,5 @@
 import { native } from "ziran";
-import { zx_three_canvas } from "./canvas.c";
+import { zx_three_canvas, zx_three_use_frame } from "./canvas.c";
 import type { Element, Resource } from "ziran";
 import type { ClickEvent, PointerEvent, WheelEvent } from "ziran";
 
@@ -43,6 +43,11 @@ export interface CameraProps {
 
 export interface CanvasProps {
   children?: unknown;
+  /** Wrapper element attributes, like the R3F div props. */
+  id?: string;
+  className?: string;
+  /** React CSSProperties records are accepted beside CSS text. */
+  style?: string | Record<string, string | number | undefined> | (() => string);
   /**
    * Default camera settings; position defaults to [0, 0, 5]. Pass a function
    * when the settings read signals, so updates move the camera.
@@ -54,9 +59,6 @@ export interface CanvasProps {
   flat?: boolean;
   /** Disable sRGB color management and output encoding. */
   linear?: boolean;
-  id?: string;
-  className?: string;
-  style?: string | (() => string);
   /** Monotonic milliseconds for animation, like useFrame. */
   onFrame?: (time: number) => boolean | void;
   /** Canvas events after 3D objects had their turn, as on the R3F wrapper. */
@@ -70,6 +72,11 @@ export interface CanvasProps {
 }
 
 export const Canvas = zx_three_canvas as (props: CanvasProps) => Element;
+
+/** Called every frame with the frame time, like the react-three-fiber hook. */
+export const useFrame = zx_three_use_frame as (
+  callback: (time: number) => void
+) => void;
 
 export type Quaternion = [number, number, number, number];
 /** Rest-local XYZW rotations keyed by the canonical VRM humanoid bone names. */
