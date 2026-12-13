@@ -439,3 +439,5 @@ zx_value three_buffer_geometry(zx_value instanced) {
   }
   return node;
 }
+
+#include "solids.h"

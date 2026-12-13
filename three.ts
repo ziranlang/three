@@ -2328,3 +2328,70 @@ export const MaterialLoader = loaders.MaterialLoader as {
 export const ObjectLoader = loaders.ObjectLoader as {
   new (manager?: LoadingManager): ObjectLoader;
 };
+import { three_solids } from "./buffers.c";
+
+const solids: any = three_solids();
+export const PolyhedronGeometry = solids.PolyhedronGeometry as {
+  new (
+    vertices: number[],
+    indices: number[],
+    radius?: number,
+    detail?: number
+  ): BufferGeometry;
+};
+type RegularPolyhedron = { new (radius?: number, detail?: number): BufferGeometry };
+export const TetrahedronGeometry = solids.TetrahedronGeometry as RegularPolyhedron;
+export const OctahedronGeometry = solids.OctahedronGeometry as RegularPolyhedron;
+export const IcosahedronGeometry = solids.IcosahedronGeometry as RegularPolyhedron;
+export const DodecahedronGeometry = solids.DodecahedronGeometry as RegularPolyhedron;
+export const LatheGeometry = solids.LatheGeometry as {
+  new (
+    points?: Vector2[],
+    segments?: number,
+    start?: number,
+    length?: number
+  ): BufferGeometry;
+};
+export const CapsuleGeometry = solids.CapsuleGeometry as {
+  new (
+    radius?: number,
+    height?: number,
+    capSegments?: number,
+    radialSegments?: number,
+    heightSegments?: number
+  ): BufferGeometry;
+};
+export const TorusGeometry = solids.TorusGeometry as {
+  new (
+    radius?: number,
+    tube?: number,
+    radialSegments?: number,
+    tubularSegments?: number,
+    arc?: number
+  ): BufferGeometry;
+};
+export const TorusKnotGeometry = solids.TorusKnotGeometry as {
+  new (
+    radius?: number,
+    tube?: number,
+    tubularSegments?: number,
+    radialSegments?: number,
+    p?: number,
+    q?: number
+  ): BufferGeometry;
+};
+export const TubeGeometry = solids.TubeGeometry as {
+  new (
+    path: Curve3,
+    tubularSegments?: number,
+    radius?: number,
+    radialSegments?: number,
+    closed?: boolean
+  ): BufferGeometry;
+};
+export const EdgesGeometry = solids.EdgesGeometry as {
+  new (geometry: BufferGeometry, thresholdAngle?: number): BufferGeometry;
+};
+export const WireframeGeometry = solids.WireframeGeometry as {
+  new (geometry: BufferGeometry): BufferGeometry;
+};

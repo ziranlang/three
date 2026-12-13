@@ -302,3 +302,11 @@ or compressed texture format. There is no network client or media decoder in
 this module. JSON parsing supports keyframe clips, simple typed geometry,
 material parameters and non-mesh scene hierarchies. The data, compressed and
 audio loader comparisons measure URL and request settings only.
+
+## Generated geometry
+
+The polyhedron, capsule, lathe, torus, torus knot and tube constructors return
+ordinary `BufferGeometry` with position, normal and UV attributes. Supply a
+`Curve3` as the tube path. Pass a `BufferGeometry` to `EdgesGeometry` to keep
+boundaries and creases or to `WireframeGeometry` to keep every distinct edge.
+The resulting segments are position pairs.
