@@ -245,3 +245,17 @@ uses a table of cumulative distances to sample at a fraction of the length.
 Call `updateArcLengths()` after editing control points. `ShapePath` keeps a
 separate path for each `moveTo`. `ShapeUtils.area` and `isClockWise` operate
 on an array of `Vector2` points.
+
+## Colors, uniforms and materials
+
+`Color` accepts numeric RGB hex values, CSS color names, short or long hex
+strings, linear RGB components and other colors. `ColorManagement` provides
+linear sRGB and sRGB conversions. The shared uniform library currently exposes
+`common` and `fog`. `UniformsUtils` merges and clones sets of uniforms.
+
+`ShaderMaterial` and `RawShaderMaterial` use the native renderer through the
+same element tags as TSX. The other additional material classes, including
+Phong, physical, line, sprite and points materials, support parameter editing,
+copying, cloning and disposal events. They have no native drawing provider yet.
+The `Mesh` declaration accepts the material types that can be drawn. `Fog`
+creates a render element, while `FogExp2` currently supports data operations.

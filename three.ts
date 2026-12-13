@@ -84,7 +84,7 @@ export const Scene = three_scene as unknown as { new (): Object3D };
 export const Mesh = three_mesh as unknown as {
   new (
     geometry: Element | BufferGeometry | RadialGeometry,
-    material: Element
+    material: Element | ShaderMaterial
   ): Object3D;
 };
 export const MeshBasicMaterial = function (...args: any[]) {
@@ -1130,3 +1130,286 @@ export interface ShapePath {
 }
 
 export const ShapePath = curves.ShapePath as { new (): ShapePath };
+
+import { three_materials } from "./materials.c";
+
+const materials: any = three_materials();
+export type ColorRepresentation = number | string | Color;
+
+export interface Color {
+  r: number;
+  g: number;
+  b: number;
+  isColor: boolean;
+  set(value: string | number | Color, g?: number, b?: number): Color;
+  setHex(value: number, space?: string): Color;
+  setScalar(value: number): Color;
+  setRGB(r: number, g: number, b: number, space?: string): Color;
+  clone(): Color;
+  copy(other: Color): Color;
+  getHex(space?: string): number;
+  getHexString(space?: string): string;
+  convertSRGBToLinear(): Color;
+  convertLinearToSRGB(): Color;
+  add(other: Color): Color;
+  sub(other: Color): Color;
+  multiply(other: Color): Color;
+  multiplyScalar(s: number): Color;
+  lerp(other: Color, t: number): Color;
+  toArray(array?: number[], offset?: number): number[];
+  fromArray(array: number[], offset?: number): Color;
+  equals(other: Color): boolean;
+}
+
+export const Color = materials.Color as {
+  new (value?: ColorRepresentation, g?: number, b?: number): Color;
+};
+export const ColorManagement = materials.ColorManagement as {
+  enabled: boolean;
+  workingColorSpace: string;
+  convert(c: Color, source: string, target: string): Color;
+  colorSpaceToWorking(c: Color, source: string): Color;
+  workingToColorSpace(c: Color, target: string): Color;
+};
+
+export interface Fog {
+  color: Color;
+  name: string;
+  near: number;
+  far: number;
+  clone(): Fog;
+}
+
+export const Fog = materials.Fog as {
+  new (color: ColorRepresentation, near?: number, far?: number): Fog;
+};
+
+export interface FogExp2 {
+  color: Color;
+  name: string;
+  density: number;
+  clone(): FogExp2;
+}
+
+export const FogExp2 = materials.FogExp2 as {
+  new (color: ColorRepresentation, density?: number): FogExp2;
+};
+
+export interface Uniform {
+  value: any;
+  clone(): Uniform;
+}
+
+export const Uniform = materials.Uniform as { new (value: any): Uniform };
+
+export interface UniformsGroup extends EventDispatcher {
+  name: string;
+  usage: number;
+  uniforms: Uniform[];
+  setName(name: string): UniformsGroup;
+  setUsage(usage: number): UniformsGroup;
+  add(item: Uniform): UniformsGroup;
+  remove(item: Uniform): UniformsGroup;
+  clone(): UniformsGroup;
+  copy(source: UniformsGroup): UniformsGroup;
+  dispose(): void;
+}
+
+export const UniformsGroup = materials.UniformsGroup as { new (): UniformsGroup };
+export const UniformsUtils = materials.UniformsUtils as {
+  clone(source: Record<string, any>): Record<string, any>;
+  merge(groups: Record<string, any>[]): Record<string, any>;
+};
+export const UniformsLib = materials.UniformsLib as {
+  common: Record<string, any>;
+  fog: Record<string, any>;
+};
+
+export interface MaterialProperties extends EventDispatcher {
+  name: string;
+  type: string;
+  visible: boolean;
+  side: number;
+  transparent: boolean;
+  opacity: number;
+  depthTest: boolean;
+  depthWrite: boolean;
+  alphaTest: number;
+  vertexColors: boolean;
+  blending: number;
+  toneMapped: boolean;
+  setValues(params: Record<string, any>): void;
+  copy(source: MaterialProperties): MaterialProperties;
+  dispose(): void;
+}
+
+export interface Material extends MaterialProperties {
+  clone(): Material;
+}
+
+export const Material = materials.Material as { new (): Material };
+
+export interface MeshPhongMaterial extends MaterialProperties {
+  color: Color;
+  specular: Color;
+  shininess: number;
+  emissive: Color;
+  emissiveIntensity: number;
+  wireframe: boolean;
+  clone(): MeshPhongMaterial;
+}
+
+export const MeshPhongMaterial = materials.MeshPhongMaterial as {
+  new (options?: Record<string, any>): MeshPhongMaterial;
+};
+
+export interface MeshPhysicalMaterial extends MaterialProperties {
+  color: Color;
+  roughness: number;
+  metalness: number;
+  ior: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  clearcoatNormalScale: Vector2;
+  transmission: number;
+  thickness: number;
+  specularIntensity: number;
+  clone(): MeshPhysicalMaterial;
+}
+
+export const MeshPhysicalMaterial = materials.MeshPhysicalMaterial as {
+  new (options?: Record<string, any>): MeshPhysicalMaterial;
+};
+
+export interface MeshDepthMaterial extends MaterialProperties {
+  depthPacking: number;
+  displacementScale: number;
+  displacementBias: number;
+  wireframe: boolean;
+  clone(): MeshDepthMaterial;
+}
+
+export const MeshDepthMaterial = materials.MeshDepthMaterial as {
+  new (options?: Record<string, any>): MeshDepthMaterial;
+};
+
+export interface MeshDistanceMaterial extends MaterialProperties {
+  displacementScale: number;
+  displacementBias: number;
+  clone(): MeshDistanceMaterial;
+}
+
+export const MeshDistanceMaterial = materials.MeshDistanceMaterial as {
+  new (options?: Record<string, any>): MeshDistanceMaterial;
+};
+
+export interface MeshMatcapMaterial extends MaterialProperties {
+  color: Color;
+  bumpScale: number;
+  normalScale: Vector2;
+  flatShading: boolean;
+  clone(): MeshMatcapMaterial;
+}
+
+export const MeshMatcapMaterial = materials.MeshMatcapMaterial as {
+  new (options?: Record<string, any>): MeshMatcapMaterial;
+};
+
+export interface MeshNormalMaterial extends MaterialProperties {
+  bumpScale: number;
+  normalScale: Vector2;
+  flatShading: boolean;
+  wireframe: boolean;
+  clone(): MeshNormalMaterial;
+}
+
+export const MeshNormalMaterial = materials.MeshNormalMaterial as {
+  new (options?: Record<string, any>): MeshNormalMaterial;
+};
+
+export interface MeshToonMaterial extends MaterialProperties {
+  color: Color;
+  emissive: Color;
+  emissiveIntensity: number;
+  wireframe: boolean;
+  clone(): MeshToonMaterial;
+}
+
+export const MeshToonMaterial = materials.MeshToonMaterial as {
+  new (options?: Record<string, any>): MeshToonMaterial;
+};
+
+export interface LineBasicMaterial extends MaterialProperties {
+  color: Color;
+  linewidth: number;
+  linecap: string;
+  linejoin: string;
+  clone(): LineBasicMaterial;
+}
+
+export const LineBasicMaterial = materials.LineBasicMaterial as {
+  new (options?: Record<string, any>): LineBasicMaterial;
+};
+
+export interface LineDashedMaterial extends MaterialProperties {
+  color: Color;
+  linewidth: number;
+  scale: number;
+  dashSize: number;
+  gapSize: number;
+  clone(): LineDashedMaterial;
+}
+
+export const LineDashedMaterial = materials.LineDashedMaterial as {
+  new (options?: Record<string, any>): LineDashedMaterial;
+};
+
+export interface PointsMaterial extends MaterialProperties {
+  color: Color;
+  size: number;
+  sizeAttenuation: boolean;
+  clone(): PointsMaterial;
+}
+
+export const PointsMaterial = materials.PointsMaterial as {
+  new (options?: Record<string, any>): PointsMaterial;
+};
+
+export interface ShadowMaterial extends MaterialProperties {
+  color: Color;
+  fog: boolean;
+  clone(): ShadowMaterial;
+}
+
+export const ShadowMaterial = materials.ShadowMaterial as {
+  new (options?: Record<string, any>): ShadowMaterial;
+};
+
+export interface SpriteMaterial extends MaterialProperties {
+  color: Color;
+  rotation: number;
+  sizeAttenuation: boolean;
+  clone(): SpriteMaterial;
+}
+
+export const SpriteMaterial = materials.SpriteMaterial as {
+  new (options?: Record<string, any>): SpriteMaterial;
+};
+
+export interface ShaderMaterial extends MaterialProperties {
+  uniforms: Record<string, any>;
+  vertexShader: string;
+  fragmentShader: string;
+  lights: boolean;
+  fog: boolean;
+  wireframe: boolean;
+  defines: Record<string, any>;
+  clone(): ShaderMaterial;
+}
+
+export const ShaderMaterial = materials.ShaderMaterial as {
+  new (options?: Record<string, any>): ShaderMaterial;
+};
+export const RawShaderMaterial = materials.RawShaderMaterial as {
+  new (options?: Record<string, any>): ShaderMaterial;
+};
