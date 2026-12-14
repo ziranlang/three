@@ -18,8 +18,8 @@ static struct {
   jclass presentation;
   jmethodID decode, draw, close;
   JNIEnv *env;
-  unsigned char *pixels;
-  size_t pixel_capacity;
+  uint64_t frame_hash;
+  int frame_valid;
 } three;
 
 static void fail(const char *message) {
@@ -100,7 +100,7 @@ static void start(JNIEnv *env) {
   three.decode = (*env)->GetStaticMethodID(env, three.presentation, "decode",
                                            "([B)Landroid/graphics/Bitmap;");
   three.draw = (*env)->GetStaticMethodID(
-      env, three.presentation, "draw",
+      env, three.presentation, "drawGl",
       "(Landroid/graphics/Canvas;Ljava/nio/ByteBuffer;IIII)V");
   three.close = (*env)->GetStaticMethodID(env, three.presentation, "close", "()V");
   if (!three.decode || !three.draw || !three.close) {
@@ -145,6 +145,14 @@ void android_scene3d_draw(JNIEnv *env, jobject canvas, const AppImage *image) {
   if (image->w <= 0 || image->h <= 0) {
     return;
   }
+  /* The scene hash includes skin pose revisions, the camera, materials and
+   * lighting. An overlay or a breathing cue can change on its own. */
+  uint64_t hash = scene3d_frame_hash(image->scene3d);
+  if (three.frame_valid && three.frame_hash == hash) {
+    (*env)->CallStaticVoidMethod(env, three.presentation, three.draw, canvas, NULL,
+                                 image->w, image->h, image->x, image->y);
+    return;
+  }
   EGLDisplay previous_display = eglGetCurrentDisplay();
   EGLContext previous_context = eglGetCurrentContext();
   EGLSurface previous_draw = eglGetCurrentSurface(EGL_DRAW);
@@ -158,26 +166,16 @@ void android_scene3d_draw(JNIEnv *env, jobject canvas, const AppImage *image) {
   }
   three_surface_draw(three.surface, image->scene3d);
   const unsigned char *rgba = three_surface_pixels(three.surface);
-  size_t stride = (size_t)image->w * 4, size = stride * image->h;
-  if (size > three.pixel_capacity) {
-    unsigned char *pixels = realloc(three.pixels, size);
-    if (!pixels) {
-      fail("cannot allocate frame pixels");
-    }
-    three.pixels = pixels;
-    three.pixel_capacity = size;
-  }
-  for (int y = 0; y < image->h; y++) {
-    memcpy(three.pixels + (size_t)y * stride,
-           rgba + (size_t)(image->h - 1 - y) * stride, stride);
-  }
-  jobject buffer = (*env)->NewDirectByteBuffer(env, three.pixels, (jlong)size);
+  jlong size = (jlong)image->w * image->h * 4;
+  jobject buffer = (*env)->NewDirectByteBuffer(env, (void *)rgba, size);
   if (!buffer) {
     fail("cannot allocate frame pixel buffer");
   }
   (*env)->CallStaticVoidMethod(env, three.presentation, three.draw, canvas, buffer,
                                image->w, image->h, image->x, image->y);
   (*env)->DeleteLocalRef(env, buffer);
+  three.frame_hash = hash;
+  three.frame_valid = !(*env)->ExceptionCheck(env);
   if (previous_display != EGL_NO_DISPLAY) {
     eglMakeCurrent(previous_display, previous_draw, previous_read, previous_context);
   } else {
@@ -200,6 +198,5 @@ void android_scene3d_close(JNIEnv *env) {
   /* The EGL display can also belong to another graphical module. */
   (*env)->CallStaticVoidMethod(env, three.presentation, three.close);
   (*env)->DeleteGlobalRef(env, three.presentation);
-  free(three.pixels);
   memset(&three, 0, sizeof three);
 }

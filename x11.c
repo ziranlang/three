@@ -22,6 +22,7 @@ typedef struct {
   ThreeSurface *surface;
   unsigned char *pixels;
   size_t pixel_capacity;
+  uint64_t frame_hash;
   XImage *image;
   Pixmap pixmap;
   Picture picture;
@@ -109,16 +110,8 @@ static void prepare_pixmap(Display *display, Drawable target, int width, int hei
   three.pixmap_height = height;
 }
 
-static void draw(Display *display, Drawable target, const AppImage *source,
-                 const AppClip *clip) {
-  const Scene3d *scene = source->scene3d;
-  int width = source->w, height = source->h;
-  if (width <= 0 || height <= 0) {
-    return;
-  }
-  if (!three.context) {
-    start();
-  }
+static void render_pixmap(Display *display, Drawable target, const Scene3d *scene) {
+  int width = scene->width, height = scene->height;
   eglMakeCurrent(three.display, EGL_NO_SURFACE, EGL_NO_SURFACE, three.context);
   three_surface_draw(three.surface, scene);
   const unsigned char *rgba = three_surface_pixels(three.surface);
@@ -150,7 +143,23 @@ static void draw(Display *display, Drawable target, const AppImage *source,
   XPutImage(display, three.pixmap, gc, three.image, 0, 0, 0, 0, (unsigned)width,
             (unsigned)height);
   XFreeGC(display, gc);
+}
 
+static void draw(Display *display, Drawable target, const AppImage *source,
+                 const AppClip *clip) {
+  const Scene3d *scene = source->scene3d;
+  int width = source->w, height = source->h;
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  if (!three.context) {
+    start();
+  }
+  uint64_t hash = scene3d_frame_hash(scene);
+  if (!three.pixmap || three.frame_hash != hash) {
+    render_pixmap(display, target, scene);
+    three.frame_hash = hash;
+  }
   if (three.destination_drawable != target) {
     if (three.destination) {
       XRenderFreePicture(display, three.destination);

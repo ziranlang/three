@@ -79,7 +79,7 @@ export const useFrame = zx_three_use_frame as (
 ) => void;
 
 export type Quaternion = [number, number, number, number];
-/** Rest-local XYZW rotations keyed by the canonical VRM humanoid bone names. */
+/** Rest-local XYZW rotations keyed by VRM humanoid roles or exact glTF node names. */
 export type HumanoidPose = Record<string, Quaternion>;
 
 export interface SkinnedModelProps {

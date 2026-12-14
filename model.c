@@ -1,4 +1,5 @@
 #include "model.h"
+#include "zx/scene3d_values.h"
 #include "../gltf/gltf.h"
 #include "../ui/native.h"
 
@@ -176,16 +177,23 @@ static void load_asset(UiScope *s, ThreeModel *model, ZxValue data) {
 
 static void update_pose(UiScope *s, ThreeModel *model, ZxValue pose) {
   if (pose.type != ZX_VOID && pose.type != ZX_NULL && pose.type != ZX_OBJECT) {
-    zx_error("three: pose must name VRM humanoid bones");
+    zx_error("three: pose must name VRM bones or glTF nodes");
   }
   size_t bytes = (size_t)model->asset->node_count * sizeof *model->rotations;
   memset(model->next_rotations, 0, bytes);
-  for (int bone = 0; bone < ZX_GLTF_BONE_COUNT; bone++) {
-    int node = model->asset->vrm.bones[bone];
+  // Resolve humanoid roles first, then explicitly named secondary joints
+  // such as hair, cloth and accessories on a glTF skeleton.
+  for (int i = 0; i < ZX_GLTF_BONE_COUNT + model->asset->node_count; i++) {
+    int role = i < ZX_GLTF_BONE_COUNT;
+    int node = role ? model->asset->vrm.bones[i] : i - ZX_GLTF_BONE_COUNT;
     if (node < 0) {
       continue;
     }
-    const char *name = zx_gltf_bone_name((ZxGltfBone)bone);
+    const char *name =
+        role ? zx_gltf_bone_name((ZxGltfBone)i) : model->asset->nodes[node].name;
+    if (!name[0]) {
+      continue;
+    }
     ZxValue value = pose.type == ZX_OBJECT ? u_get(s, pose, name) : zx_void();
     /* Some VRM 0 files name the same node for more than one role. Prefer the
      * first specified role; an omitted role must not clear that rotation. */
@@ -266,11 +274,17 @@ static UI_NATIVE(model_children) {
   UI_RETURN(captures[2]);
 }
 
-static ZxValue attribute(UiScope *s, const ZxGltfModel *asset, int accessor,
-                         const char *name, int width, int invert_v) {
-  const ZxGltfAccessor *input = &asset->accessors[accessor];
-  ZxValue array = u_array(s);
-  for (size_t index = 0; index < input->count; index++) {
+/* Decode the immutable geometry once. Only transforms and joint palettes
+ * change while playing a skeletal animation. The glTF reader validates the
+ * triangle topology, attribute counts and index bounds before this point. */
+static void read_attribute(const ZxGltfModel *asset, int accessor, float **out,
+                           size_t width, int invert_v) {
+  if (accessor < 0) {
+    return;
+  }
+  size_t count = asset->accessors[accessor].count;
+  *out = allocate(count, width * sizeof(float));
+  for (size_t index = 0; index < count; index++) {
     float item[4];
     if (!zx_gltf_read_float(asset, accessor, index, item, 4)) {
       zx_error("three: cannot read glTF geometry attribute");
@@ -278,13 +292,40 @@ static ZxValue attribute(UiScope *s, const ZxGltfModel *asset, int accessor,
     if (invert_v) {
       item[1] = 1 - item[1];
     }
-    for (int component = 0; component < width; component++) {
-      u_push(s, array, zx_number(item[component]));
+    for (size_t component = 0; component < width; component++) {
+      if (!isfinite(item[component])) {
+        zx_error("three: non-finite glTF geometry attribute");
+      }
+      (*out)[index * width + component] = item[component];
     }
   }
-  ZxUiProperty props[] = {
-      {"attach", u_text(s, name)}, {"array", array}, {"itemSize", zx_number(width)}};
-  return u_keep(s, zx_ui_element(s->runtime, "bufferAttribute", props, 3, NULL, 0));
+}
+
+static ZxValue model_geometry(UiScope *s, const ZxGltfModel *asset,
+                              const ZxGltfPrimitive *primitive, int uv) {
+  Scene3dGeometry *geometry;
+  ZxValue buffer = u_keep(s, zx_scene3d_buffer(s->runtime, &geometry));
+  const int *attributes = primitive->attributes;
+  int position = attributes[ZX_GLTF_ATTRIBUTE_POSITION];
+  geometry->vertex_count = asset->accessors[position].count;
+  if (geometry->vertex_count > 16777216) {
+    zx_error("three: glTF vertex count exceeds the exact index range");
+  }
+  read_attribute(asset, position, &geometry->positions, 3, 0);
+  read_attribute(asset, attributes[ZX_GLTF_ATTRIBUTE_NORMAL], &geometry->normals, 3, 0);
+  read_attribute(asset, attributes[uv], &geometry->uvs, 2, 1);
+  read_attribute(asset, attributes[ZX_GLTF_ATTRIBUTE_COLOR_0], &geometry->colors, 3, 0);
+  if (primitive->indices >= 0) {
+    geometry->index_count = asset->accessors[primitive->indices].count;
+    geometry->indices = allocate(geometry->index_count, sizeof *geometry->indices);
+    for (size_t i = 0; i < geometry->index_count; i++) {
+      if (!zx_gltf_read_uint(asset, primitive->indices, i, &geometry->indices[i], 1)) {
+        zx_error("three: cannot read glTF geometry index");
+      }
+    }
+  }
+  ZxUiProperty prop = {"geometryBuffer", buffer};
+  return u_keep(s, zx_ui_element(s->runtime, "bufferGeometry", &prop, 1, NULL, 0));
 }
 
 static int skin_attributes(ThreeModel *model, const ZxGltfPrimitive *primitive) {
@@ -334,24 +375,7 @@ static ZxValue primitive_element(UiScope *s, ZxValue state, ThreeModel *model,
   int color = primitive->attributes[ZX_GLTF_ATTRIBUTE_COLOR_0];
   int skin = node->skin >= 0 && primitive->attributes[ZX_GLTF_ATTRIBUTE_JOINTS_0] >= 0;
 
-  ZxValue attributes[5];
-  size_t count = 0;
-  const int inputs[] = {primitive->attributes[ZX_GLTF_ATTRIBUTE_POSITION],
-                        primitive->attributes[ZX_GLTF_ATTRIBUTE_NORMAL],
-                        primitive->attributes[uv], color, primitive->indices};
-  const int widths[] = {3, 3, 2, 3, 1};
-  const char *const names[] = {"attributes-position", "attributes-normal",
-                               "attributes-uv", "attributes-color", "index"};
-  if (asset->accessors[inputs[0]].count > 16777216) {
-    zx_error("three: glTF vertex count exceeds the exact index range");
-  }
-  for (int i = 0; i < 5; i++) {
-    if (inputs[i] >= 0) {
-      attributes[count++] = attribute(s, asset, inputs[i], names[i], widths[i], i == 2);
-    }
-  }
-  ZxValue geometry = u_keep(
-      s, zx_ui_element(s->runtime, "bufferGeometry", NULL, 0, attributes, count));
+  ZxValue geometry = model_geometry(s, asset, primitive, uv);
   ZxValue uniforms = u_object(s);
   uniform(s, uniforms, "baseColor", vector(s, material->base_color, 4));
   uniform(s, uniforms, "alphaMode", zx_number(material->alpha_mode + 1));

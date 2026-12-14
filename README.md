@@ -218,7 +218,8 @@ Picking honours each material's `side` and uses the rendered matrices.
 Pass an embedded model resource, byte string, or byte array to `SkinnedModel`
 inside `Canvas`. Import an embedded binary model as a `.bin` resource or open
 the model by path with `ziran/assets`. A pose callback can read signals and
-return XYZW quaternion deltas keyed by the VRM humanoid bone names. Each delta
+return XYZW quaternion deltas keyed by VRM humanoid roles or exact glTF node names.
+A humanoid role takes precedence if both name the same node. Each delta
 rotates the bone in its rest-local axes. An omitted bone stays in its rest
 rotation. Use `position`, `rotation`, and `scale` to place the complete model.
 Pass exact glTF mesh names in `hiddenMeshes` to omit them when building the
