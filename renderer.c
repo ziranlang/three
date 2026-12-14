@@ -18,6 +18,7 @@ enum {
   AttributeColor,
   AttributeSkinJoints,
   AttributeSkinWeights,
+  AttributeLineDistance,
   GeometryBufferCount,
 };
 
@@ -61,7 +62,7 @@ typedef struct {
   GLint light_count, light_kind, light_color, light_ground, light_position,
       light_direction, light_params;
   GLint skin_enabled, skin_palette, model_alpha;
-  GLint point_size, point_scale;
+  GLint point_size, point_scale, point_map, dash;
 } StandardProgram;
 
 struct ThreeRenderer {
@@ -135,6 +136,8 @@ static const char *const standard_vertex =
     "layout(location = 5) in vec4 skinWeights;\n"
     "uniform bool skinEnabled;\n"
     "uniform highp sampler2D skinPalette;\n"
+    "layout(location = 6) in float lineDistance;\n"
+    "out float vLineDistance;\n"
     "uniform float pointSize;\n"
     "uniform float pointScale;\n"
     "out vec3 vWorldPosition;\n"
@@ -165,6 +168,7 @@ static const char *const standard_vertex =
     "  vec4 world = modelMatrix * local;\n"
     "  vWorldPosition = world.xyz;\n"
     "  vNormal = normalMatrix * localNormal;\n"
+    "  vLineDistance = lineDistance;\n"
     "  vUv = uv;\n"
     "  vColor = color;\n"
     "  vec4 viewPosition = viewMatrix * world;\n"
@@ -188,6 +192,9 @@ static const char *const standard_fragment_head =
     "uniform float metalness;\n"
     "uniform float alphaTest;\n"
     "uniform int modelAlpha;\n"
+    "uniform bool pointMap;\n"
+    "uniform vec3 dash;\n"
+    "in float vLineDistance;\n"
     "uniform bool hasMap;\n"
     "uniform sampler2D map;\n"
     "uniform bool useVertexColors;\n"
@@ -252,9 +259,11 @@ static const char *const standard_fragment_body =
     "  return falloff;\n"
     "}\n"
     "void main() {\n"
+    "  if (dash.z > 0.0 && mod(vLineDistance * dash.x, dash.z) > dash.y) discard;\n"
     "  vec4 diffuseColor = vec4(diffuse, opacity);\n"
     "  if (hasMap) {\n"
-    "    diffuseColor *= texture(map, vUv);\n"
+    "    vec2 coord = pointMap ? vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y) : vUv;\n"
+    "    diffuseColor *= texture(map, coord);\n"
     "  }\n"
     "  if (useVertexColors) {\n"
     "    diffuseColor.rgb *= vColor;\n"
@@ -527,6 +536,8 @@ static void create_standard(StandardProgram *p) {
   p->skin_palette = glGetUniformLocation(program, "skinPalette");
   p->point_size = glGetUniformLocation(program, "pointSize");
   p->point_scale = glGetUniformLocation(program, "pointScale");
+  p->point_map = glGetUniformLocation(program, "pointMap");
+  p->dash = glGetUniformLocation(program, "dash");
   p->has_map = glGetUniformLocation(program, "hasMap");
   p->map = glGetUniformLocation(program, "map");
   p->vertex_colors = glGetUniformLocation(program, "useVertexColors");
@@ -732,6 +743,10 @@ static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *
   if (g->colors) {
     upload_attribute(b->buffers[3], AttributeColor, g->colors, g->vertex_count, 3);
     b->has_color = 1;
+  }
+  if (g->line_distances) {
+    upload_attribute(b->buffers[AttributeLineDistance], AttributeLineDistance,
+                     g->line_distances, g->vertex_count, 1);
   }
   if (skin) {
     size_t size;
@@ -1142,7 +1157,9 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   float sampling = scene->height > 0 ? r->viewport[3] / (float)scene->height : 1;
   int attenuate = m->size_attenuation && !scene->orthographic;
   glUniform1f(p->point_size, attenuate ? m->size : m->size * sampling);
-  glUniform1f(p->point_scale, attenuate ? r->viewport[3] / 2 : 0);
+  glUniform1f(p->point_scale, attenuate ? r->viewport[3] * .5f : 0);
+  glUniform1i(p->point_map, d->primitive == Scene3dPointList);
+  glUniform3f(p->dash, m->dash_scale, m->dash_size, m->dash_size + m->gap_size);
 
   int fog = m->fog && scene->has_fog;
   glUniform1i(p->use_fog, fog);
@@ -1310,11 +1327,10 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
   if (mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) {
     set_line_width(r, scene, m->line_width);
   }
-  if (g->indexed && mode != GL_POINTS) {
+  if (g->indexed) {
     glDrawElements(mode, g->count, GL_UNSIGNED_INT, NULL);
   } else {
-    glDrawArrays(mode, 0,
-                 mode == GL_POINTS ? (GLsizei)d->geometry->vertex_count : g->count);
+    glDrawArrays(mode, 0, g->count);
   }
   glBindVertexArray(0);
 }

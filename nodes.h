@@ -226,13 +226,10 @@ static void bone_world(zx_value bone) {
     u_set(bone, "matrixWorldInverse", matrix(4, zxv_array()));
     u_set(bone, "up", vec3(0, 1, 0));
   }
-  camera_world(bone);
-  zx_value parent = u_get(bone, "parent");
-  if (u_is_object(parent) && zxv_truth(u_get(parent, "isBone"))) {
-    bone_world(parent);
-    zxv_call1(u_get(u_get(bone, "matrixWorld"), "premultiply"),
-              u_get(parent, "matrixWorld"));
-  }
+  double world[16];
+  world_matrix(bone, world);
+  fill4(u_get(bone, "matrixWorld"), world);
+  inverse4(u_get(bone, "matrixWorldInverse"), u_get(bone, "matrixWorld"));
 }
 
 static zx_value update_bones(zx_value root, zx_value args) {
@@ -279,6 +276,67 @@ static zx_value skeleton_op(zx_value cap, zx_value args) {
     }
   }
   return zxv_undefined();
+}
+
+static zx_value bind_skin(zx_value mesh, zx_value args) {
+  zx_value skeleton = u_at(args, 0), bind = u_get(mesh, "bindMatrix"),
+           supplied = u_at(args, 1);
+  if (u_is_undefined(supplied)) {
+    double world[16];
+    world_matrix(mesh, world);
+    fill4(bind, world);
+    zxv_call0(u_get(skeleton, "calculateInverses"));
+  } else {
+    zxv_call1(u_get(bind, "copy"), supplied);
+  }
+  inverse4(u_get(mesh, "bindMatrixInverse"), bind);
+  u_set(mesh, "skeleton", skeleton);
+  return zxv_undefined();
+}
+
+static void read_matrix4(zx_value values, size_t offset, double *out) {
+  for (int i = 0; i < 16; i++) {
+    out[i] = u_at_number(values, offset + i);
+  }
+}
+
+/* Convert world-space joint offsets to mesh-local matrices once per pose.
+ * An attached skeleton follows the mesh, a detached one keeps its bind frame. */
+static zx_value skin_palette(zx_value mesh, zx_value args) {
+  (void)args;
+  zx_value skeleton = u_get(mesh, "skeleton"), bind = u_get(mesh, "bindMatrix"),
+           inverse = u_get(mesh, "bindMatrixInverse"), out = zxv_array();
+  if (!u_is_object(skeleton)) {
+    zxv_throw(zxv_string("SkinnedMesh needs a bound skeleton"));
+  }
+  if (u_is_undefined(u_get(u_get(mesh, "material"), "tag"))) {
+    zxv_throw(zxv_string("SkinnedMesh needs a drawable mesh material"));
+  }
+  double from_bind[16], to_bind[16];
+  read_matrix4(u_get(bind, "elements"), 0, to_bind);
+  if (u_is(u_get(mesh, "bindMode"), "attached")) {
+    double world[16];
+    world_matrix(mesh, world);
+    fill4(inverse, world);
+    zxv_call0(u_get(inverse, "invert"));
+  } else if (u_is(u_get(mesh, "bindMode"), "detached")) {
+    inverse4(inverse, bind);
+  } else {
+    zxv_throw(zxv_string("Unknown SkinnedMesh bindMode"));
+  }
+  read_matrix4(u_get(inverse, "elements"), 0, from_bind);
+  zxv_call0(u_get(skeleton, "update"));
+  zx_value matrices = u_get(skeleton, "boneMatrices");
+  for (size_t i = 0; i < u_length(matrices); i += 16) {
+    double pose[16];
+    read_matrix4(matrices, i, pose);
+    world_multiply(pose, pose, to_bind);
+    world_multiply(pose, from_bind, pose);
+    for (int j = 0; j < 16; j++) {
+      u_push(out, zxv_number(pose[j]));
+    }
+  }
+  return out;
 }
 
 static double node_number(zx_value args, int i, double initial) {
@@ -588,6 +646,9 @@ static const char *node_tag(int k) {
   if (k == INSTANCES) {
     return "instancedMesh";
   }
+  if (k == SKIN) {
+    return "skinnedMesh";
+  }
   if (k == PLANE_GUIDE) {
     return "threeLine";
   }
@@ -606,21 +667,26 @@ enum {
   DRAWN_DEPTH_WRITE,
   DRAWN_FOG,
   DRAWN_TONE_MAPPED,
+  DRAWN_ALPHA_TEST,
   DRAWN_SHARED,
   DRAWN_SIZE = DRAWN_SHARED,
   DRAWN_ATTENUATION,
   DRAWN_WIDTH,
   DRAWN_ROTATION,
-  DRAWN_MAP
+  DRAWN_MAP,
+  DRAWN_DASH_SCALE,
+  DRAWN_DASH_SIZE,
+  DRAWN_GAP_SIZE
 };
 
 enum { DRAWN_LINE, DRAWN_POINTS, DRAWN_SPRITE };
 
 static const char *drawn_key(int property) {
-  const char *keys[] = {"color",     "opacity",         "transparent", "vertexColors",
-                        "depthTest", "depthWrite",      "fog",         "toneMapped",
-                        "size",      "sizeAttenuation", "linewidth",   "rotation",
-                        "map"};
+  const char *keys[] = {
+      "color",           "opacity",   "transparent", "vertexColors", "depthTest",
+      "depthWrite",      "fog",       "toneMapped",  "alphaTest",    "size",
+      "sizeAttenuation", "linewidth", "rotation",    "map",          "scale",
+      "dashSize",        "gapSize"};
   return keys[property];
 }
 
@@ -656,7 +722,9 @@ static zx_value drawn_material(zx_value obj, int kind) {
     return material;
   }
   const char *tags[] = {"lineBasicMaterial", "pointsMaterial", "spriteMaterial"};
-  zx_value element = u_element(zxv_string(tags[kind]), zxv_object(), zxv_array());
+  int dashed = kind == DRAWN_LINE && zxv_truth(u_get(material, "isLineDashedMaterial"));
+  zx_value element = u_element(zxv_string(dashed ? "lineDashedMaterial" : tags[kind]),
+                               zxv_object(), zxv_array());
   for (int i = DRAWN_COLOR; i < DRAWN_SHARED; i++) {
     if (kind != DRAWN_SPRITE || i != DRAWN_VERTEX_COLORS) {
       bind_drawn(element, obj, i);
@@ -664,18 +732,20 @@ static zx_value drawn_material(zx_value obj, int kind) {
   }
   if (kind == DRAWN_LINE) {
     bind_drawn(element, obj, DRAWN_WIDTH);
+    if (dashed) {
+      bind_drawn(element, obj, DRAWN_DASH_SCALE);
+      bind_drawn(element, obj, DRAWN_DASH_SIZE);
+      bind_drawn(element, obj, DRAWN_GAP_SIZE);
+    }
     return element;
   }
   bind_drawn(element, obj, DRAWN_ATTENUATION);
   if (kind == DRAWN_POINTS) {
     bind_drawn(element, obj, DRAWN_SIZE);
-    return element;
+  } else {
+    bind_drawn(element, obj, DRAWN_ROTATION);
   }
-  bind_drawn(element, obj, DRAWN_ROTATION);
-  zx_value map = u_get(material, "map");
-  if (!u_is_undefined(map) && !u_is_null(map)) {
-    bind_drawn(element, obj, DRAWN_MAP);
-  }
+  bind_drawn(element, obj, DRAWN_MAP);
   return element;
 }
 
@@ -852,21 +922,34 @@ static zx_value node_construct(zx_value cap, zx_value args) {
                  : k == BILLBOARD ? a
                  : k == BATCH     ? u_at(args, 3)
                                   : zxv_undefined();
+  if (k == SKIN && !u_is_object(mat)) {
+    mat = three_basic(zxv_undefined());
+  }
   if (!u_is_object(mat)) {
     mat = zxv_call0(u_get(api, k == DOTS        ? "PointsMaterial"
                                : k == BILLBOARD ? "SpriteMaterial"
                                                 : "LineBasicMaterial"));
   }
   u_set(obj, "material", mat);
-  if (k == INSTANCES) {
+  if (k == INSTANCES || k == SKIN) {
     /* Mesh materials that can be drawn are elements themselves. */
     u_push(u_get(obj, "children"), geo);
     if (u_is_object(mat) && !u_is_undefined(u_get(mat, "tag"))) {
       u_push(u_get(obj, "children"), mat);
     }
+  }
+  if (k == INSTANCES) {
     u_attr(obj, "count", zxv_bind(read_property, zxv_list(obj, zxv_string("count"))));
     u_attr(obj, "instanceMatrix", u_bind(instance_values, obj, 0, 0));
     u_attr(obj, "instanceColor", u_bind(instance_values, obj, 1, 0));
+  } else if (k == SKIN) {
+    u_set(obj, "isMesh", zxv_boolean(1));
+    u_set(obj, "bindMode", zxv_string("attached"));
+    u_set(obj, "bindMatrix", matrix(4, zxv_array()));
+    u_set(obj, "bindMatrixInverse", matrix(4, zxv_array()));
+    u_set(obj, "bind", zxv_bind(bind_skin, obj));
+    u_set(obj, "normalizeSkinWeights", zxv_bind(normalize_weights, obj));
+    u_attr(obj, "boneMatrices", zxv_bind(skin_palette, obj));
   } else if (k == BILLBOARD) {
     u_push(u_get(obj, "children"), drawn_material(obj, DRAWN_SPRITE));
     u_attr(obj, "center", zxv_bind(sprite_center, obj));
@@ -909,9 +992,6 @@ static zx_value node_construct(zx_value cap, zx_value args) {
                            "getColorAt",   "addGeometry",  "addInstance",
                            "setVisibleAt", "getVisibleAt", "getGeometryIdAt"};
     set_node_ops(obj, names, k == BATCH ? 9 : 4, instance_op);
-  }
-  if (k == SKIN) {
-    u_set(obj, "normalizeSkinWeights", zxv_bind(normalize_weights, obj));
   }
   if (k == AXES || k == GRID || k == POLAR) {
     u_set(mat, "vertexColors", zxv_boolean(1));

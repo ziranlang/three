@@ -119,11 +119,11 @@ and answers picking. The renderer in this module draws exactly that frame.
 
 | Kind | Elements |
 | --- | --- |
-| Objects | `group`, `mesh`, `instancedMesh`, `sprite`, `threeLine`, `lineSegments`, `lineLoop`, `points` |
+| Objects | `group`, `mesh`, `instancedMesh`, `skinnedMesh`, `sprite`, `threeLine`, `lineSegments`, `lineLoop`, `points` |
 | Cameras | `perspectiveCamera`, `orthographicCamera` (`makeDefault`) |
 | Lights | `ambientLight`, `directionalLight`, `pointLight`, `spotLight`, `hemisphereLight` |
 | Geometry | `planeGeometry`, `boxGeometry`, `sphereGeometry`, `circleGeometry`, `ringGeometry`, `cylinderGeometry`, `coneGeometry`, `bufferGeometry` with `bufferAttribute` |
-| Materials | `meshBasicMaterial`, `meshLambertMaterial`, `meshStandardMaterial`, `shaderMaterial`, `rawShaderMaterial`, `lineBasicMaterial`, `pointsMaterial`, `spriteMaterial` |
+| Materials | `meshBasicMaterial`, `meshLambertMaterial`, `meshStandardMaterial`, `shaderMaterial`, `rawShaderMaterial`, `lineBasicMaterial`, `lineDashedMaterial`, `pointsMaterial`, `spriteMaterial` |
 | Scene | `<color attach="background" args={[color]} />`, `<fog attach="fog" args={[color, near, far]} />` |
 
 Objects take `position`, `rotation` (XYZ Euler radians), `scale` (number or
@@ -132,7 +132,8 @@ three numbers), `visible`, `renderOrder` and the pierced forms `position-x`,
 Geometries take the three.js constructor arguments in `args` and generate the
 same vertices, UVs and indices as three.js. A `bufferGeometry` takes
 `bufferAttribute` children with `attach` set to `attributes-position`,
-`attributes-normal`, `attributes-uv`, `attributes-color` or `index`, and
+`attributes-normal`, `attributes-uv`, `attributes-color`, `attributes-lineDistance`,
+`attributes-skinIndex`, `attributes-skinWeight` or `index`, and
 `args={[numbers, itemSize]}` or `array`/`itemSize`.
 
 Materials take `color`, `opacity`, `transparent`, `side`, `alphaTest`,
@@ -149,8 +150,14 @@ and `lineSegments` draws each pair. The element is named `threeLine` because
 materials are unlit: `lineBasicMaterial` takes `linewidth` in pixels, limited
 to the widths the graphics driver supports, and `pointsMaterial` takes `size`
 and `sizeAttenuation`. An attenuated size shrinks with distance in a
-perspective view, as in three.js. Lines and points are drawn only and do not
-take part in picking.
+perspective view. A `map` on `pointsMaterial` covers each point separately.
+Point picking uses the whole square, including transparent texels.
+
+`lineDashedMaterial` reads one `lineDistance` value per vertex and repeats
+`dashSize` followed by `gapSize` along the path, multiplying distances by
+`scale`. With constructors, call `line.computeLineDistances()` on non-indexed
+geometry. For TSX, supply `attributes-lineDistance` with item size 1. Picking
+uses the projected stroke width and skips gaps.
 
 `instancedMesh` draws its geometry once per instance. `instanceMatrix` holds
 16 column-major numbers per instance, placed below the element's own
@@ -192,10 +199,9 @@ textures are sRGB; shader uniform textures are read as stored.
 
 Event handlers (`onClick`, `onContextMenu`, `onPointerDown`,
 `onPointerMove`, `onPointerUp`, `onPointerEnter`, `onPointerLeave`, `onWheel`)
-follow react-three-fiber: only meshes with a handler on themselves or an
-ancestor are raycast, the nearest hit wins, and events bubble to ancestor
-groups and then to the page. Picking honours each material's `side` and uses
-the rendered matrices.
+apply to meshes, lines, and points with a handler on themselves or an ancestor.
+The nearest hit wins and events bubble to ancestor groups and then to the page.
+Picking honours each material's `side` and uses the rendered matrices.
 
 ## Differences from react-three-fiber
 
@@ -276,8 +282,8 @@ linear sRGB and sRGB conversions. The shared uniform library currently exposes
 
 `ShaderMaterial` and `RawShaderMaterial` use the native renderer through the
 same element tags as TSX. The other additional material classes, including
-Phong, physical, line, sprite and points materials, support parameter editing,
-copying, cloning and disposal events. They have no native drawing provider yet.
+Phong and physical materials, support parameter editing, copying, cloning and
+disposal events. Line, sprite and points materials also draw natively.
 The `Mesh` declaration accepts the material types that can be drawn. `Fog`
 creates a render element, while `FogExp2` currently supports data operations.
 
@@ -339,17 +345,28 @@ Instances store individual transforms and colors. Batches track geometry IDs,
 visibility and capacity. Skeletons keep inverse bind matrices and recalculate
 bone offsets. `SkinnedMesh.normalizeSkinWeights` normalizes four weights per
 vertex. `Line`, `LineLoop`, `LineSegments` and `Points` draw through the native
-renderer with `LineBasicMaterial` and `PointsMaterial`, and so do all thirteen
-helpers. Arrow heads and the plane helper's fill are unlit meshes. Light
+renderer with `LineBasicMaterial`, `LineDashedMaterial` and `PointsMaterial`,
+as do all thirteen helpers. Arrow heads and the plane helper's fill are unlit
+meshes. Light
 helpers are drawn at their light's world position and aim at its target, or
 the origin without one. `PointLightHelper` and `HemisphereLightHelper` draw
-the edges of an octahedron. Dashes and point textures are not drawn.
+the edges of an octahedron.
 `InstancedMesh` draws every instance with its matrix and color when its
 material is one the renderer draws. `Sprite` draws a camera-facing quad with
 its `SpriteMaterial` color, map, rotation and center. `BatchedMesh` draws its
 visible instances with their matrices and colors, grouped by geometry.
-`SkinnedMesh` supports its data operations only. The existing native `SkinnedModel`
-renderer is separate.
+
+`SkinnedMesh` takes a `BufferGeometry` with four `skinIndex` and `skinWeight`
+components per vertex. Add the root bone to the mesh, then call
+`mesh.bind(new THREE.Skeleton(bones))` before posing the bones. The default
+attached mode follows the mesh's current world transform. For a shared rig,
+set `bindMode` to `DetachedBindMode` and supply a bind matrix to `bind`.
+The `skinnedMesh` element takes `boneMatrices` as 16 column-major numbers per
+joint, already transformed into mesh-local space. Scene construction applies
+the weighted transforms to positions and normals on the CPU. Drawing and
+picking use the same posed geometry. The glTF `SkinnedModel` path above is
+separate.
+
 `BoxHelper` currently uses the object's own position buffer, translation and
 scale. Camera helper line data covers the frustum and rays to the near plane.
 

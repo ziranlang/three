@@ -1353,6 +1353,8 @@ export const LineBasicMaterial = materials.LineBasicMaterial as {
 };
 
 export interface LineDashedMaterial extends MaterialProperties {
+  linecap: string;
+  linejoin: string;
   color: Color;
   linewidth: number;
   scale: number;
@@ -1366,6 +1368,7 @@ export const LineDashedMaterial = materials.LineDashedMaterial as {
 };
 
 export interface PointsMaterial extends MaterialProperties {
+  map: Texture | null;
   color: Color;
   size: number;
   sizeAttenuation: boolean;
@@ -2409,13 +2412,16 @@ const nodes: any = three_nodes({
 
 export interface Line extends Object3D {
   geometry: BufferGeometry;
-  material: LineBasicMaterial;
+  material: LineBasicMaterial | LineDashedMaterial;
   computeLineDistances(): Line;
   clone(): Line;
 }
 
 type LineConstructor = {
-  new (geometry?: BufferGeometry, material?: LineBasicMaterial): Line;
+  new (
+    geometry?: BufferGeometry,
+    material?: LineBasicMaterial | LineDashedMaterial
+  ): Line;
 };
 export const Line = nodes.Line as LineConstructor;
 export const LineLoop = nodes.LineLoop as LineConstructor;
@@ -2482,7 +2488,14 @@ export const BatchedMesh = nodes.BatchedMesh as {
 };
 
 export interface SkinnedMesh extends Object3D {
+  isSkinnedMesh: boolean;
   geometry: BufferGeometry;
+  material: any;
+  skeleton: Skeleton;
+  bindMode: string;
+  bindMatrix: Matrix4;
+  bindMatrixInverse: Matrix4;
+  bind(skeleton: Skeleton, bindMatrix?: Matrix4): void;
   normalizeSkinWeights(): void;
 }
 

@@ -308,14 +308,16 @@ static void attach_attribute(zx_value children, zx_value key, zx_value attr) {
   u_push(children, u_element(zxv_string("bufferAttribute"), props, zxv_array()));
 }
 
-/* The renderer draws positions, normals, texture coordinates and RGB colors.
- * Other attributes, such as line distances and skin weights, stay data. */
+/* Forward only attributes understood by the scene parser. */
 static int is_drawn_attribute(zx_value key, zx_value attr) {
   int size = (int)u_num(attr, "itemSize");
   if (u_is(key, "position") || u_is(key, "normal") || u_is(key, "color")) {
     return size == 3;
   }
-  return u_is(key, "uv") && size == 2;
+  if (u_is(key, "skinIndex") || u_is(key, "skinWeight")) {
+    return size == 4;
+  }
+  return (u_is(key, "uv") && size == 2) || (u_is(key, "lineDistance") && size == 1);
 }
 
 static void refresh_children(zx_value node) {

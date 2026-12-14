@@ -173,6 +173,7 @@ static zx_value make_material(zx_value context, zx_value args) {
     }
   }
   if (kind == POINTS_MAT || kind == SPRITE_MAT) {
+    u_set(obj, "map", zxv_null());
     u_set(obj, "sizeAttenuation", zxv_boolean(1));
   }
   if (kind == POINTS_MAT) {
