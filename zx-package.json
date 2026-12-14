@@ -1,6 +1,7 @@
 {
   "format": 1,
   "name": "ziran/three",
+  "license": "BSD-3-Clause",
   "description": "3D scenes written like react-three-fiber.",
   "entries": {
     "three": { "source": "three.ts", "kind": "library" },
@@ -27,5 +28,6 @@
       "png.h"
     ],
     "native": "native.json"
-  }
+  },
+  "assets": ["LICENSE", "THREE-LICENSE"]
 }
