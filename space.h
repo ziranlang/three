@@ -1,15 +1,13 @@
 #ifndef THREE_SPACE_H
 #define THREE_SPACE_H
 #include "vectors.h"
+#include "../math/ziran_vector3.h"
 
 /* Value vectors keep intermediate coordinates off the managed heap. */
-typedef struct {
-  double x, y, z;
-} XYZ;
+typedef ZxMathVec3 XYZ;
 
 static XYZ xyz(double x, double y, double z) {
-  XYZ a = {x, y, z};
-  return a;
+  return zx_vec3(x, y, z);
 }
 
 static XYZ coord(zx_value v) {
@@ -21,32 +19,31 @@ static XYZ field3(zx_value v, const char *k) {
 }
 
 static XYZ plus3(XYZ a, XYZ b) {
-  return xyz(a.x + b.x, a.y + b.y, a.z + b.z);
+  return zx_vec3_add(a, b);
 }
 
 static XYZ minus3(XYZ a, XYZ b) {
-  return xyz(a.x - b.x, a.y - b.y, a.z - b.z);
+  return zx_vec3_sub(a, b);
 }
 
 static XYZ scale3(XYZ a, double t) {
-  return xyz(a.x * t, a.y * t, a.z * t);
+  return zx_vec3_scale(a, t);
 }
 
 static double dot3(XYZ a, XYZ b) {
-  return a.x * b.x + a.y * b.y + a.z * b.z;
+  return zx_vec3_dot(a, b);
 }
 
 static double len3(XYZ a) {
-  return sqrt(dot3(a, a));
+  return zx_vec3_length(a);
 }
 
 static XYZ unit3(XYZ a) {
-  double d = len3(a);
-  return d ? scale3(a, 1 / d) : a;
+  return zx_vec3_unit(a);
 }
 
 static XYZ cross3(XYZ a, XYZ b) {
-  return xyz(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+  return zx_vec3_cross(a, b);
 }
 
 static zx_value put3(zx_value target, XYZ a) {

@@ -4,7 +4,10 @@
   "license": "BSD-3-Clause",
   "description": "3D scenes written like react-three-fiber.",
   "entries": {
-    "three": { "source": "three.ts", "kind": "library" },
+    "three": {
+      "source": "three.ts",
+      "kind": "library"
+    },
     "fiber": {
       "source": "fiber.tsx",
       "kind": "library"
@@ -12,7 +15,8 @@
   },
   "dependencies": {
     "ziran/gltf": "6945b0e77b00438928b0c46aa88e3f7d458ac73c",
-    "ziran/ui": "0773b77e0b0bfa384facb859c97c23146499030e"
+    "ziran/ui": "0773b77e0b0bfa384facb859c97c23146499030e",
+    "ziran/math": "6f61ff1aa1e54b22f4adefb949b83ec6c343a2f8"
   },
   "hosts": {
     "include": [
@@ -29,5 +33,8 @@
     ],
     "native": "native.json"
   },
-  "assets": ["LICENSE", "THREE-LICENSE"]
+  "assets": [
+    "LICENSE",
+    "THREE-LICENSE"
+  ]
 }
