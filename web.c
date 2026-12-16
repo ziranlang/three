@@ -27,6 +27,8 @@ typedef struct {
   ZxValue *evaluations;
   size_t evaluation_count, evaluation_capacity;
   unsigned char hover[BUNDLE_MAX_NODE];
+  unsigned char inside[BUNDLE_MAX_NODE];
+  int hover_count;
   int capture;
   char *capture_id;
   char *selector;
@@ -500,22 +502,31 @@ static int hover(WebThree *web, int hit, ZxValue event, int *invoked) {
   if (web->capture >= 0) {
     return 0;
   }
-  unsigned char inside[BUNDLE_MAX_NODE] = {0};
-  for (int at = hit; at >= 0; at = web->bundle->node[at].parent) {
-    inside[at] = 1;
+  int nnode = web->bundle->nnode;
+  if (nnode > 0) {
+    memset(web->inside, 0, (size_t)nnode);
+  }
+  for (int at = hit; at >= 0 && at < nnode; at = web->bundle->node[at].parent) {
+    web->inside[at] = 1;
   }
   int handled = 0;
   for (int at = web->bundle->nnode - 1; at >= 0; at--) {
-    if (web->hover[at] && !inside[at]) {
+    if (at < nnode && web->hover[at] && !web->inside[at]) {
       handled |= call(web, at, "onPointerLeave", event, invoked);
     }
   }
-  for (int at = 0; at < web->bundle->nnode; at++) {
-    if (inside[at] && !web->hover[at]) {
+  for (int at = 0; at < web->bundle->nnode && at < nnode; at++) {
+    if (web->inside[at] && !web->hover[at]) {
       handled |= call(web, at, "onPointerEnter", event, invoked);
     }
   }
-  memcpy(web->hover, inside, sizeof inside);
+  if (nnode > 0) {
+    memcpy(web->hover, web->inside, (size_t)nnode);
+  }
+  if (web->hover_count > nnode) {
+    memset(web->hover + nnode, 0, (size_t)(web->hover_count - nnode));
+  }
+  web->hover_count = nnode;
   return handled;
 }
 
