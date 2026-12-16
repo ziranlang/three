@@ -14,7 +14,7 @@
     }
   },
   "dependencies": {
-    "ziran/gltf": "6945b0e77b00438928b0c46aa88e3f7d458ac73c",
+    "ziran/gltf": "73e67bb9705ac943e30d59f3b9becc8db3872530",
     "ziran/ui": "80456bd58075e0f016cad320c7747f944b1501b0",
     "ziran/math": "6f61ff1aa1e54b22f4adefb949b83ec6c343a2f8"
   },
