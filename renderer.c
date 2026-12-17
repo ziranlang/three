@@ -49,6 +49,7 @@ typedef struct ShaderProgram {
   GLuint program;
   MatrixUniforms matrices;
   GLint tone_mapping, output_srgb;
+  int scene_ready;
   unsigned last_used;
   struct ShaderProgram *next;
 } ShaderProgram;
@@ -56,6 +57,7 @@ typedef struct ShaderProgram {
 typedef struct {
   GLuint program;
   MatrixUniforms matrices;
+  int scene_ready;
   GLint material_kind, diffuse, opacity, emissive, roughness, metalness, alpha_test;
   GLint has_map, map, vertex_colors, tone_mapped, output_srgb, use_fog, fog_color,
       fog_near, fog_far, view_direction;
@@ -68,6 +70,7 @@ typedef struct {
 struct ThreeRenderer {
   ThreeImageDecoder decode;
   StandardProgram standard;
+  GLuint active_program;
   GeometryBuffer *geometries;
   Texture *textures;
   ShaderProgram *shaders;
@@ -656,6 +659,9 @@ static ShaderProgram *shader_program(ThreeRenderer *r, const Scene3dMaterial *m)
                 m->fragment_shader);
   for (ShaderProgram *p = r->shaders; p; p = p->next) {
     if (p->key == key) {
+      if (p->last_used != r->frame) {
+        p->scene_ready = 0;
+      }
       p->last_used = r->frame;
       return p;
     }
@@ -1051,20 +1057,30 @@ static void apply_state(const Scene3dMaterial *m, const float world[16]) {
   }
 }
 
-static void set_matrices(const ThreeRenderer *r, const MatrixUniforms *u,
-                         const Scene3d *scene, const float world[16],
-                         int view_space_normals) {
+static void use_program(ThreeRenderer *r, GLuint program) {
+  if (r->active_program != program) {
+    glUseProgram(program);
+    r->active_program = program;
+  }
+}
+
+static void set_camera(const ThreeRenderer *r, const MatrixUniforms *u,
+                       const Scene3d *scene) {
   glUniform2f(u->viewport, r->viewport[2], r->viewport[3]);
+  glUniformMatrix4fv(u->view, 1, GL_FALSE, scene->view);
+  glUniformMatrix4fv(u->projection, 1, GL_FALSE, scene->projection);
+  glUniform3fv(u->camera, 1, scene->camera_position);
+  glUniform1i(u->orthographic, scene->orthographic);
+}
+
+static void set_object_matrices(const MatrixUniforms *u, const Scene3d *scene,
+                                const float world[16], int view_space_normals) {
   float model_view[16], normal[9];
   multiply(model_view, scene->view, world);
   normal_matrix(normal, view_space_normals ? model_view : world);
   glUniformMatrix4fv(u->model, 1, GL_FALSE, world);
-  glUniformMatrix4fv(u->view, 1, GL_FALSE, scene->view);
-  glUniformMatrix4fv(u->projection, 1, GL_FALSE, scene->projection);
   glUniformMatrix4fv(u->model_view, 1, GL_FALSE, model_view);
   glUniformMatrix3fv(u->normal, 1, GL_FALSE, normal);
-  glUniform3fv(u->camera, 1, scene->camera_position);
-  glUniform1i(u->orthographic, scene->orthographic);
 }
 
 static void set_lights(const StandardProgram *p, const Scene3d *scene) {
@@ -1121,13 +1137,40 @@ static void set_lights(const StandardProgram *p, const Scene3d *scene) {
   }
 }
 
+/* Uniform values belong to a linked program and survive program switches.
+ * Upload scene state on first use, including when only transparent items draw. */
+static void set_standard_scene(const ThreeRenderer *r, const Scene3d *scene) {
+  const StandardProgram *p = &r->standard;
+  set_camera(r, &p->matrices, scene);
+  set_lights(p, scene);
+  glUniform1i(p->output_srgb, scene->output_srgb);
+  glUniform1i(p->map, 0);
+  glUniform1i(p->skin_palette, 1);
+  glUniform3fv(p->view_direction, 1, scene->camera_world + 8);
+  if (scene->has_fog) {
+    float color[4] = {scene->fog_color[0], scene->fog_color[1], scene->fog_color[2], 1};
+    if (scene->output_srgb) {
+      for (int i = 0; i < 3; i++) {
+        float c = color[i];
+        color[i] = c <= 0.0031308f ? c * 12.92f : powf(c, 0.41666f) * 1.055f - 0.055f;
+      }
+    }
+    glUniform3fv(p->fog_color, 1, color);
+    glUniform1f(p->fog_near, scene->fog_near);
+    glUniform1f(p->fog_far, scene->fog_far);
+  }
+}
+
 static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d,
                           const ModelMaterial *model, const float world[16]) {
-  const StandardProgram *p = &r->standard;
+  StandardProgram *p = &r->standard;
   const Scene3dMaterial *m = d->material;
-  glUseProgram(p->program);
-  set_matrices(r, &p->matrices, scene, world, 0);
-  set_lights(p, scene);
+  use_program(r, p->program);
+  if (!p->scene_ready) {
+    set_standard_scene(r, scene);
+    p->scene_ready = 1;
+  }
+  set_object_matrices(&p->matrices, scene, world, 0);
 
   int kind = m->kind == Scene3dMaterialLambert    ? 1
              : m->kind == Scene3dMaterialStandard ? 2
@@ -1150,7 +1193,6 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform1i(p->model_alpha, model->alpha);
   glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
   glUniform1i(p->tone_mapped, m->tone_mapped && scene->tone_mapping);
-  glUniform1i(p->output_srgb, scene->output_srgb);
 
   /* Sizes are canvas pixels. A perspective view shrinks points with distance,
    * as three.js does with half the drawing height as the reference. */
@@ -1161,27 +1203,10 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform1i(p->point_map, d->primitive == Scene3dPointList);
   glUniform3f(p->dash, m->dash_scale, m->dash_size, m->dash_size + m->gap_size);
 
-  int fog = m->fog && scene->has_fog;
-  glUniform1i(p->use_fog, fog);
-  if (fog) {
-    float color[4] = {scene->fog_color[0], scene->fog_color[1], scene->fog_color[2], 1};
-    if (scene->output_srgb) {
-      for (int i = 0; i < 3; i++) {
-        float c = color[i];
-        color[i] = c <= 0.0031308f ? c * 12.92f : powf(c, 0.41666f) * 1.055f - 0.055f;
-      }
-    }
-    glUniform3fv(p->fog_color, 1, color);
-    glUniform1f(p->fog_near, scene->fog_near);
-    glUniform1f(p->fog_far, scene->fog_far);
-  }
-  float view_direction[3] = {scene->camera_world[8], scene->camera_world[9],
-                             scene->camera_world[10]};
-  glUniform3fv(p->view_direction, 1, view_direction);
+  glUniform1i(p->use_fog, m->fog && scene->has_fog);
 
   use_skin_palette(r, model);
   glUniform1i(p->skin_enabled, model->palette != NULL);
-  glUniform1i(p->skin_palette, 1);
   glActiveTexture(GL_TEXTURE0);
   const AppImage *map_image = model->color ? model->map : m->has_map ? &m->map : NULL;
   GLuint map = map_image ? texture(r, map_image, scene->output_srgb) : 0;
@@ -1189,11 +1214,10 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
     fail("cannot decode glTF base texture");
   }
   glBindTexture(GL_TEXTURE_2D, map);
-  glUniform1i(p->map, 0);
   glUniform1i(p->has_map, map != 0);
 }
 
-static void set_shader_uniforms(ThreeRenderer *r, const ShaderProgram *s,
+static void set_shader_uniforms(ThreeRenderer *r, ShaderProgram *s,
                                 const Scene3dMaterial *m) {
   int unit = 0;
   for (size_t i = 0; i < m->uniform_count; i++) {
@@ -1201,6 +1225,14 @@ static void set_shader_uniforms(ThreeRenderer *r, const ShaderProgram *s,
     GLint location = glGetUniformLocation(s->program, u->name);
     if (location < 0) {
       continue;
+    }
+    /* Shader materials may override built-ins. Restore the scene defaults
+     * before the next draw using this program, even across material switches. */
+    const MatrixUniforms *matrices = &s->matrices;
+    if (location == matrices->viewport || location == matrices->view ||
+        location == matrices->projection || location == matrices->camera ||
+        location == matrices->orthographic || location == s->output_srgb) {
+      s->scene_ready = 0;
     }
     if (u->type == Scene3dUniformTexture) {
       GLuint name = texture(r, &u->image, 0);
@@ -1300,10 +1332,14 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
   if (!model.color &&
       (m->kind == Scene3dMaterialShader || m->kind == Scene3dMaterialRawShader)) {
     ShaderProgram *s = shader_program(r, m);
-    glUseProgram(s->program);
-    set_matrices(r, &s->matrices, scene, d->world, 1);
+    use_program(r, s->program);
+    if (!s->scene_ready) {
+      set_camera(r, &s->matrices, scene);
+      glUniform1i(s->output_srgb, scene->output_srgb);
+      s->scene_ready = 1;
+    }
+    set_object_matrices(&s->matrices, scene, d->world, 1);
     glUniform1i(s->tone_mapping, m->tone_mapped && scene->tone_mapping);
-    glUniform1i(s->output_srgb, scene->output_srgb);
     set_shader_uniforms(r, s, m);
   } else {
     draw_standard(r, scene, d, &model, world);
@@ -1337,6 +1373,7 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
 
 void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   r->frame++;
+  r->standard.scene_ready = 0;
   glGetIntegerv(GL_VIEWPORT, r->viewport);
   glDisable(GL_DITHER);
   glDepthMask(GL_TRUE);
@@ -1392,6 +1429,7 @@ void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   free(transparent);
 
   glUseProgram(0);
+  r->active_program = 0;
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
   prune(r);

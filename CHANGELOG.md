@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Upload camera, lighting and fog values once per shader program per frame.
+  Preserve per-object transforms, material changes and custom uniform overrides.
+
 - Read Android GLES frames directly into the presentation bitmap, preserving
   row stride and existing Canvas composition without an extra frame copy.
 
