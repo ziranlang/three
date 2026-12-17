@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Draw Android 3D views in the GPU presenter's GLES 3 context from shared,
+  refcounted frame snapshots, with no offscreen context or pixel readback.
+
 - Draw X11 3D views into the shared GPU renderer's framebuffer on its render
   thread, reusing recent frame snapshots, instead of reading pixels back into
   an XRender picture.
