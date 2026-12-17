@@ -25,6 +25,7 @@ export function Scene() {
       camera={{ position: [0, 1.5, 6], fov: 50 }}
       onFrame={(now) => {
         time.value = now / 1000;
+        return { scene: true };
       }}
     >
       <ambientLight intensity={0.4} />
@@ -48,6 +49,32 @@ export function Scene() {
 ```
 
 `examples/three/main.tsx` is a runnable scene with lights, picking and hover.
+
+### Scene-only frames
+
+Return `{ scene: true }` from a Canvas `onFrame` when the frame changes only
+3D bindings. The native host reevaluates scene producers and updates retained
+transforms, cameras, materials, lights, instance data and skin poses. It reuses
+unchanged geometry and the existing canvas image, and refreshes picking from
+the same scene used for drawing. The browser updates its C scene provider
+without rebuilding the surrounding DOM.
+
+Keep changing values in live bindings: for example, `camera={() => settings}`,
+`style={() => css}`, or a model `pose={() => currentPose}`. A value computed
+once in a component remains that component's snapshot. Scene child producers
+run again on each scene-only frame, including `SkinnedModel` pose evaluation.
+
+Return `true` or no value when ordinary UI also changed, and `false` for an
+unchanged frame. Existing default Canvas callbacks keep their rebuild behavior.
+The native scene path requests a normal rebuild if scene topology, handlers,
+keys, visibility, CSS or accessibility inputs change. Text counters, progress
+controls, surrounding layout and other UI still need the ordinary rebuild
+contract; scene-only frames do not suppress those updates.
+
+The SDK regressions `tests/ui/three_frame.py`,
+`tests/ui/three_frame_browser.mjs` and `tests/scene3d_retained_test.c` cover
+retained rendering, forced guest collection, geometry ownership, picking and
+normal UI invalidation. See the SDK checkout for their managed test commands.
 
 ## Constructor API
 

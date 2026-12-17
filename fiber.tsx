@@ -59,8 +59,12 @@ export interface CanvasProps {
   flat?: boolean;
   /** Disable sRGB color management and output encoding. */
   linear?: boolean;
-  /** Monotonic milliseconds for animation, like useFrame. */
-  onFrame?: (time: number) => boolean | void;
+  /**
+   * Monotonic milliseconds for animation. Return { scene: true } to update
+   * live 3D bindings without rebuilding surrounding UI; return true (or void)
+   * when ordinary UI also changed, and false when nothing changed.
+   */
+  onFrame?: (time: number) => boolean | void | { scene: true };
   /** Canvas events after 3D objects had their turn, as on the R3F wrapper. */
   onClick?: (event: ClickEvent) => boolean | void;
   onPointerDown?: (event: PointerEvent) => void;
