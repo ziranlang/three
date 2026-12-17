@@ -58,18 +58,20 @@ typedef struct {
   GLuint program;
   MatrixUniforms matrices;
   int scene_ready;
-  GLint material_kind, diffuse, opacity, emissive, roughness, metalness, alpha_test;
+  GLint diffuse, opacity, emissive, roughness, metalness, alpha_test;
   GLint has_map, map, vertex_colors, tone_mapped, output_srgb, use_fog, fog_color,
       fog_near, fog_far, view_direction;
-  GLint light_count, light_kind, light_color, light_ground, light_position,
-      light_direction, light_params;
+  GLint ambient_light, light_count, light_kind, light_color, light_ground,
+      light_position, light_direction, light_params;
   GLint skin_enabled, skin_palette, model_alpha;
   GLint point_size, point_scale, point_map, dash;
 } StandardProgram;
 
+enum { LightingBasic, LightingLambert, LightingStandard, LightingCount };
+
 struct ThreeRenderer {
   ThreeImageDecoder decode;
-  StandardProgram standard;
+  StandardProgram standard[LightingCount];
   GLuint active_program;
   GeometryBuffer *geometries;
   Texture *textures;
@@ -159,10 +161,11 @@ static const char *const standard_vertex =
     "  vec4 local = vec4(position, 1.0);\n"
     "  vec3 localNormal = normal;\n"
     "  if (skinEnabled) {\n"
-    "    mat4 skin = jointMatrix(skinJoints.x) * skinWeights.x +\n"
-    "                jointMatrix(skinJoints.y) * skinWeights.y +\n"
-    "                jointMatrix(skinJoints.z) * skinWeights.z +\n"
-    "                jointMatrix(skinJoints.w) * skinWeights.w;\n"
+    /* Keep influence order. A zero in one slot does not end the list. */
+    "    mat4 skin = jointMatrix(skinJoints.x) * skinWeights.x;\n"
+    "    if (skinWeights.y != 0.0) skin += jointMatrix(skinJoints.y) * skinWeights.y;\n"
+    "    if (skinWeights.z != 0.0) skin += jointMatrix(skinJoints.z) * skinWeights.z;\n"
+    "    if (skinWeights.w != 0.0) skin += jointMatrix(skinJoints.w) * skinWeights.w;\n"
     "    local = skin * local;\n"
     "    mat3 linear = mat3(skin);\n"
     "    localNormal = abs(determinant(linear)) > 1e-10\n"
@@ -187,7 +190,6 @@ static const char *const standard_fragment_head =
     "#define PI 3.141592653589793\n"
     "#define RECIPROCAL_PI 0.3183098861837907\n"
     "#define MAX_LIGHTS 16\n"
-    "uniform int materialKind;\n"
     "uniform vec3 diffuse;\n"
     "uniform float opacity;\n"
     "uniform vec3 emissive;\n"
@@ -210,6 +212,7 @@ static const char *const standard_fragment_head =
     "uniform vec3 cameraPosition;\n"
     "uniform bool isOrthographic;\n"
     "uniform vec3 viewDirection;\n"
+    "uniform vec3 ambientLight;\n"
     "uniform int lightCount;\n"
     "uniform int lightKind[MAX_LIGHTS];\n"
     "uniform vec3 lightColor[MAX_LIGHTS];\n"
@@ -297,10 +300,6 @@ static const char *const standard_fragment_body =
     "    vec3 irradiance = vec3(0.0);\n"
     "    for (int i = 0; i < lightCount; i++) {\n"
     "      int kind = lightKind[i];\n"
-    "      if (kind == 0) {\n"
-    "        irradiance += lightColor[i];\n"
-    "        continue;\n"
-    "      }\n"
     "      if (kind == 4) {\n"
     "        float weight = 0.5 * dot(normal, lightDirection[i]) + 0.5;\n"
     "        irradiance += mix(lightGround[i], lightColor[i], weight);\n"
@@ -328,6 +327,7 @@ static const char *const standard_fragment_body =
     "        specular += light * specularGGX(lightDir, viewDir, normal, f0, rough);\n"
     "      }\n"
     "    }\n"
+    "    irradiance += ambientLight;\n"
     "    outgoing = direct + irradiance * lambert(albedo) + specular + emissive;\n"
     "  }\n"
     "  vec4 color = vec4(outgoing, diffuseColor.a);\n"
@@ -519,15 +519,20 @@ static void matrix_uniforms(MatrixUniforms *m, GLuint program) {
   m->viewport = glGetUniformLocation(program, "ziranThreeViewport");
 }
 
-static void create_standard(StandardProgram *p) {
+/* Specialize the shared source by lighting model. For unlit draws the linker
+ * can remove lighting varyings and the skinned normal transform entirely. */
+static void create_standard(StandardProgram *p, int kind) {
+  static const char *const lighting[LightingCount] = {
+      [LightingBasic] = "const int materialKind = 0;\n",
+      [LightingLambert] = "const int materialKind = 1;\n",
+      [LightingStandard] = "const int materialKind = 2;\n"};
   const char *vertex[] = {standard_vertex};
-  const char *fragment[] = {standard_fragment_head, color_functions,
+  const char *fragment[] = {standard_fragment_head, lighting[kind], color_functions,
                             standard_fragment_body};
   p->program = link(compile(GL_VERTEX_SHADER, vertex, 1),
-                    compile(GL_FRAGMENT_SHADER, fragment, 3));
+                    compile(GL_FRAGMENT_SHADER, fragment, 4));
   GLuint program = p->program;
   matrix_uniforms(&p->matrices, program);
-  p->material_kind = glGetUniformLocation(program, "materialKind");
   p->diffuse = glGetUniformLocation(program, "diffuse");
   p->opacity = glGetUniformLocation(program, "opacity");
   p->emissive = glGetUniformLocation(program, "emissive");
@@ -551,6 +556,7 @@ static void create_standard(StandardProgram *p) {
   p->fog_near = glGetUniformLocation(program, "fogNear");
   p->fog_far = glGetUniformLocation(program, "fogFar");
   p->view_direction = glGetUniformLocation(program, "viewDirection");
+  p->ambient_light = glGetUniformLocation(program, "ambientLight");
   p->light_count = glGetUniformLocation(program, "lightCount");
   p->light_kind = glGetUniformLocation(program, "lightKind");
   p->light_color = glGetUniformLocation(program, "lightColor");
@@ -566,7 +572,6 @@ ThreeRenderer *three_renderer_create(ThreeImageDecoder decode) {
     fail("out of memory");
   }
   renderer->decode = decode;
-  create_standard(&renderer->standard);
   return renderer;
 }
 
@@ -1089,7 +1094,6 @@ static void set_lights(const StandardProgram *p, const Scene3d *scene) {
       directions[MAX_LIGHTS * 3], params[MAX_LIGHTS * 4];
   int count = 0;
   float ambient[3] = {0, 0, 0};
-  int has_ambient = 0;
 
   for (size_t i = 0; i < scene->light_count; i++) {
     const Scene3dLight *light = &scene->lights[i];
@@ -1097,7 +1101,6 @@ static void set_lights(const StandardProgram *p, const Scene3d *scene) {
       for (int c = 0; c < 3; c++) {
         ambient[c] += light->color[c] * light->intensity;
       }
-      has_ambient = 1;
       continue;
     }
     if (count == MAX_LIGHTS - 1) {
@@ -1116,16 +1119,9 @@ static void set_lights(const StandardProgram *p, const Scene3d *scene) {
     params[count * 4 + 3] = light->penumbra_cos;
     count++;
   }
-  if (has_ambient) {
-    kinds[count] = Scene3dLightAmbient;
-    memcpy(colors + count * 3, ambient, sizeof ambient);
-    memset(grounds + count * 3, 0, 3 * sizeof *grounds);
-    memset(positions + count * 3, 0, 3 * sizeof *positions);
-    memset(directions + count * 3, 0, 3 * sizeof *directions);
-    memset(params + count * 4, 0, 4 * sizeof *params);
-    count++;
-  }
-
+  /* Ambient was the last entry in the light loop. Add it after hemisphere
+   * lights as before, including an explicit zero when the scene has none. */
+  glUniform3fv(p->ambient_light, 1, ambient);
   glUniform1i(p->light_count, count);
   if (count) {
     glUniform1iv(p->light_kind, count, kinds);
@@ -1139,8 +1135,8 @@ static void set_lights(const StandardProgram *p, const Scene3d *scene) {
 
 /* Uniform values belong to a linked program and survive program switches.
  * Upload scene state on first use, including when only transparent items draw. */
-static void set_standard_scene(const ThreeRenderer *r, const Scene3d *scene) {
-  const StandardProgram *p = &r->standard;
+static void set_standard_scene(const ThreeRenderer *r, const Scene3d *scene,
+                               const StandardProgram *p) {
   set_camera(r, &p->matrices, scene);
   set_lights(p, scene);
   glUniform1i(p->output_srgb, scene->output_srgb);
@@ -1163,23 +1159,30 @@ static void set_standard_scene(const ThreeRenderer *r, const Scene3d *scene) {
 
 static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d,
                           const ModelMaterial *model, const float world[16]) {
-  StandardProgram *p = &r->standard;
   const Scene3dMaterial *m = d->material;
+  int kind = LightingBasic;
+  if (model->color) {
+    kind = model->unlit ? LightingBasic : LightingLambert;
+  } else if (m->kind == Scene3dMaterialLambert) {
+    kind = LightingLambert;
+  } else if (m->kind == Scene3dMaterialStandard) {
+    kind = LightingStandard;
+  }
+  StandardProgram *p = &r->standard[kind];
+  if (!p->program) {
+    create_standard(p, kind);
+  }
   use_program(r, p->program);
   if (!p->scene_ready) {
-    set_standard_scene(r, scene);
+    set_standard_scene(r, scene, p);
     p->scene_ready = 1;
   }
   set_object_matrices(&p->matrices, scene, world, 0);
 
-  int kind = m->kind == Scene3dMaterialLambert    ? 1
-             : m->kind == Scene3dMaterialStandard ? 2
-                                                  : 0;
   float emissive[3];
   for (int i = 0; i < 3; i++) {
     emissive[i] = m->emissive[i] * m->emissive_intensity;
   }
-  glUniform1i(p->material_kind, model->color ? !model->unlit : kind);
   float tinted[3];
   for (int i = 0; i < 3; i++) {
     tinted[i] = m->color[i] * d->tint[i];
@@ -1373,7 +1376,9 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
 
 void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   r->frame++;
-  r->standard.scene_ready = 0;
+  for (int i = 0; i < LightingCount; i++) {
+    r->standard[i].scene_ready = 0;
+  }
   glGetIntegerv(GL_VIEWPORT, r->viewport);
   glDisable(GL_DITHER);
   glDepthMask(GL_TRUE);
@@ -1450,7 +1455,11 @@ void three_renderer_destroy(ThreeRenderer *r) {
     p->last_used = 0;
   }
   prune(r);
-  glDeleteProgram(r->standard.program);
+  for (int i = 0; i < LightingCount; i++) {
+    if (r->standard[i].program) {
+      glDeleteProgram(r->standard[i].program);
+    }
+  }
   glDeleteTextures(1, &r->palette);
   free(r);
 }

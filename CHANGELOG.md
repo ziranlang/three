@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Specialize the shared GLES and WebGL shaders for unlit, Lambert and standard
+  materials. Apply ambient light outside the fragment light loop and skip
+  unused joint lookups when skinning animated meshes.
+
 - Upload camera, lighting and fog values once per shader program per frame.
   Preserve per-object transforms, material changes and custom uniform overrides.
 
