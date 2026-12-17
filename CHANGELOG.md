@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Simplify shading for textured, unlit skinned meshes that only need UVs.
+  Keep alpha masks, blending and color conversion on GLES and WebGL.
+
 - Reduce first-use shader compilation for mixed Three scenes. Rigid Lambert
   and standard materials share lighting code, and only skinned meshes compile
   joint transforms. Solid lit meshes skip unused sampling and discard paths.

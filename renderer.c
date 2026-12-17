@@ -74,6 +74,7 @@ enum {
   RigidLit,
   RigidLitSolid,
   SkinnedBasic,
+  SkinnedBasicMap,
   SkinnedLambert,
   StandardProgramCount
 };
@@ -277,6 +278,9 @@ static const char *const standard_fragment_body =
     "}\n"
     "void main() {\n"
     "  vec4 diffuseColor = vec4(diffuse, opacity);\n"
+    "#ifdef UV_MAP_ONLY\n"
+    "  diffuseColor *= texture(map, vUv);\n"
+    "#else\n"
     "#ifndef SOLID_COLOR\n"
     "  if (dash.z > 0.0 && mod(vLineDistance * dash.x, dash.z) > dash.y) discard;\n"
     "  if (hasMap) {\n"
@@ -287,6 +291,7 @@ static const char *const standard_fragment_body =
     "  if (useVertexColors) {\n"
     "    diffuseColor.rgb *= vColor;\n"
     "  }\n"
+    "#endif\n"
     "#ifndef SOLID_COLOR\n"
     "  if (alphaTest > 0.0 && diffuseColor.a < alphaTest) {\n"
     "    discard;\n"
@@ -346,16 +351,20 @@ static const char *const standard_fragment_body =
     "    outgoing = direct + irradiance * lambert(albedo) + specular + emissive;\n"
     "  }\n"
     "  vec4 color = vec4(outgoing, diffuseColor.a);\n"
+    "#ifndef UV_MAP_ONLY\n"
     "  if (toneMapped) {\n"
     "    color.rgb = ACESFilmicToneMapping(color.rgb);\n"
     "  }\n"
+    "#endif\n"
     "  if (outputSRGB) {\n"
     "    color = sRGBTransferOETF(color);\n"
     "  }\n"
+    "#ifndef UV_MAP_ONLY\n"
     "  if (useFog) {\n"
     "    color.rgb = mix(color.rgb, fogColor, smoothstep(fogNear, fogFar, "
     "vFogDepth));\n"
     "  }\n"
+    "#endif\n"
     "  fragColor = color;\n"
     "}\n";
 
@@ -537,8 +546,9 @@ static void matrix_uniforms(MatrixUniforms *m, GLuint program) {
 /* Keep joint texture fetches and the inverse normal transform out of rigid
  * vertex shaders. The linker also removes unused lighting for unlit draws. */
 static void create_standard(StandardProgram *p, int kind) {
-  int skinned = kind == SkinnedBasic || kind == SkinnedLambert;
-  int lit = kind != RigidBasic && kind != SkinnedBasic;
+  int skinned =
+      kind == SkinnedBasicMap || kind == SkinnedBasic || kind == SkinnedLambert;
+  int lit = kind != RigidBasic && kind != SkinnedBasic && kind != SkinnedBasicMap;
   const char *vertex[] = {"#version 300 es\n", skinned ? "#define USE_SKINNING\n" : "",
                           standard_vertex};
   const char *fragment[] = {standard_fragment_head,
@@ -546,7 +556,9 @@ static void create_standard(StandardProgram *p, int kind) {
                                 : "const bool lit = false;\n",
                             lit && !skinned ? "uniform bool standardMaterial;\n"
                                             : "const bool standardMaterial = false;\n",
-                            kind == RigidLitSolid ? "#define SOLID_COLOR\n" : "",
+                            kind == RigidLitSolid     ? "#define SOLID_COLOR\n"
+                            : kind == SkinnedBasicMap ? "#define UV_MAP_ONLY\n"
+                                                      : "",
                             color_functions,
                             standard_fragment_body};
   p->program = link(compile(GL_VERTEX_SHADER, vertex, 3),
@@ -1185,9 +1197,20 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   int lit = model->color ? !model->unlit
                          : m->kind == Scene3dMaterialLambert ||
                                m->kind == Scene3dMaterialStandard;
+  int use_fog = m->fog && scene->has_fog;
+  int tone_mapped = m->tone_mapped && scene->tone_mapping;
   int kind;
   if (model->palette) {
-    kind = lit ? SkinnedLambert : SkinnedBasic;
+    /* A textured unlit mesh can interpolate just its UVs. Keep the shared
+     * texture, alpha and output calculations in the fragment shader. */
+    if (lit) {
+      kind = SkinnedLambert;
+    } else if (map_image && !model->vertex_colors && dash_period <= 0 &&
+               d->primitive != Scene3dPointList && !use_fog && !tone_mapped) {
+      kind = SkinnedBasicMap;
+    } else {
+      kind = SkinnedBasic;
+    }
   } else if (!lit) {
     kind = RigidBasic;
   } else {
@@ -1224,7 +1247,7 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   }
   glUniform1i(p->model_alpha, model->alpha);
   glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
-  glUniform1i(p->tone_mapped, m->tone_mapped && scene->tone_mapping);
+  glUniform1i(p->tone_mapped, tone_mapped);
 
   /* Sizes are canvas pixels. A perspective view shrinks points with distance,
    * as three.js does with half the drawing height as the reference. */
@@ -1235,7 +1258,7 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform1i(p->point_map, d->primitive == Scene3dPointList);
   glUniform3f(p->dash, m->dash_scale, m->dash_size, dash_period);
 
-  glUniform1i(p->use_fog, m->fog && scene->has_fog);
+  glUniform1i(p->use_fog, use_fog);
 
   if (model->palette) {
     use_skin_palette(r, model);
