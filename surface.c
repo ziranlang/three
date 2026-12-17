@@ -100,10 +100,20 @@ void three_surface_draw(ThreeSurface *surface, const Scene3d *scene) {
   glBindFramebuffer(GL_FRAMEBUFFER, surface->sample_framebuffer);
   glViewport(0, 0, width * 2, height * 2);
   three_renderer_draw(surface->renderer, scene);
+
+  /* The next draw clears both attachments. Discard depth before switching
+   * draw targets so a tile renderer can skip storing it. */
+  const GLenum depth = GL_DEPTH_ATTACHMENT;
+  glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 1, &depth);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->sample_framebuffer);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, surface->resolve_framebuffer);
   glBlitFramebuffer(0, 0, width * 2, height * 2, 0, 0, width, height,
                     GL_COLOR_BUFFER_BIT, GL_LINEAR);
+
+  /* The blit is the last read of sampled color. Keep the resolved draw
+   * target intact for presentation and repeated pixel reads. */
+  const GLenum color = GL_COLOR_ATTACHMENT0;
+  glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 1, &color);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->resolve_framebuffer);
 }
 
