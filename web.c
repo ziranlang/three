@@ -4,6 +4,7 @@
 #include "bundle_internal.h"
 #include "platform.h"
 #include "zx/scene3d_values.h"
+#include "platform/gpu/three_snapshot.h"
 #include "surface.h"
 #include "model.h"
 #include "png.h"
@@ -621,4 +622,62 @@ void zx_three_web_register(ZxRuntime *r, void *host) {
   zx_register_native(r, "three.web.draw", draw);
   zx_register_native(r, "three.web.event", event);
   zx_register_native(r, "three.web.dispose", dispose);
+}
+
+static GpuThreeCache *frames;
+static ThreeSurface *presented;
+
+static unsigned char *frame_pixels(const AppImage *image, int *width, int *height) {
+  if (!image->mime || !image->bytes) {
+    return NULL;
+  }
+  if (!strcmp(image->mime, "image/png")) {
+    return three_png_pixels(image, width, height);
+  }
+  if (strcmp(image->mime, "image/x-ziran-rgba") || image->length < 8) {
+    zx_error("three: web textures must be PNG or raw RGBA, not %s", image->mime);
+  }
+  const unsigned char *b = image->bytes;
+  unsigned w = b[0] | b[1] << 8 | b[2] << 16 | (unsigned)b[3] << 24;
+  unsigned h = b[4] | b[5] << 8 | b[6] << 16 | (unsigned)b[7] << 24;
+  if (!w || !h || w > 16384 || h > 16384 || image->length - 8 != (size_t)w * h * 4) {
+    return NULL;
+  }
+  unsigned char *rgba = malloc(image->length - 8);
+  if (!rgba) {
+    zx_error("cannot allocate Three texture pixels");
+  }
+  memcpy(rgba, b + 8, image->length - 8);
+  *width = (int)w;
+  *height = (int)h;
+  return rgba;
+}
+
+void *web_scene3d_capture(const AppImage *image) {
+  if (!frames && !(frames = gpu_three_cache_create(frame_pixels))) {
+    return NULL;
+  }
+  return gpu_three_frame(frames, image->scene3d);
+}
+
+void web_scene3d_release(void *frame) {
+  gpu_three_frame_release(frame);
+}
+
+int web_scene3d_draw(void *user, void *frame, unsigned framebuffer, int width,
+                     int height) {
+  (void)user;
+  if (!presented) {
+    presented = three_surface_create(gpu_three_snapshot_decode);
+  }
+  three_surface_draw_into(presented, gpu_three_frame_scene(frame), framebuffer, width,
+                          height);
+  return 1;
+}
+
+void web_scene3d_close(void) {
+  three_surface_destroy(presented);
+  presented = NULL;
+  gpu_three_cache_destroy(frames);
+  frames = NULL;
 }
