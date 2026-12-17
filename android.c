@@ -17,7 +17,7 @@ static struct {
   EGLSurface pbuffer;
   ThreeSurface *surface;
   jclass presentation;
-  jmethodID decode, draw, close;
+  jmethodID decode, target, draw, close;
   JNIEnv *env;
   uint64_t frame_hash;
   int frame_valid;
@@ -100,11 +100,12 @@ static void start(JNIEnv *env) {
   (*env)->DeleteLocalRef(env, presentation);
   three.decode = (*env)->GetStaticMethodID(env, three.presentation, "decode",
                                            "([B)Landroid/graphics/Bitmap;");
-  three.draw = (*env)->GetStaticMethodID(
-      env, three.presentation, "drawGl",
-      "(Landroid/graphics/Canvas;Ljava/nio/ByteBuffer;IIII)V");
+  three.target = (*env)->GetStaticMethodID(env, three.presentation, "target",
+                                           "(II)Landroid/graphics/Bitmap;");
+  three.draw = (*env)->GetStaticMethodID(env, three.presentation, "drawGl",
+                                         "(Landroid/graphics/Canvas;IIII)V");
   three.close = (*env)->GetStaticMethodID(env, three.presentation, "close", "()V");
-  if (!three.decode || !three.draw || !three.close) {
+  if (!three.decode || !three.target || !three.draw || !three.close) {
     fail("ThreeSurface methods are unavailable");
   }
   three.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -166,8 +167,8 @@ void android_scene3d_draw(JNIEnv *env, jobject canvas, const AppImage *image) {
   uint64_t hash = scene3d_frame_hash(image->scene3d);
   trace_end();
   if (three.frame_valid && three.frame_hash == hash) {
-    (*env)->CallStaticVoidMethod(env, three.presentation, three.draw, canvas, NULL,
-                                 image->w, image->h, image->x, image->y);
+    (*env)->CallStaticVoidMethod(env, three.presentation, three.draw, canvas, image->w,
+                                 image->h, image->x, image->y);
     trace_end();
     return;
   }
@@ -187,18 +188,33 @@ void android_scene3d_draw(JNIEnv *env, jobject canvas, const AppImage *image) {
   trace_begin("ZX Three GLES");
   three_surface_draw(three.surface, image->scene3d);
   trace_end();
-  /* glReadPixels also waits for the preceding GPU work to finish. */
-  trace_begin("ZX Three readback");
-  const unsigned char *rgba = three_surface_pixels(three.surface);
-  trace_end();
-  jlong size = (jlong)image->w * image->h * 4;
-  jobject buffer = (*env)->NewDirectByteBuffer(env, (void *)rgba, size);
-  if (!buffer) {
-    fail("cannot allocate frame pixel buffer");
+  /* Unlocking publishes the changed bitmap pixels to Android. No intermediate
+   * frame buffer or Java copy is needed; GPU readback still waits for rendering. */
+  jobject bitmap = (*env)->CallStaticObjectMethod(env, three.presentation, three.target,
+                                                  image->w, image->h);
+  if ((*env)->ExceptionCheck(env) || !bitmap) {
+    fail("cannot allocate 3D presentation bitmap");
   }
-  (*env)->CallStaticVoidMethod(env, three.presentation, three.draw, canvas, buffer,
-                               image->w, image->h, image->x, image->y);
-  (*env)->DeleteLocalRef(env, buffer);
+  AndroidBitmapInfo info;
+  void *pixels;
+  if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+      info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
+      info.width != (unsigned)image->w || info.height != (unsigned)image->h ||
+      info.stride < (size_t)image->w * 4 || info.stride % 4) {
+    fail("invalid 3D presentation bitmap");
+  }
+  trace_begin("ZX Three readback");
+  if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
+    fail("cannot lock 3D presentation pixels");
+  }
+  three_surface_read_pixels(three.surface, pixels, image->w, image->h, info.stride);
+  if (AndroidBitmap_unlockPixels(env, bitmap) != ANDROID_BITMAP_RESULT_SUCCESS) {
+    fail("cannot publish 3D presentation pixels");
+  }
+  trace_end();
+  (*env)->CallStaticVoidMethod(env, three.presentation, three.draw, canvas, image->w,
+                               image->h, image->x, image->y);
+  (*env)->DeleteLocalRef(env, bitmap);
   three.frame_hash = hash;
   three.frame_valid = !(*env)->ExceptionCheck(env);
   if (previous_display != EGL_NO_DISPLAY) {

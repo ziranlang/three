@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Read Android GLES frames directly into the presentation bitmap, preserving
+  row stride and existing Canvas composition without an extra frame copy.
+
 - Trace Android scene hashing, EGL setup, GLES submission and pixel readback
   separately for changed and retained Three frames.
 

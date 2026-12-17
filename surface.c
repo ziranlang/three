@@ -2,6 +2,7 @@
  * by every Three host. */
 #include "surface.h"
 #include <GLES3/gl3.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -116,11 +117,27 @@ const unsigned char *three_surface_pixels(ThreeSurface *surface) {
     surface->pixels = pixels;
     surface->pixel_capacity = size;
   }
+  three_surface_read_pixels(surface, surface->pixels, surface->width, surface->height,
+                            (size_t)surface->width * 4);
+  return surface->pixels;
+}
+
+void three_surface_read_pixels(ThreeSurface *surface, unsigned char *pixels, int width,
+                               int height, size_t stride) {
+  if (!pixels || width != surface->width || height != surface->height || width <= 0 ||
+      height <= 0 || stride < (size_t)width * 4 || stride % 4 || stride / 4 > INT_MAX) {
+    fail("invalid 3D frame pixel target");
+  }
+  int padded = stride != (size_t)width * 4;
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->resolve_framebuffer);
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadPixels(0, 0, surface->width, surface->height, GL_RGBA, GL_UNSIGNED_BYTE,
-               surface->pixels);
-  return surface->pixels;
+  if (padded) {
+    glPixelStorei(GL_PACK_ROW_LENGTH, (GLint)(stride / 4));
+  }
+  glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+  if (padded) {
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+  }
 }
 
 void three_surface_present(ThreeSurface *surface) {

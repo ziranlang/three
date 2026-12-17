@@ -10,6 +10,9 @@ void three_surface_draw(ThreeSurface *surface, const Scene3d *scene);
 /* Premultiplied RGBA, bottom row first; valid until the next read or destroy.
  */
 const unsigned char *three_surface_pixels(ThreeSurface *surface);
+/* Read the same RGBA frame into caller-owned rows; stride is in bytes. */
+void three_surface_read_pixels(ThreeSurface *surface, unsigned char *pixels, int width,
+                               int height, size_t stride);
 /* Composite the resolved frame into this context's default framebuffer. */
 void three_surface_present(ThreeSurface *surface);
 #endif
