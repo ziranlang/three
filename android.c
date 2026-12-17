@@ -4,6 +4,7 @@
 #include <EGL/egl.h>
 #include <android/bitmap.h>
 #include <android/log.h>
+#include <android/trace.h>
 #include <jni.h>
 #include <limits.h>
 #include <stdio.h>
@@ -141,18 +142,36 @@ static void start(JNIEnv *env) {
   three.surface = three_surface_create(decode_image);
 }
 
+/* The Canvas host also runs on Android 21 and 22, before NDK tracing. */
+static void trace_begin(const char *name) {
+  if (__builtin_available(android 23, *)) {
+    ATrace_beginSection(name);
+  }
+}
+
+static void trace_end(void) {
+  if (__builtin_available(android 23, *)) {
+    ATrace_endSection();
+  }
+}
+
 void android_scene3d_draw(JNIEnv *env, jobject canvas, const AppImage *image) {
   if (image->w <= 0 || image->h <= 0) {
     return;
   }
   /* The scene hash includes skin pose revisions, the camera, materials and
    * lighting. An overlay or a breathing cue can change on its own. */
+  trace_begin("ZX Three frame");
+  trace_begin("ZX Three hash");
   uint64_t hash = scene3d_frame_hash(image->scene3d);
+  trace_end();
   if (three.frame_valid && three.frame_hash == hash) {
     (*env)->CallStaticVoidMethod(env, three.presentation, three.draw, canvas, NULL,
                                  image->w, image->h, image->x, image->y);
+    trace_end();
     return;
   }
+  trace_begin("ZX Three EGL");
   EGLDisplay previous_display = eglGetCurrentDisplay();
   EGLContext previous_context = eglGetCurrentContext();
   EGLSurface previous_draw = eglGetCurrentSurface(EGL_DRAW);
@@ -164,8 +183,14 @@ void android_scene3d_draw(JNIEnv *env, jobject canvas, const AppImage *image) {
   if (!eglMakeCurrent(three.display, three.pbuffer, three.pbuffer, three.context)) {
     fail("cannot make the OpenGL ES 3.0 context current");
   }
+  trace_end();
+  trace_begin("ZX Three GLES");
   three_surface_draw(three.surface, image->scene3d);
+  trace_end();
+  /* glReadPixels also waits for the preceding GPU work to finish. */
+  trace_begin("ZX Three readback");
   const unsigned char *rgba = three_surface_pixels(three.surface);
+  trace_end();
   jlong size = (jlong)image->w * image->h * 4;
   jobject buffer = (*env)->NewDirectByteBuffer(env, (void *)rgba, size);
   if (!buffer) {
@@ -182,6 +207,7 @@ void android_scene3d_draw(JNIEnv *env, jobject canvas, const AppImage *image) {
     eglMakeCurrent(three.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   }
   three.env = NULL;
+  trace_end();
 }
 
 void android_scene3d_close(JNIEnv *env) {
