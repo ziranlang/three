@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Draw X11 3D views into the shared GPU renderer's framebuffer on its render
+  thread, reusing recent frame snapshots, instead of reading pixels back into
+  an XRender picture.
+
 - Resolve a 3D frame straight into another framebuffer of the same GLES 3 or
   WebGL 2 context, sampled at twice its size, so GPU presenters composite it
   without reading pixels back.
