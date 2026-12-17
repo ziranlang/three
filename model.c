@@ -1,4 +1,5 @@
 #include "model.h"
+#include "zx/heap.h"
 #include "zx/scene3d_values.h"
 #include "../gltf/gltf.h"
 #include "../ui/native.h"
@@ -208,7 +209,28 @@ static ZxValue load_asset(UiScope *s, ThreeModel *model, ZxValue data) {
   return resource_id;
 }
 
-static void update_pose(UiScope *s, ThreeModel *model, ZxValue pose) {
+static const char *pose_name(const ZxGltfModel *asset, int i) {
+  return i < ZX_GLTF_BONE_COUNT ? zx_gltf_bone_name((ZxGltfBone)i)
+                                : asset->nodes[i - ZX_GLTF_BONE_COUNT].name;
+}
+
+/* Keep the immutable lookup names in the children closure. The pose and
+ * its properties can change on every evaluation, including through getters. */
+static ZxValue pose_keys(UiScope *s, const ZxGltfModel *asset, ZxValue pose) {
+  if (pose.type != ZX_OBJECT && pose.type != ZX_FUNCTION) {
+    return zx_void();
+  }
+  int count = ZX_GLTF_BONE_COUNT + asset->node_count;
+  ZxValue keys = u_keep(s, zx_heap_value(s->runtime, ZX_ARRAY, (size_t)count));
+  for (int i = 0; i < count; i++) {
+    const char *name =
+        i < ZX_GLTF_BONE_COUNT && asset->vrm.bones[i] < 0 ? "" : pose_name(asset, i);
+    keys.heap->items[i] = name[0] ? zx_utf8(s->runtime, name) : zx_void();
+  }
+  return keys;
+}
+
+static void update_pose(ZxRuntime *r, ThreeModel *model, ZxValue pose, ZxValue keys) {
   if (pose.type != ZX_VOID && pose.type != ZX_NULL && pose.type != ZX_OBJECT) {
     zx_error("three: pose must name VRM bones or glTF nodes");
   }
@@ -216,23 +238,20 @@ static void update_pose(UiScope *s, ThreeModel *model, ZxValue pose) {
   memset(model->next_rotations, 0, bytes);
   // Resolve humanoid roles first, then explicitly named secondary joints
   // such as hair, cloth and accessories on a glTF skeleton.
-  for (int i = 0; i < ZX_GLTF_BONE_COUNT + model->asset->node_count; i++) {
-    int role = i < ZX_GLTF_BONE_COUNT;
-    int node = role ? model->asset->vrm.bones[i] : i - ZX_GLTF_BONE_COUNT;
-    if (node < 0) {
+  int count = pose.type == ZX_OBJECT ? (int)keys.heap->length : 0;
+  for (int i = 0; i < count; i++) {
+    ZxValue key = keys.heap->items[i];
+    if (key.type == ZX_VOID) {
       continue;
     }
-    const char *name =
-        role ? zx_gltf_bone_name((ZxGltfBone)i) : model->asset->nodes[node].name;
-    if (!name[0]) {
-      continue;
-    }
-    ZxValue value = pose.type == ZX_OBJECT ? u_get(s, pose, name) : zx_void();
+    // Consume the returned quaternion before the next collecting call.
+    ZxValue value = zx_get(r, pose, key);
     /* Some VRM 0 files name the same node for more than one role. Prefer the
      * first specified role; an omitted role must not clear that rotation. */
     if (value.type == ZX_VOID || value.type == ZX_NULL) {
       continue;
     }
+    const char *name = pose_name(model->asset, i);
     if (value.type != ZX_ARRAY || value.heap->length != 4) {
       zx_error("three: pose %s must be an XYZW quaternion", name);
     }
@@ -248,6 +267,8 @@ static void update_pose(UiScope *s, ThreeModel *model, ZxValue pose) {
     if (!rotation[0] && !rotation[1] && !rotation[2] && !rotation[3]) {
       zx_error("three: pose %s cannot be a zero quaternion", name);
     }
+    int node =
+        i < ZX_GLTF_BONE_COUNT ? model->asset->vrm.bones[i] : i - ZX_GLTF_BONE_COUNT;
     float *next = model->next_rotations[node];
     if (!next[0] && !next[1] && !next[2] && !next[3]) {
       memcpy(next, rotation, sizeof rotation);
@@ -293,17 +314,20 @@ static void uniform(UiScope *s, ZxValue uniforms, const char *name, ZxValue valu
 }
 
 static UI_NATIVE(model_uniform) {
-  UI_SCOPE;
   UI_CONTEXT;
   ThreeModel *model = zx_userdata_data(context, &model_class);
-  UI_RETURN(op ? zx_number(model->revision) : vector(s, model->world[index], 16));
+  if (op) {
+    return zx_number(model->revision);
+  }
+  UI_SCOPE;
+  UI_RETURN(vector(s, model->world[index], 16));
 }
 
 static UI_NATIVE(model_children) {
   UI_SCOPE;
   ZxValue *captures = self.heap->items;
   ThreeModel *model = zx_userdata_data(captures[0], &model_class);
-  update_pose(s, model, u_eval(s, captures[1]));
+  update_pose(r, model, u_eval(s, captures[1]), captures[3]);
   UI_RETURN(captures[2]);
 }
 
@@ -543,8 +567,9 @@ UI_NATIVE(zx_three_skinned_model) {
   if (!has_mesh) {
     zx_error("three: glTF scene has no mesh primitives");
   }
-  ZxValue captures[] = {state, u_get(s, props, "pose"), meshes};
-  ZxValue children = u_keep(s, zx_native_closure(r, model_children, captures, 3));
+  ZxValue pose = u_get(s, props, "pose");
+  ZxValue captures[] = {state, pose, meshes, pose_keys(s, asset, pose)};
+  ZxValue children = u_keep(s, zx_native_closure(r, model_children, captures, 4));
   ZxUiProperty group[] = {{"position", u_get(s, props, "position")},
                           {"rotation", u_get(s, props, "rotation")},
                           {"scale", u_get(s, props, "scale")},

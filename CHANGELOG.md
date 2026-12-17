@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Prepare VRM bone and glTF node names once per animated model. Each frame
+  still reads the live pose, including changes to individual quaternions.
+
 - Reuse cached PNG textures when loading the same glTF resource again.
   Each model keeps its own pose and joint buffers.
 
