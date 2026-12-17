@@ -32,7 +32,7 @@ struct ThreeModel {
   float (*palette)[16];
   ModelBuffer *buffers;
   size_t count, capacity;
-  int first;
+  int first, image_first;
   unsigned revision;
 };
 
@@ -44,14 +44,22 @@ static int model_load(void *context, int id, const unsigned char **bytes, size_t
   Models *owner = context;
   id -= owner->base;
   for (ThreeModel *model = owner->models; model; model = model->next) {
-    if (id >= model->first && (size_t)(id - model->first) < model->count) {
+    int image = id - model->image_first;
+    if (image >= 0 && image < model->asset->image_count) {
+      const ZxGltfImage *source = &model->asset->images[image];
+      *bytes = source->data;
+      *size = source->length;
+      *mime = source->mime;
+    } else if (id >= model->first && (size_t)(id - model->first) < model->count) {
       const ModelBuffer *buffer = &model->buffers[id - model->first];
       *bytes = buffer->bytes;
       *size = buffer->size;
       *mime = buffer->mime;
-      *edge = 0;
-      return 1;
+    } else {
+      continue;
     }
+    *edge = 0;
+    return 1;
   }
   return 0;
 }
@@ -95,14 +103,36 @@ static void *allocate(size_t count, size_t size) {
   return result;
 }
 
-static void register_model(ZxRuntime *r, ThreeModel *model, size_t capacity) {
-  if (capacity > (size_t)(ZX_IMAGE_SPAN - next_handle)) {
+static int reserve_handles(size_t count) {
+  if (count > (size_t)(ZX_IMAGE_SPAN - next_handle)) {
     zx_error("three: too many glTF buffers");
   }
-  model->first = next_handle;
-  next_handle += (int)capacity;
-  model->capacity = capacity;
-  model->buffers = allocate(capacity, sizeof *model->buffers);
+  int first = next_handle;
+  next_handle += (int)count;
+  return first;
+}
+
+static void register_model(ZxRuntime *r, ThreeModel *model, ZxValue images,
+                           ZxValue resource) {
+  /* A program resource always has the same embedded images. Share only their
+   * IDs across instances. model_load resolves the bytes from a live model.
+   * Arrays and strings have no resource identity, and poses are per instance. */
+  const ZxGltfModel *asset = model->asset;
+  if (asset->image_count) {
+    ZxValue first =
+        resource.type == ZX_NUMBER ? zx_table_get(images, resource) : zx_void();
+    if (first.type == ZX_NUMBER) {
+      model->image_first = (int)first.number;
+    } else {
+      model->image_first = reserve_handles((size_t)asset->image_count);
+      if (resource.type == ZX_NUMBER) {
+        zx_table_set(r, images, resource, zx_number(model->image_first));
+      }
+    }
+  }
+  model->capacity = (size_t)asset->skin_count + 128;
+  model->first = reserve_handles(model->capacity);
+  model->buffers = allocate(model->capacity, sizeof *model->buffers);
   Models *owner = NULL;
   int available = 0;
   for (int slot = 0; slot < ZX_IMAGE_PROVIDERS; slot++) {
@@ -135,7 +165,8 @@ static int add_buffer(ThreeModel *model, ModelBuffer buffer) {
   return id;
 }
 
-static void load_asset(UiScope *s, ThreeModel *model, ZxValue data) {
+static ZxValue load_asset(UiScope *s, ThreeModel *model, ZxValue data) {
+  ZxValue resource_id = zx_void();
   const unsigned char *bytes;
   size_t size;
   if (data.type == ZX_OBJECT) {
@@ -147,6 +178,7 @@ static void load_asset(UiScope *s, ThreeModel *model, ZxValue data) {
       zx_error("three: model bytes must be a resource, byte string or byte array");
     }
     const ZxResource *resource = &program->resources[(uint32_t)id.number];
+    resource_id = id;
     bytes = resource->bytes;
     size = resource->length;
   } else if (data.type == ZX_ARRAY || data.type == ZX_STRING) {
@@ -173,6 +205,7 @@ static void load_asset(UiScope *s, ThreeModel *model, ZxValue data) {
   if (!model->asset) {
     zx_error("three: %s", error);
   }
+  return resource_id;
 }
 
 static void update_pose(UiScope *s, ThreeModel *model, ZxValue pose) {
@@ -391,14 +424,13 @@ static ZxValue primitive_element(UiScope *s, ZxValue state, ThreeModel *model,
       zx_error("three: glTF base textures must be embedded PNG images");
     }
     uniform(s, uniforms, "baseTexture",
-            handle(s, model->owner->base + model->first + image));
+            handle(s, model->owner->base + model->image_first + image));
   }
   if (skin) {
     uniform(s, uniforms, "jointAttributes",
             handle(s, skin_attributes(model, primitive)));
-    uniform(
-        s, uniforms, "jointPalette",
-        handle(s, model->owner->base + model->first + asset->image_count + node->skin));
+    uniform(s, uniforms, "jointPalette",
+            handle(s, model->owner->base + model->first + node->skin));
     uniform(s, uniforms, "poseRevision", u_bind(s, model_uniform, state, 1, 0));
   } else {
     uniform(s, uniforms, "nodeMatrix", u_bind(s, model_uniform, state, 0, node_index));
@@ -478,19 +510,14 @@ UI_NATIVE(zx_three_skinned_model) {
   }
   ThreeModel *model = allocate(1, sizeof *model);
   ZxValue state = u_keep(s, zx_userdata(r, &model_class, model, zx_void()));
-  load_asset(s, model, u_read(s, props, "bytes"));
+  ZxValue resource = load_asset(s, model, u_read(s, props, "bytes"));
   const ZxGltfModel *asset = model->asset;
   model->rotations = allocate((size_t)asset->node_count, sizeof *model->rotations);
   model->next_rotations =
       allocate((size_t)asset->node_count, sizeof *model->next_rotations);
   model->world = allocate((size_t)asset->node_count, sizeof *model->world);
   model->palette = allocate((size_t)asset->joint_count, sizeof *model->palette);
-  register_model(r, model,
-                 (size_t)asset->image_count + (size_t)asset->skin_count + 128);
-  for (int i = 0; i < asset->image_count; i++) {
-    const ZxGltfImage *image = &asset->images[i];
-    add_buffer(model, (ModelBuffer){image->data, image->length, image->mime, 0});
-  }
+  register_model(r, model, self.heap->items[0], resource);
   for (int i = 0; i < asset->skin_count; i++) {
     const ZxGltfSkin *skin = &asset->skins[i];
     add_buffer(model, (ModelBuffer){

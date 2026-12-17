@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reuse cached PNG textures when loading the same glTF resource again.
+  Each model keeps its own pose and joint buffers.
+
 - Simplify shading for textured, unlit skinned meshes that only need UVs.
   Keep alpha masks, blending and color conversion on GLES and WebGL.
 
