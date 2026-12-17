@@ -91,9 +91,9 @@ void three_surface_destroy(ThreeSurface *surface) {
   free(surface);
 }
 
-void three_surface_draw(ThreeSurface *surface, const Scene3d *scene) {
-  int width = scene->width, height = scene->height;
-  if (width <= 0 || height <= 0) {
+static void draw_samples(ThreeSurface *surface, const Scene3d *scene, int width,
+                         int height) {
+  if (scene->width <= 0 || scene->height <= 0 || width <= 0 || height <= 0) {
     fail("3D surface dimensions must be positive");
   }
   resize_framebuffers(surface, width, height);
@@ -101,10 +101,24 @@ void three_surface_draw(ThreeSurface *surface, const Scene3d *scene) {
   glViewport(0, 0, width * 2, height * 2);
   three_renderer_draw(surface->renderer, scene);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->sample_framebuffer);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, surface->resolve_framebuffer);
-  glBlitFramebuffer(0, 0, width * 2, height * 2, 0, 0, width, height,
-                    GL_COLOR_BUFFER_BIT, GL_LINEAR);
+}
+
+static void resolve(ThreeSurface *surface, GLuint framebuffer) {
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+  glBlitFramebuffer(0, 0, surface->width * 2, surface->height * 2, 0, 0, surface->width,
+                    surface->height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+}
+
+void three_surface_draw(ThreeSurface *surface, const Scene3d *scene) {
+  draw_samples(surface, scene, scene->width, scene->height);
+  resolve(surface, surface->resolve_framebuffer);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->resolve_framebuffer);
+}
+
+void three_surface_draw_into(ThreeSurface *surface, const Scene3d *scene,
+                             unsigned framebuffer, int width, int height) {
+  draw_samples(surface, scene, width, height);
+  resolve(surface, framebuffer);
 }
 
 const unsigned char *three_surface_pixels(ThreeSurface *surface) {

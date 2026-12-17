@@ -7,6 +7,8 @@ typedef struct ThreeSurface ThreeSurface;
 ThreeSurface *three_surface_create(ThreeImageDecoder decode);
 void three_surface_destroy(ThreeSurface *surface);
 void three_surface_draw(ThreeSurface *surface, const Scene3d *scene);
+void three_surface_draw_into(ThreeSurface *surface, const Scene3d *scene,
+                             unsigned framebuffer, int width, int height);
 /* Premultiplied RGBA, bottom row first; valid until the next read or destroy.
  */
 const unsigned char *three_surface_pixels(ThreeSurface *surface);

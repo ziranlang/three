@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Resolve a 3D frame straight into another framebuffer of the same GLES 3 or
+  WebGL 2 context, sampled at twice its size, so GPU presenters composite it
+  without reading pixels back.
+
 - Prepare VRM bone and glTF node names once per animated model. Each frame
   still reads the live pose, including changes to individual quaternions.
 
