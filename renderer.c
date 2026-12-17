@@ -63,15 +63,24 @@ typedef struct {
       fog_near, fog_far, view_direction;
   GLint ambient_light, light_count, light_kind, light_color, light_ground,
       light_position, light_direction, light_params;
-  GLint skin_enabled, skin_palette, model_alpha;
+  GLint skin_palette, model_alpha, standard_material;
   GLint point_size, point_scale, point_map, dash;
 } StandardProgram;
 
-enum { LightingBasic, LightingLambert, LightingStandard, LightingCount };
+/* Rigid Lambert and standard materials share a lighting loop. glTF meshes
+ * with a joint palette only need unlit and Lambert shading. */
+enum {
+  RigidBasic,
+  RigidLit,
+  RigidLitSolid,
+  SkinnedBasic,
+  SkinnedLambert,
+  StandardProgramCount
+};
 
 struct ThreeRenderer {
   ThreeImageDecoder decode;
-  StandardProgram standard[LightingCount];
+  StandardProgram standard[StandardProgramCount];
   GLuint active_program;
   GeometryBuffer *geometries;
   Texture *textures;
@@ -127,7 +136,6 @@ static const char *const color_functions =
     "}\n";
 
 static const char *const standard_vertex =
-    "#version 300 es\n"
     "precision highp float;\n"
     "uniform mat4 modelMatrix;\n"
     "uniform mat4 viewMatrix;\n"
@@ -137,10 +145,11 @@ static const char *const standard_vertex =
     "in vec3 normal;\n"
     "in vec2 uv;\n"
     "in vec3 color;\n"
+    "#ifdef USE_SKINNING\n"
     "layout(location = 4) in highp uvec4 skinJoints;\n"
     "layout(location = 5) in vec4 skinWeights;\n"
-    "uniform bool skinEnabled;\n"
     "uniform highp sampler2D skinPalette;\n"
+    "#endif\n"
     "layout(location = 6) in float lineDistance;\n"
     "out float vLineDistance;\n"
     "uniform float pointSize;\n"
@@ -150,6 +159,7 @@ static const char *const standard_vertex =
     "out vec2 vUv;\n"
     "out vec3 vColor;\n"
     "out float vFogDepth;\n"
+    "#ifdef USE_SKINNING\n"
     "mat4 jointMatrix(uint joint) {\n"
     "  int row = int(joint);\n"
     "  return mat4(texelFetch(skinPalette, ivec2(0, row), 0),\n"
@@ -157,20 +167,21 @@ static const char *const standard_vertex =
     "              texelFetch(skinPalette, ivec2(2, row), 0),\n"
     "              texelFetch(skinPalette, ivec2(3, row), 0));\n"
     "}\n"
+    "#endif\n"
     "void main() {\n"
     "  vec4 local = vec4(position, 1.0);\n"
     "  vec3 localNormal = normal;\n"
-    "  if (skinEnabled) {\n"
+    "#ifdef USE_SKINNING\n"
     /* Keep influence order. A zero in one slot does not end the list. */
-    "    mat4 skin = jointMatrix(skinJoints.x) * skinWeights.x;\n"
-    "    if (skinWeights.y != 0.0) skin += jointMatrix(skinJoints.y) * skinWeights.y;\n"
-    "    if (skinWeights.z != 0.0) skin += jointMatrix(skinJoints.z) * skinWeights.z;\n"
-    "    if (skinWeights.w != 0.0) skin += jointMatrix(skinJoints.w) * skinWeights.w;\n"
-    "    local = skin * local;\n"
-    "    mat3 linear = mat3(skin);\n"
-    "    localNormal = abs(determinant(linear)) > 1e-10\n"
-    "        ? transpose(inverse(linear)) * normal : linear * normal;\n"
-    "  }\n"
+    "  mat4 skin = jointMatrix(skinJoints.x) * skinWeights.x;\n"
+    "  if (skinWeights.y != 0.0) skin += jointMatrix(skinJoints.y) * skinWeights.y;\n"
+    "  if (skinWeights.z != 0.0) skin += jointMatrix(skinJoints.z) * skinWeights.z;\n"
+    "  if (skinWeights.w != 0.0) skin += jointMatrix(skinJoints.w) * skinWeights.w;\n"
+    "  local = skin * local;\n"
+    "  mat3 linear = mat3(skin);\n"
+    "  localNormal = abs(determinant(linear)) > 1e-10\n"
+    "      ? transpose(inverse(linear)) * normal : linear * normal;\n"
+    "#endif\n"
     "  vec4 world = modelMatrix * local;\n"
     "  vWorldPosition = world.xyz;\n"
     "  vNormal = normalMatrix * localNormal;\n"
@@ -265,30 +276,34 @@ static const char *const standard_fragment_body =
     "  return falloff;\n"
     "}\n"
     "void main() {\n"
-    "  if (dash.z > 0.0 && mod(vLineDistance * dash.x, dash.z) > dash.y) discard;\n"
     "  vec4 diffuseColor = vec4(diffuse, opacity);\n"
+    "#ifndef SOLID_COLOR\n"
+    "  if (dash.z > 0.0 && mod(vLineDistance * dash.x, dash.z) > dash.y) discard;\n"
     "  if (hasMap) {\n"
     "    vec2 coord = pointMap ? vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y) : vUv;\n"
     "    diffuseColor *= texture(map, coord);\n"
     "  }\n"
+    "#endif\n"
     "  if (useVertexColors) {\n"
     "    diffuseColor.rgb *= vColor;\n"
     "  }\n"
+    "#ifndef SOLID_COLOR\n"
     "  if (alphaTest > 0.0 && diffuseColor.a < alphaTest) {\n"
     "    discard;\n"
     "  }\n"
+    "#endif\n"
     "  if (modelAlpha == 1 || modelAlpha == 2) {\n"
     "    diffuseColor.a = 1.0;\n"
     "  }\n"
     "  vec3 outgoing = diffuseColor.rgb;\n"
-    "  if (materialKind != 0) {\n"
+    "  if (lit) {\n"
     "    vec3 normal = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);\n"
     "    vec3 viewDir = isOrthographic ? viewDirection\n"
     "                                  : normalize(cameraPosition - vWorldPosition);\n"
     "    vec3 albedo = diffuseColor.rgb;\n"
     "    vec3 f0 = vec3(0.04);\n"
     "    float rough = 1.0;\n"
-    "    if (materialKind == 2) {\n"
+    "    if (standardMaterial) {\n"
     "      albedo = diffuseColor.rgb * (1.0 - metalness);\n"
     "      f0 = mix(vec3(0.04), diffuseColor.rgb, metalness);\n"
     "      vec3 dxy = max(abs(dFdx(vNormal)), abs(dFdy(vNormal)));\n"
@@ -323,7 +338,7 @@ static const char *const standard_fragment_body =
     "      }\n"
     "      vec3 light = clamp(dot(normal, lightDir), 0.0, 1.0) * color;\n"
     "      direct += light * lambert(albedo);\n"
-    "      if (materialKind == 2) {\n"
+    "      if (standardMaterial) {\n"
     "        specular += light * specularGGX(lightDir, viewDir, normal, f0, rough);\n"
     "      }\n"
     "    }\n"
@@ -519,18 +534,23 @@ static void matrix_uniforms(MatrixUniforms *m, GLuint program) {
   m->viewport = glGetUniformLocation(program, "ziranThreeViewport");
 }
 
-/* Specialize the shared source by lighting model. For unlit draws the linker
- * can remove lighting varyings and the skinned normal transform entirely. */
+/* Keep joint texture fetches and the inverse normal transform out of rigid
+ * vertex shaders. The linker also removes unused lighting for unlit draws. */
 static void create_standard(StandardProgram *p, int kind) {
-  static const char *const lighting[LightingCount] = {
-      [LightingBasic] = "const int materialKind = 0;\n",
-      [LightingLambert] = "const int materialKind = 1;\n",
-      [LightingStandard] = "const int materialKind = 2;\n"};
-  const char *vertex[] = {standard_vertex};
-  const char *fragment[] = {standard_fragment_head, lighting[kind], color_functions,
+  int skinned = kind == SkinnedBasic || kind == SkinnedLambert;
+  int lit = kind != RigidBasic && kind != SkinnedBasic;
+  const char *vertex[] = {"#version 300 es\n", skinned ? "#define USE_SKINNING\n" : "",
+                          standard_vertex};
+  const char *fragment[] = {standard_fragment_head,
+                            lit ? "const bool lit = true;\n"
+                                : "const bool lit = false;\n",
+                            lit && !skinned ? "uniform bool standardMaterial;\n"
+                                            : "const bool standardMaterial = false;\n",
+                            kind == RigidLitSolid ? "#define SOLID_COLOR\n" : "",
+                            color_functions,
                             standard_fragment_body};
-  p->program = link(compile(GL_VERTEX_SHADER, vertex, 1),
-                    compile(GL_FRAGMENT_SHADER, fragment, 4));
+  p->program = link(compile(GL_VERTEX_SHADER, vertex, 3),
+                    compile(GL_FRAGMENT_SHADER, fragment, 6));
   GLuint program = p->program;
   matrix_uniforms(&p->matrices, program);
   p->diffuse = glGetUniformLocation(program, "diffuse");
@@ -540,7 +560,7 @@ static void create_standard(StandardProgram *p, int kind) {
   p->metalness = glGetUniformLocation(program, "metalness");
   p->alpha_test = glGetUniformLocation(program, "alphaTest");
   p->model_alpha = glGetUniformLocation(program, "modelAlpha");
-  p->skin_enabled = glGetUniformLocation(program, "skinEnabled");
+  p->standard_material = glGetUniformLocation(program, "standardMaterial");
   p->skin_palette = glGetUniformLocation(program, "skinPalette");
   p->point_size = glGetUniformLocation(program, "pointSize");
   p->point_scale = glGetUniformLocation(program, "pointScale");
@@ -900,20 +920,19 @@ static ModelMaterial model_material(const Scene3dMaterial *material) {
 
 static void use_skin_palette(ThreeRenderer *r, const ModelMaterial *model) {
   glActiveTexture(GL_TEXTURE1);
-  if (!r->palette) {
+  int fresh = !r->palette;
+  if (fresh) {
     glGenTextures(1, &r->palette);
-    glBindTexture(GL_TEXTURE_2D, r->palette);
+  }
+  glBindTexture(GL_TEXTURE_2D, r->palette);
+  if (fresh) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, 1, 0, GL_RGBA, GL_FLOAT, identity);
-  } else {
-    glBindTexture(GL_TEXTURE_2D, r->palette);
   }
-  if (model->palette && (model->palette->resource != r->palette_resource ||
-                         model->revision != r->palette_revision)) {
+  if (fresh || model->palette->resource != r->palette_resource ||
+      model->revision != r->palette_revision) {
     size_t size;
     const unsigned char *data =
         model_buffer(model->palette, THREE_MODEL_PALETTE, &size);
@@ -1160,13 +1179,20 @@ static void set_standard_scene(const ThreeRenderer *r, const Scene3d *scene,
 static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d,
                           const ModelMaterial *model, const float world[16]) {
   const Scene3dMaterial *m = d->material;
-  int kind = LightingBasic;
-  if (model->color) {
-    kind = model->unlit ? LightingBasic : LightingLambert;
-  } else if (m->kind == Scene3dMaterialLambert) {
-    kind = LightingLambert;
-  } else if (m->kind == Scene3dMaterialStandard) {
-    kind = LightingStandard;
+  const AppImage *map_image = model->color ? model->map : m->has_map ? &m->map : NULL;
+  float alpha_test = model->alpha == 2 ? model->alpha_cutoff : m->alpha_test;
+  float dash_period = m->dash_size + m->gap_size;
+  int lit = model->color ? !model->unlit
+                         : m->kind == Scene3dMaterialLambert ||
+                               m->kind == Scene3dMaterialStandard;
+  int kind;
+  if (model->palette) {
+    kind = lit ? SkinnedLambert : SkinnedBasic;
+  } else if (!lit) {
+    kind = RigidBasic;
+  } else {
+    /* Only omit the sampler and discard paths when neither can run. */
+    kind = !map_image && alpha_test <= 0 && dash_period <= 0 ? RigidLitSolid : RigidLit;
   }
   StandardProgram *p = &r->standard[kind];
   if (!p->program) {
@@ -1192,7 +1218,10 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform3fv(p->emissive, 1, emissive);
   glUniform1f(p->roughness, m->roughness);
   glUniform1f(p->metalness, m->metalness);
-  glUniform1f(p->alpha_test, model->alpha == 2 ? model->alpha_cutoff : m->alpha_test);
+  glUniform1f(p->alpha_test, alpha_test);
+  if (lit && !model->palette) {
+    glUniform1i(p->standard_material, m->kind == Scene3dMaterialStandard);
+  }
   glUniform1i(p->model_alpha, model->alpha);
   glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
   glUniform1i(p->tone_mapped, m->tone_mapped && scene->tone_mapping);
@@ -1204,14 +1233,14 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform1f(p->point_size, attenuate ? m->size : m->size * sampling);
   glUniform1f(p->point_scale, attenuate ? r->viewport[3] * .5f : 0);
   glUniform1i(p->point_map, d->primitive == Scene3dPointList);
-  glUniform3f(p->dash, m->dash_scale, m->dash_size, m->dash_size + m->gap_size);
+  glUniform3f(p->dash, m->dash_scale, m->dash_size, dash_period);
 
   glUniform1i(p->use_fog, m->fog && scene->has_fog);
 
-  use_skin_palette(r, model);
-  glUniform1i(p->skin_enabled, model->palette != NULL);
+  if (model->palette) {
+    use_skin_palette(r, model);
+  }
   glActiveTexture(GL_TEXTURE0);
-  const AppImage *map_image = model->color ? model->map : m->has_map ? &m->map : NULL;
   GLuint map = map_image ? texture(r, map_image, scene->output_srgb) : 0;
   if (model->map && !map) {
     fail("cannot decode glTF base texture");
@@ -1349,10 +1378,6 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
   }
 
   glBindVertexArray(g->array);
-  if (!model.vertices && (model.color || (m->kind != Scene3dMaterialShader &&
-                                          m->kind != Scene3dMaterialRawShader))) {
-    glVertexAttribI4ui(AttributeSkinJoints, 0, 0, 0, 0);
-  }
   if (!g->has_normal) {
     glVertexAttrib3f(AttributeNormal, 0, 0, 1);
   }
@@ -1376,7 +1401,7 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
 
 void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   r->frame++;
-  for (int i = 0; i < LightingCount; i++) {
+  for (int i = 0; i < StandardProgramCount; i++) {
     r->standard[i].scene_ready = 0;
   }
   glGetIntegerv(GL_VIEWPORT, r->viewport);
@@ -1455,7 +1480,7 @@ void three_renderer_destroy(ThreeRenderer *r) {
     p->last_used = 0;
   }
   prune(r);
-  for (int i = 0; i < LightingCount; i++) {
+  for (int i = 0; i < StandardProgramCount; i++) {
     if (r->standard[i].program) {
       glDeleteProgram(r->standard[i].program);
     }

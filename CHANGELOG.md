@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reduce first-use shader compilation for mixed Three scenes. Rigid Lambert
+  and standard materials share lighting code, and only skinned meshes compile
+  joint transforms. Solid lit meshes skip unused sampling and discard paths.
+
 - Specialize the shared GLES and WebGL shaders for unlit, Lambert and standard
   materials. Apply ambient light outside the fragment light loop and skip
   unused joint lookups when skinning animated meshes.
