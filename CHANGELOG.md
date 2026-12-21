@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin `ui b7a9c34d`, `math 4039659b`.
+
 - Cache embedded glTF image handles in a runtime-owned array indexed by
   validated resource IDs, without runtime Lua table helpers.
 - Draw Android 3D views in the GPU presenter's GLES 3 context from shared,
