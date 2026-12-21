@@ -120,14 +120,20 @@ static void register_model(ZxRuntime *r, ThreeModel *model, ZxValue images,
    * Arrays and strings have no resource identity, and poses are per instance. */
   const ZxGltfModel *asset = model->asset;
   if (asset->image_count) {
-    ZxValue first =
-        resource.type == ZX_NUMBER ? zx_table_get(images, resource) : zx_void();
+    ZxValue first = resource.type == ZX_NUMBER && resource.number < images.heap->length
+                        ? images.heap->items[(size_t)resource.number]
+                        : zx_void();
     if (first.type == ZX_NUMBER) {
       model->image_first = (int)first.number;
     } else {
       model->image_first = reserve_handles((size_t)asset->image_count);
       if (resource.type == ZX_NUMBER) {
-        zx_table_set(r, images, resource, zx_number(model->image_first));
+        size_t index = (size_t)resource.number;
+        zx_reserve_values(r, images.heap, index + 1);
+        while (images.heap->length <= index) {
+          images.heap->items[images.heap->length++] = zx_void();
+        }
+        images.heap->items[index] = zx_number(model->image_first);
       }
     }
   }

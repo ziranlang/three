@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Cache embedded glTF image handles in a runtime-owned array indexed by
+  validated resource IDs, without runtime Lua table helpers.
 - Draw Android 3D views in the GPU presenter's GLES 3 context from shared,
   refcounted frame snapshots, with no offscreen context or pixel readback.
 
