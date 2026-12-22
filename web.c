@@ -327,11 +327,7 @@ static void build(WebThree *web, ZxValue value, int parent, int depth) {
     zx_error("Three children must be three elements inside threeCanvas");
   }
   if (parent >= 0) {
-    Node *owner = &bundle->node[parent];
-    if (owner->nkids >= BUNDLE_MAX_KIDS) {
-      zx_error("too many child elements");
-    }
-    owner->kids[owner->nkids++] = at;
+    bundle->node[parent].nkids++;
   }
   build(web, get(web, value, "children"), at, depth + 1);
 }
@@ -349,6 +345,7 @@ static UI_NATIVE(update) {
   clear_nodes(web);
   web->generation++;
   build(web, args[1], -1, 0);
+  bundle_link_children(web->bundle);
   if (!web->bundle->nnode) {
     zx_error("Three canvas is missing");
   }
