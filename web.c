@@ -9,6 +9,8 @@
 #include "model.h"
 #include "png.h"
 #include "zx/events.h"
+#include "platform/web/ui.h"
+#include <emscripten.h>
 #include <emscripten/html5.h>
 #include <math.h>
 #include <stdarg.h>
@@ -328,10 +330,7 @@ static void build(WebThree *web, ZxValue value, int parent, int depth) {
   }
   if (parent >= 0) {
     Node *owner = &bundle->node[parent];
-    if (owner->nkids >= BUNDLE_MAX_KIDS) {
-      zx_error("too many child elements");
-    }
-    owner->kids[owner->nkids++] = at;
+    owner->nkids++;
   }
   build(web, get(web, value, "children"), at, depth + 1);
 }
@@ -349,6 +348,7 @@ static UI_NATIVE(update) {
   clear_nodes(web);
   web->generation++;
   build(web, args[1], -1, 0);
+  bundle_link_children(web->bundle);
   if (!web->bundle->nnode) {
     zx_error("Three canvas is missing");
   }
@@ -627,15 +627,158 @@ void zx_three_web_register(ZxRuntime *r, void *host) {
 static GpuThreeCache *frames;
 static ThreeSurface *presented;
 
+/* The browser decodes every format but PNG, and only later. Until all pictures
+ * of a scene are there, its canvas keeps the frame it showed before. */
+enum { PictureDecoding, PictureReady, PictureFailed };
+
+typedef struct {
+  const unsigned char *bytes;
+  size_t length;
+  int resource, token, state, width, height;
+  unsigned used;
+  unsigned char *rgba;
+} Picture;
+
+static struct {
+  Picture *items;
+  size_t count, capacity, decoding;
+  int token, missing;
+} pictures;
+
+/* The frame each canvas shows, by the canvas's place in the window. */
+static struct {
+  GpuThreeFrame **items;
+  size_t count, capacity, next;
+} shown;
+
+/* Counts the window's frames, to find what the latest one did not use. */
+static unsigned captures;
+
+EM_JS_DEPS(three_picture_decode, "$UTF8ToString");
+/* clang-format off */
+EM_JS(void, three_picture_decode, (int token, const void *bytes, size_t length, const char *mime), {
+  const done = (pixels, width, height) => {
+    const out = pixels ? _zx_three_picture_buffer(pixels.length) : 0;
+    if (out) {
+      HEAPU8.set(pixels, out);
+    }
+    _zx_three_picture_ready(token, out, width, height);
+  };
+  const source = new Blob([HEAPU8.slice(bytes, bytes + length)], { type: UTF8ToString(mime) });
+  createImageBitmap(source, { premultiplyAlpha: "none", colorSpaceConversion: "none" })
+    .then((bitmap) => {
+      const width = bitmap.width;
+      const height = bitmap.height;
+      if (width > 16384 || height > 16384 || width * height > 16777216) {
+        bitmap.close();
+        return done(null, 0, 0);
+      }
+      const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      done(context.getImageData(0, 0, width, height).data, width, height);
+    })
+    .catch(() => done(null, 0, 0));
+});
+/* clang-format on */
+
+EMSCRIPTEN_KEEPALIVE unsigned char *zx_three_picture_buffer(size_t bytes) {
+  return malloc(bytes);
+}
+
+EMSCRIPTEN_KEEPALIVE void zx_three_picture_ready(int token, unsigned char *rgba,
+                                                 int width, int height) {
+  for (size_t i = 0; i < pictures.count; i++) {
+    Picture *p = &pictures.items[i];
+    if (p->token == token && p->state == PictureDecoding) {
+      p->state = rgba ? PictureReady : PictureFailed;
+      p->rgba = rgba;
+      p->width = width;
+      p->height = height;
+      if (!--pictures.decoding) {
+        web_images_changed();
+      }
+      return;
+    }
+  }
+  free(rgba);
+}
+
+static Picture *picture(const AppImage *image) {
+  for (size_t i = 0; i < pictures.count; i++) {
+    Picture *p = &pictures.items[i];
+    if (p->resource == image->resource && p->bytes == image->bytes &&
+        p->length == image->length) {
+      p->used = captures;
+      return p;
+    }
+  }
+  if (pictures.count == pictures.capacity) {
+    size_t capacity = pictures.capacity ? pictures.capacity * 2 : 16;
+    Picture *grown = realloc(pictures.items, capacity * sizeof *grown);
+    if (!grown) {
+      zx_error("cannot allocate Three textures");
+    }
+    pictures.items = grown;
+    pictures.capacity = capacity;
+  }
+  Picture *p = &pictures.items[pictures.count++];
+  *p = (Picture){.bytes = image->bytes,
+                 .length = image->length,
+                 .resource = image->resource,
+                 .token = ++pictures.token,
+                 .used = captures};
+  pictures.decoding++;
+  three_picture_decode(p->token, p->bytes, p->length, image->mime);
+  return p;
+}
+
+/* A loader hears of a damaged picture. A packaged one is reported here, and its
+ * material is drawn without it. */
+static unsigned char *damaged(const AppImage *image, int *width, int *height) {
+  if (image->load) {
+    return NULL;
+  }
+  fprintf(stderr, "three: cannot decode texture %d (%s, %zu bytes)\n", image->resource,
+          image->mime, image->length);
+  unsigned char *white = malloc(4);
+  if (white) {
+    memset(white, 255, 4);
+    *width = *height = 1;
+  }
+  return white;
+}
+
+static int browser_picture(const AppImage *image) {
+  return strcmp(image->mime, "image/png") && strcmp(image->mime, "image/x-ziran-rgba");
+}
+
 static unsigned char *frame_pixels(const AppImage *image, int *width, int *height) {
   if (!image->mime || !image->bytes) {
     return NULL;
   }
   if (!strcmp(image->mime, "image/png")) {
-    return three_png_pixels(image, width, height);
+    unsigned char *rgba = three_png_pixels(image, width, height);
+    return rgba ? rgba : damaged(image, width, height);
   }
-  if (strcmp(image->mime, "image/x-ziran-rgba") || image->length < 8) {
-    zx_error("three: web textures must be PNG or raw RGBA, not %s", image->mime);
+  if (browser_picture(image)) {
+    Picture *p = picture(image);
+    if (p->state == PictureDecoding) {
+      pictures.missing = 1;
+      *width = -1;
+      return NULL;
+    }
+    if (p->state == PictureFailed) {
+      return damaged(image, width, height);
+    }
+    unsigned char *rgba = p->rgba;
+    *width = p->width;
+    *height = p->height;
+    *p = pictures.items[--pictures.count];
+    return rgba;
+  }
+  if (image->length < 8) {
+    return NULL;
   }
   const unsigned char *b = image->bytes;
   unsigned w = b[0] | b[1] << 8 | b[2] << 16 | (unsigned)b[3] << 24;
@@ -653,11 +796,69 @@ static unsigned char *frame_pixels(const AppImage *image, int *width, int *heigh
   return rgba;
 }
 
+static GpuThreeFrame **next_canvas(void) {
+  if (shown.next == shown.capacity) {
+    size_t capacity = shown.capacity ? shown.capacity * 2 : 8;
+    GpuThreeFrame **grown = realloc(shown.items, capacity * sizeof *grown);
+    if (!grown) {
+      zx_error("cannot allocate Three canvases");
+    }
+    shown.items = grown;
+    shown.capacity = capacity;
+  }
+  if (shown.next == shown.count) {
+    shown.items[shown.count++] = NULL;
+  }
+  return &shown.items[shown.next++];
+}
+
 void *web_scene3d_capture(const AppImage *image) {
   if (!frames && !(frames = gpu_three_cache_create(frame_pixels))) {
     return NULL;
   }
-  return gpu_three_frame(frames, image->scene3d);
+  GpuThreeFrame **earlier = next_canvas();
+  const Scene3d *scene = image->scene3d;
+  pictures.missing = 0;
+  GpuThreeFrame *frame = gpu_three_frame(frames, scene);
+  if (frame) {
+    gpu_three_frame_release(*earlier);
+    *earlier = gpu_three_frame_retain(frame);
+    return frame;
+  }
+  if (!pictures.missing) {
+    return NULL;
+  }
+  const Scene3d *old = gpu_three_frame_scene(*earlier);
+  if (old && old->width == scene->width && old->height == scene->height) {
+    frame = gpu_three_frame_retain(*earlier);
+  } else {
+    Scene3d empty = *scene;
+    empty.draws = NULL;
+    empty.lights = NULL;
+    empty.draw_count = empty.light_count = 0;
+    empty.has_background = 0;
+    frame = gpu_three_frame(frames, &empty);
+  }
+  return frame;
+}
+
+/* The window's frame is complete: free what it did not use. */
+void web_scene3d_captured(void) {
+  size_t kept = 0;
+  for (size_t i = 0; i < pictures.count; i++) {
+    Picture *p = &pictures.items[i];
+    if (p->state == PictureDecoding || p->used == captures) {
+      pictures.items[kept++] = *p;
+    } else {
+      free(p->rgba);
+    }
+  }
+  pictures.count = kept;
+  while (shown.count > shown.next) {
+    gpu_three_frame_release(shown.items[--shown.count]);
+  }
+  shown.next = 0;
+  captures++;
 }
 
 void web_scene3d_release(void *frame) {
@@ -678,6 +879,15 @@ int web_scene3d_draw(void *user, void *frame, unsigned framebuffer, int width,
 void web_scene3d_close(void) {
   three_surface_destroy(presented);
   presented = NULL;
+  for (size_t i = 0; i < shown.count; i++) {
+    gpu_three_frame_release(shown.items[i]);
+  }
+  free(shown.items);
+  memset(&shown, 0, sizeof shown);
   gpu_three_cache_destroy(frames);
   frames = NULL;
+  for (size_t i = 0; i < pictures.count; i++) {
+    free(pictures.items[i].rgba);
+  }
+  pictures.count = pictures.decoding = 0;
 }
