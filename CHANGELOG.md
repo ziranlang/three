@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Require `new` for the constructors in TypeScript, as three.js does.
-
+- Show WebP, AVIF and JPEG textures in the browser, and keep the last frame until they are decoded.
 - Pin `ui b7a9c34d`, `math 4039659b`.
 
 - Cache embedded glTF image handles in a runtime-owned array indexed by
