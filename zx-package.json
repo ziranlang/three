@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "ziran/gltf": "f84b1d514ddf5ecf47f3693112fdcb7d11b32cb3",
-    "ziran/ui": "0c85b9ef5bcabc0d6b4b7d8d098b01b256edc822",
+    "ziran/ui": "7e36d173f47f40421004f6ee804a69e191b21b88",
     "ziran/math": "bb31c0e8c218284d3176a470028165bd48bd1cf7"
   },
   "hosts": {
@@ -33,5 +33,8 @@
     ],
     "native": "native.json"
   },
-  "assets": ["LICENSE", "THREE-LICENSE"]
+  "assets": [
+    "LICENSE",
+    "THREE-LICENSE"
+  ]
 }
