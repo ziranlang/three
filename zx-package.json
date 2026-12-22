@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "ziran/gltf": "f84b1d514ddf5ecf47f3693112fdcb7d11b32cb3",
-    "ziran/ui": "e798d1605155dee7930c630f219bebc2b9c60f84",
+    "ziran/ui": "050c3485ad0943bd7550c059769c6ee0b693c48b",
     "ziran/math": "095a106eb26374bc05d6890c568d4f57707eee48"
   },
   "hosts": {
