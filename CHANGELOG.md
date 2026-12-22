@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require `new` for the constructors in TypeScript, as three.js does.
+
 - Pin `ui b7a9c34d`, `math 4039659b`.
 
 - Cache embedded glTF image handles in a runtime-owned array indexed by

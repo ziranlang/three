@@ -29,10 +29,7 @@ export interface Vector3 {
 
 export const Vector3 = function (...args: any[]) {
   return three_vector3(args[0], args[1], args[2]);
-} as unknown as {
-  new (x?: number, y?: number, z?: number): Vector3;
-  (x?: number, y?: number, z?: number): Vector3;
-};
+} as unknown as { new (x?: number, y?: number, z?: number): Vector3 };
 import type { Element, ImageHandle, Resource } from "ziran";
 import {
   three_group,
@@ -82,78 +79,46 @@ export interface MaterialParameters {
   side?: number;
 }
 
-export const Group = three_group as unknown as { new (): Object3D; (): Object3D };
-export const Scene = three_scene as unknown as { new (): Object3D; (): Object3D };
+export const Group = three_group as unknown as { new (): Object3D };
+export const Scene = three_scene as unknown as { new (): Object3D };
 export const Mesh = three_mesh as unknown as {
   new (
-    geometry: Element | BufferGeometry | RadialGeometry,
-    material: Element | ShaderMaterial
-  ): Object3D;
-  (
     geometry: Element | BufferGeometry | RadialGeometry,
     material: Element | ShaderMaterial
   ): Object3D;
 };
 export const MeshBasicMaterial = function (...args: any[]) {
   return three_basic(args[0]);
-} as unknown as {
-  new (options?: MaterialParameters): Element;
-  (options?: MaterialParameters): Element;
-};
+} as unknown as { new (options?: MaterialParameters): Element };
 export const MeshStandardMaterial = function (...args: any[]) {
   return three_standard(args[0]);
-} as unknown as {
-  new (options?: MaterialParameters): Element;
-  (options?: MaterialParameters): Element;
-};
+} as unknown as { new (options?: MaterialParameters): Element };
 export const MeshLambertMaterial = function (...args: any[]) {
   return three_lambert(args[0]);
-} as unknown as {
-  new (options?: MaterialParameters): Element;
-  (options?: MaterialParameters): Element;
-};
+} as unknown as { new (options?: MaterialParameters): Element };
 export const PlaneGeometry = function (...args: any[]) {
   return three_plane(args[0], args[1]);
-} as unknown as {
-  new (width?: number, height?: number): Element;
-  (width?: number, height?: number): Element;
-};
+} as unknown as { new (width?: number, height?: number): Element };
 export const BoxGeometry = function (...args: any[]) {
   return three_box(args[0], args[1], args[2]);
-} as unknown as {
-  new (width?: number, height?: number, depth?: number): Element;
-  (width?: number, height?: number, depth?: number): Element;
-};
+} as unknown as { new (width?: number, height?: number, depth?: number): Element };
 export const SphereGeometry = function (...args: any[]) {
   return three_sphere(args[0], args[1], args[2]);
 } as unknown as {
   new (radius?: number, widthSegments?: number, heightSegments?: number): Element;
-  (radius?: number, widthSegments?: number, heightSegments?: number): Element;
 };
 export const CircleGeometry = function (...args: any[]) {
   return three_circle(args[0], args[1]);
-} as unknown as {
-  new (radius?: number, segments?: number): Element;
-  (radius?: number, segments?: number): Element;
-};
+} as unknown as { new (radius?: number, segments?: number): Element };
 export const DirectionalLight = function (...args: any[]) {
   return three_directional(args[0], args[1]);
-} as unknown as {
-  new (color?: string, intensity?: number): Object3D;
-  (color?: string, intensity?: number): Object3D;
-};
+} as unknown as { new (color?: string, intensity?: number): Object3D };
 export const AmbientLight = function (...args: any[]) {
   return three_ambient(args[0], args[1]);
-} as unknown as {
-  new (color?: string, intensity?: number): Object3D;
-  (color?: string, intensity?: number): Object3D;
-};
+} as unknown as { new (color?: string, intensity?: number): Object3D };
 export const HemisphereLight = function (...args: any[]) {
   return three_hemisphere(args[0], args[1], args[2]);
-} as unknown as {
-  new (sky?: string, ground?: string, intensity?: number): Object3D;
-  (sky?: string, ground?: string, intensity?: number): Object3D;
-};
+} as unknown as { new (sky?: string, ground?: string, intensity?: number): Object3D };
 import {
   three_vector2,
   three_shape,
@@ -212,25 +177,16 @@ export interface ExtrudeOptions {
 
 export const Vector2 = function (...args: any[]) {
   return three_vector2(args[0], args[1]);
-} as unknown as {
-  new (x?: number, y?: number): Vector2;
-  (x?: number, y?: number): Vector2;
-};
+} as unknown as { new (x?: number, y?: number): Vector2 };
 export const Shape = function (...args: any[]) {
   return three_shape(args[0]);
-} as unknown as { new (points?: Vector2[]): Shape; (points?: Vector2[]): Shape };
+} as unknown as { new (points?: Vector2[]): Shape };
 export const ShapeGeometry = function (...args: any[]) {
   return three_shape_geometry(args[0], args[1]);
-} as unknown as {
-  new (shape: Shape, curveSegments?: number): Element;
-  (shape: Shape, curveSegments?: number): Element;
-};
+} as unknown as { new (shape: Shape, curveSegments?: number): Element };
 export const ExtrudeGeometry = function (...args: any[]) {
   return three_extrude(args[0], args[1]);
-} as unknown as {
-  new (shape: Shape, options?: ExtrudeOptions): Element;
-  (shape: Shape, options?: ExtrudeOptions): Element;
-};
+} as unknown as { new (shape: Shape, options?: ExtrudeOptions): Element };
 
 import { three_constants } from "./constants.c";
 
@@ -618,14 +574,6 @@ export const GLBufferAttribute = function (...args: any[]) {
     count: number,
     normalized?: boolean
   ): GLBufferAttribute;
-  (
-    buffer: unknown,
-    type: number,
-    itemSize: number,
-    elementSize: number,
-    count: number,
-    normalized?: boolean
-  ): GLBufferAttribute;
 };
 
 export interface BufferGeometry {
@@ -649,10 +597,10 @@ export interface InstancedBufferGeometry extends BufferGeometry {
 
 export const BufferGeometry = function () {
   return three_buffer_geometry(false);
-} as unknown as { new (): BufferGeometry; (): BufferGeometry };
+} as unknown as { new (): BufferGeometry };
 export const InstancedBufferGeometry = function () {
   return three_buffer_geometry(true);
-} as unknown as { new (): InstancedBufferGeometry; (): InstancedBufferGeometry };
+} as unknown as { new (): InstancedBufferGeometry };
 
 import { three_core } from "./core.c";
 import { three_scene_items } from "./objects.c";
