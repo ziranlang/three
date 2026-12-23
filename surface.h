@@ -19,7 +19,10 @@ void three_surface_draw_into(ThreeSurface *surface, const Scene3d *scene,
 void three_surface_draw_frame(ThreeSurface *surface, const Scene3d *scene,
                               uint64_t serial, unsigned framebuffer, int width,
                               int height);
-/* For a frame whose textures went with the graphics context. */
+/* A frame that isn't ready would upload its textures at once: step until it is. */
+int three_surface_ready(ThreeSurface *surface, const Scene3d *scene);
+int three_surface_step(ThreeSurface *surface);
+/* For a frame whose textures aren't there. */
 void three_surface_empty(unsigned framebuffer);
 /* Premultiplied RGBA, bottom row first; valid until the next read or destroy.
  */

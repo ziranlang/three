@@ -30,6 +30,12 @@ ThreeRenderer *three_renderer_create(ThreeImageDecoder decode);
 /* Draws into the bound framebuffer; the caller sets the viewport. */
 void three_renderer_draw(ThreeRenderer *, const Scene3d *);
 
+/* Whether every texture of the scene is complete. Those that lack parts get them from
+ * three_renderer_step, or all at once when the scene is drawn. */
+int three_renderer_ready(ThreeRenderer *, const Scene3d *);
+/* Uploads a small part of one texture. Answers 0 once there was none left. */
+int three_renderer_step(ThreeRenderer *);
+
 void three_renderer_pictures(ThreeRenderer *, ThreePictures);
 
 /* Nothing in 3D is shown now: frees the geometry and the textures nobody wants. */

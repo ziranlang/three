@@ -365,10 +365,20 @@ int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width
                            (ThreePictures){.wanted = gpu_three_picture_wanted,
                                            .gone = gpu_three_picture_gone});
   }
-  three_surface_draw_frame(three.surface, gpu_three_frame_scene(frame),
-                           gpu_three_frame_serial(frame), framebuffer, width, height);
+  if (three_surface_ready(three.surface, gpu_three_frame_scene(frame))) {
+    three_surface_draw_frame(three.surface, gpu_three_frame_scene(frame),
+                             gpu_three_frame_serial(frame), framebuffer, width, height);
+  } else {
+    /* Large textures would hold up the whole page. The scene follows. */
+    three_surface_empty(framebuffer);
+    android_gpu_unfinished();
+  }
   trace_end();
   return 1;
+}
+
+int android_scene3d_gpu_step(void) {
+  return three_surface_step(three.surface);
 }
 
 void android_scene3d_gpu_trim(void) {

@@ -10,6 +10,7 @@
 
 #define MAX_LIGHTS 16
 #define CACHE_FRAMES 120
+#define STRIP_BYTES (512 * 1024)
 
 enum {
   AttributePosition,
@@ -37,6 +38,8 @@ typedef struct Texture {
   const void *picture; /* held until nobody else wants it */
   int resource, srgb;
   GLuint name;
+  unsigned char *pixels; /* until the texture is complete */
+  int width, height, rows;
   unsigned last_used;
   struct Texture *next;
 } Texture;
@@ -828,17 +831,18 @@ static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *
   return b;
 }
 
-static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
+/* The texture of a picture, which may lack parts yet, or NULL without a picture. */
+static Texture *begin_texture(ThreeRenderer *r, const AppImage *source, int srgb) {
   AppImage image = *source;
   if (!app_load_image(&image)) {
-    return 0;
+    return NULL;
   }
   int dynamic = image.resource < 0;
   for (Texture *t = r->textures; t; t = t->next) {
     if (t->srgb == srgb &&
         (dynamic ? t->resource == image.resource : t->bytes == image.bytes)) {
       t->last_used = r->frame;
-      return t->name;
+      return t;
     }
   }
 
@@ -847,26 +851,10 @@ static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
   app_image_result(&image, rgba != NULL);
   if (!rgba) {
     if (dynamic) {
-      return 0;
+      return NULL;
     }
     fail("cannot decode a texture image");
   }
-
-  size_t row = (size_t)width * 4;
-  unsigned char *line = malloc(row);
-  if (!line) {
-    fail("out of memory");
-  }
-  /* GL counts rows from the bottom. In place: a figure's texture can take 16 MB. */
-  for (int y = 0; y < height / 2; y++) {
-    unsigned char *top = rgba + (size_t)y * row;
-    unsigned char *bottom = rgba + (size_t)(height - 1 - y) * row;
-    memcpy(line, top, row);
-    memcpy(top, bottom, row);
-    memcpy(bottom, line, row);
-  }
-  free(line);
-
   Texture *t = calloc(1, sizeof *t);
   if (!t) {
     fail("out of memory");
@@ -875,22 +863,67 @@ static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
   t->resource = image.resource;
   t->srgb = srgb;
   t->picture = dynamic && r->pictures.gone ? image.bytes : NULL;
-  glGenTextures(1, &t->name);
-  glBindTexture(GL_TEXTURE_2D, t->name);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, width, height, 0,
-               GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-  free(rgba);
-  glGenerateMipmap(GL_TEXTURE_2D);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
+  t->pixels = rgba;
+  t->width = width;
+  t->height = height;
   t->last_used = r->frame;
   t->next = r->textures;
   r->textures = t;
-  return t->name;
+  return t;
+}
+
+/* Turns rows FROM to END over in place. GL counts them from the bottom. */
+static void turn_over(unsigned char *rgba, size_t row, int from, int end) {
+  unsigned char line[1024];
+  for (int y = from, other = end - 1; y < other; y++, other--) {
+    unsigned char *top = rgba + (size_t)y * row, *bottom = rgba + (size_t)other * row;
+    for (size_t x = 0; x < row; x += sizeof line) {
+      size_t part = row - x < sizeof line ? row - x : sizeof line;
+      memcpy(line, top + x, part);
+      memcpy(top + x, bottom + x, part);
+      memcpy(bottom + x, line, part);
+    }
+  }
+}
+
+/* Uploads one strip of rows, or makes the smaller sizes once all rows are there. */
+static void step_texture(Texture *t) {
+  size_t row = (size_t)t->width * 4;
+  if (!t->name) {
+    glGenTextures(1, &t->name);
+    glBindTexture(GL_TEXTURE_2D, t->name);
+    glTexImage2D(GL_TEXTURE_2D, 0, t->srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, t->width,
+                 t->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  }
+  glBindTexture(GL_TEXTURE_2D, t->name);
+  if (t->rows == t->height) {
+    glGenerateMipmap(GL_TEXTURE_2D);
+    free(t->pixels);
+    t->pixels = NULL;
+    return;
+  }
+  int count = row < STRIP_BYTES ? (int)(STRIP_BYTES / row) : 1;
+  if (count > t->height - t->rows) {
+    count = t->height - t->rows;
+  }
+  int end = t->height - t->rows;
+  turn_over(t->pixels, row, end - count, end);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, t->rows, t->width, count, GL_RGBA,
+                  GL_UNSIGNED_BYTE, t->pixels + (size_t)(end - count) * row);
+  t->rows += count;
+}
+
+static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
+  Texture *t = begin_texture(r, source, srgb);
+  while (t && t->pixels) {
+    step_texture(t);
+  }
+  return t ? t->name : 0;
 }
 
 static ModelMaterial model_material(const Scene3dMaterial *material) {
@@ -988,6 +1021,7 @@ static void prune(ThreeRenderer *r, int closing) {
         r->pictures.gone(t->picture);
       }
       glDeleteTextures(1, &t->name);
+      free(t->pixels);
       free(t);
     } else {
       at = &t->next;
@@ -1498,6 +1532,40 @@ void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
   prune(r, 0);
+}
+
+static int texture_ready(ThreeRenderer *r, const AppImage *image, int srgb) {
+  Texture *t = begin_texture(r, image, srgb);
+  return !t || !t->pixels;
+}
+
+int three_renderer_ready(ThreeRenderer *r, const Scene3d *scene) {
+  int ready = 1;
+  for (size_t i = 0; i < scene->draw_count; i++) {
+    const Scene3dMaterial *m = scene->draws[i].material;
+    ModelMaterial model = model_material(m);
+    const AppImage *map = model.color ? model.map : m->has_map ? &m->map : NULL;
+    if (model.color ||
+        (m->kind != Scene3dMaterialShader && m->kind != Scene3dMaterialRawShader)) {
+      ready &= !map || texture_ready(r, map, scene->output_srgb);
+      continue;
+    }
+    for (size_t j = 0; j < m->uniform_count; j++) {
+      const Scene3dUniform *u = &m->uniforms[j];
+      ready &= u->type != Scene3dUniformTexture || texture_ready(r, &u->image, 0);
+    }
+  }
+  return ready;
+}
+
+int three_renderer_step(ThreeRenderer *r) {
+  for (Texture *t = r->textures; t; t = t->next) {
+    if (t->pixels) {
+      step_texture(t);
+      return 1;
+    }
+  }
+  return 0;
 }
 
 void three_renderer_pictures(ThreeRenderer *r, ThreePictures pictures) {

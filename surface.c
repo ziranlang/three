@@ -232,6 +232,14 @@ void three_surface_draw_frame(ThreeSurface *surface, const Scene3d *scene,
   }
 }
 
+int three_surface_ready(ThreeSurface *surface, const Scene3d *scene) {
+  return three_renderer_ready(surface->renderer, scene);
+}
+
+int three_surface_step(ThreeSurface *surface) {
+  return surface && three_renderer_step(surface->renderer);
+}
+
 void three_surface_empty(unsigned framebuffer) {
   glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
   glClearColor(0, 0, 0, 0);

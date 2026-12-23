@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On Android the textures of a 3D scene are uploaded in small parts between pictures, so opening a page with figures no longer stalls. The scene shows once it is complete.
 - A texture is held once, on the graphics side, and an app keeps little of a 3D page that was left.
 - `modelReady` reads a model beside the program; several models of one file read it once.
 - A 3D scene that stands still is drawn once, so a page with figures scrolls smoother.
