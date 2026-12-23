@@ -1,6 +1,7 @@
 #ifndef ZIRAN_THREE_SURFACE_H
 #define ZIRAN_THREE_SURFACE_H
 #include "renderer.h"
+#include <stdint.h>
 
 typedef struct ThreeSurface ThreeSurface;
 /* A current GLES 3/WebGL 2 context is required for every call. */
@@ -9,6 +10,12 @@ void three_surface_destroy(ThreeSurface *surface);
 void three_surface_draw(ThreeSurface *surface, const Scene3d *scene);
 void three_surface_draw_into(ThreeSurface *surface, const Scene3d *scene,
                              unsigned framebuffer, int width, int height);
+/* The same for a frame with a SERIAL that no other scene ever has. A frame that is
+ * drawn again, such as a still figure on a page that scrolls, comes from its last
+ * picture. */
+void three_surface_draw_frame(ThreeSurface *surface, const Scene3d *scene,
+                              uint64_t serial, unsigned framebuffer, int width,
+                              int height);
 /* Premultiplied RGBA, bottom row first; valid until the next read or destroy.
  */
 const unsigned char *three_surface_pixels(ThreeSurface *surface);

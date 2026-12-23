@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A 3D scene that stands still is drawn once, so a page with figures scrolls smoother.
 - Require `new` for the constructors in TypeScript, as three.js does.
 - Decode large PNG textures on Android beside the program, so a page with a 3D scene opens at once and the scene follows. Decoded textures of scenes out of view go when memory is low.
 - Show WebP, AVIF and JPEG textures in the browser, and keep the last frame until they are decoded.

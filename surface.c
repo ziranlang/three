@@ -6,6 +6,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/* A frame drawn lately, with its picture from the second time on. */
+typedef struct {
+  uint64_t serial, used;
+  int width, height;
+  GLuint framebuffer, color;
+} Still;
+
+enum { STILLS = 8, STILL_PIXELS = 1 << 20 };
+
 struct ThreeSurface {
   ThreeRenderer *renderer;
   GLuint sample_framebuffer, resolve_framebuffer;
@@ -13,6 +22,8 @@ struct ThreeSurface {
   int width, height;
   unsigned char *pixels;
   size_t pixel_capacity;
+  Still stills[STILLS];
+  uint64_t draws;
 };
 
 static void fail(const char *message) {
@@ -77,9 +88,20 @@ static void resize_framebuffers(ThreeSurface *surface, int width, int height) {
   surface->height = height;
 }
 
+static void still_free(Still *still) {
+  if (still->framebuffer) {
+    glDeleteFramebuffers(1, &still->framebuffer);
+    glDeleteRenderbuffers(1, &still->color);
+  }
+  *still = (Still){0};
+}
+
 void three_surface_destroy(ThreeSurface *surface) {
   if (!surface) {
     return;
+  }
+  for (int i = 0; i < STILLS; i++) {
+    still_free(&surface->stills[i]);
   }
   three_renderer_destroy(surface->renderer);
   glDeleteFramebuffers(1, &surface->sample_framebuffer);
@@ -119,6 +141,81 @@ void three_surface_draw_into(ThreeSurface *surface, const Scene3d *scene,
                              unsigned framebuffer, int width, int height) {
   draw_samples(surface, scene, width, height);
   resolve(surface, framebuffer);
+}
+
+static void copy_still(const Still *still, GLuint from, GLuint to) {
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+  glBlitFramebuffer(0, 0, still->width, still->height, 0, 0, still->width,
+                    still->height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+}
+
+/* Makes room for a picture of STILL's size, or answers 0. */
+static int still_room(ThreeSurface *surface, const Still *still) {
+  int64_t size = (int64_t)still->width * still->height;
+  if (size > STILL_PIXELS) {
+    return 0;
+  }
+  for (;;) {
+    int64_t held = size;
+    Still *oldest = NULL;
+    for (int i = 0; i < STILLS; i++) {
+      Still *other = &surface->stills[i];
+      if (other->framebuffer) {
+        held += (int64_t)other->width * other->height;
+        oldest = !oldest || other->used < oldest->used ? other : oldest;
+      }
+    }
+    if (held <= STILL_PIXELS) {
+      return 1;
+    }
+    still_free(oldest);
+  }
+}
+
+static void still_keep(ThreeSurface *surface, Still *still, GLuint framebuffer) {
+  if (!still_room(surface, still)) {
+    return;
+  }
+  glGenRenderbuffers(1, &still->color);
+  glBindRenderbuffer(GL_RENDERBUFFER, still->color);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, still->width, still->height);
+  glGenFramebuffers(1, &still->framebuffer);
+  glBindFramebuffer(GL_FRAMEBUFFER, still->framebuffer);
+  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
+                            still->color);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    fail("the framebuffer of a still 3D frame is incomplete");
+  }
+  copy_still(still, framebuffer, still->framebuffer);
+}
+
+void three_surface_draw_frame(ThreeSurface *surface, const Scene3d *scene,
+                              uint64_t serial, unsigned framebuffer, int width,
+                              int height) {
+  Still *still = &surface->stills[0];
+  int again = 0;
+  for (int i = 0; i < STILLS && !again; i++) {
+    Still *other = &surface->stills[i];
+    again = other->used && other->serial == serial && other->width == width &&
+            other->height == height;
+    still = again || other->used < still->used ? other : still;
+  }
+  if (!again) {
+    still_free(still);
+    still->serial = serial;
+    still->width = width;
+    still->height = height;
+  }
+  still->used = ++surface->draws;
+  if (still->framebuffer) {
+    copy_still(still, still->framebuffer, framebuffer);
+    return;
+  }
+  three_surface_draw_into(surface, scene, framebuffer, width, height);
+  if (again) {
+    still_keep(surface, still, framebuffer);
+  }
 }
 
 const unsigned char *three_surface_pixels(ThreeSurface *surface) {

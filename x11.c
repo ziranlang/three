@@ -26,8 +26,8 @@ static int draw(void *frame, unsigned framebuffer, int width, int height) {
   if (!surface) {
     surface = three_surface_create(gpu_three_snapshot_decode);
   }
-  three_surface_draw_into(surface, gpu_three_frame_scene(frame), framebuffer, width,
-                          height);
+  three_surface_draw_frame(surface, gpu_three_frame_scene(frame),
+                           gpu_three_frame_serial(frame), framebuffer, width, height);
   return glGetError() == GL_NO_ERROR;
 }
 

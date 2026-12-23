@@ -342,8 +342,8 @@ int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width
   if (!three.surface) {
     three.surface = three_surface_create(gpu_three_snapshot_decode);
   }
-  three_surface_draw_into(three.surface, gpu_three_frame_scene(frame), framebuffer,
-                          width, height);
+  three_surface_draw_frame(three.surface, gpu_three_frame_scene(frame),
+                           gpu_three_frame_serial(frame), framebuffer, width, height);
   trace_end();
   return 1;
 }

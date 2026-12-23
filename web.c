@@ -871,8 +871,8 @@ int web_scene3d_draw(void *user, void *frame, unsigned framebuffer, int width,
   if (!presented) {
     presented = three_surface_create(gpu_three_snapshot_decode);
   }
-  three_surface_draw_into(presented, gpu_three_frame_scene(frame), framebuffer, width,
-                          height);
+  three_surface_draw_frame(presented, gpu_three_frame_scene(frame),
+                           gpu_three_frame_serial(frame), framebuffer, width, height);
   return 1;
 }
 
