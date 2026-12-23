@@ -869,6 +869,10 @@ void web_scene3d_release(void *frame) {
 int web_scene3d_draw(void *user, void *frame, unsigned framebuffer, int width,
                      int height) {
   (void)user;
+  if (!gpu_three_frame_usable(frame)) {
+    three_surface_empty(framebuffer); /* the page is drawn again with a new context */
+    return 1;
+  }
   if (!presented) {
     presented = three_surface_create(gpu_three_picture_take);
     three_surface_pictures(presented,

@@ -232,6 +232,12 @@ void three_surface_draw_frame(ThreeSurface *surface, const Scene3d *scene,
   }
 }
 
+void three_surface_empty(unsigned framebuffer) {
+  glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  glClearColor(0, 0, 0, 0);
+  glClear(GL_COLOR_BUFFER_BIT);
+}
+
 const unsigned char *three_surface_pixels(ThreeSurface *surface) {
   size_t size = (size_t)surface->width * surface->height * 4;
   if (size > surface->pixel_capacity) {

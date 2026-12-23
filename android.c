@@ -3,7 +3,6 @@
 #include "platform/android/gpu.h"
 #include "platform/gpu/three_snapshot.h"
 #include "runtime/threading.h"
-#include <GLES3/gl3.h>
 #include <android/bitmap.h>
 #include <android/log.h>
 #include <android/trace.h>
@@ -353,9 +352,7 @@ int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width
   (void)user;
   if (!gpu_three_frame_usable(frame)) {
     /* The context took its textures along. Empty until the scene is there again. */
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glClearColor(0, 0, 0, 0);
-    glClear(GL_COLOR_BUFFER_BIT);
+    three_surface_empty(framebuffer);
     if (android_gpu_ask) {
       android_gpu_ask();
     }

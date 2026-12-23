@@ -23,6 +23,10 @@ static void release(void *frame) {
 }
 
 static int draw(void *frame, unsigned framebuffer, int width, int height) {
+  if (!gpu_three_frame_usable(frame)) {
+    three_surface_empty(framebuffer);
+    return glGetError() == GL_NO_ERROR;
+  }
   if (!surface) {
     surface = three_surface_create(gpu_three_picture_take);
     three_surface_pictures(surface, (ThreePictures){.wanted = gpu_three_picture_wanted,
