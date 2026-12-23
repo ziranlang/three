@@ -876,9 +876,14 @@ int web_scene3d_draw(void *user, void *frame, unsigned framebuffer, int width,
   return 1;
 }
 
-void web_scene3d_close(void) {
+/* What the surface had on the graphics chip went with the context. */
+void web_scene3d_lost(void) {
   three_surface_destroy(presented);
   presented = NULL;
+}
+
+void web_scene3d_close(void) {
+  web_scene3d_lost();
   for (size_t i = 0; i < shown.count; i++) {
     gpu_three_frame_release(shown.items[i]);
   }
