@@ -17,11 +17,23 @@ typedef unsigned char *(*ThreeImageDecoder)(const AppImage *image, int *width,
 
 typedef struct ThreeRenderer ThreeRenderer;
 
+/* Pictures whose pixels are handed over by the decoder and that a texture holds, by the
+ * image's bytes, until nobody else wants them or the texture goes. */
+typedef struct {
+  int (*wanted)(const void *picture);
+  void (*gone)(const void *picture);
+} ThreePictures;
+
 /* Requires a current OpenGL ES 3.0 context. */
 ThreeRenderer *three_renderer_create(ThreeImageDecoder decode);
 
 /* Draws into the bound framebuffer; the caller sets the viewport. */
 void three_renderer_draw(ThreeRenderer *, const Scene3d *);
+
+void three_renderer_pictures(ThreeRenderer *, ThreePictures);
+
+/* Nothing in 3D is shown now: frees the geometry and the textures nobody wants. */
+void three_renderer_trim(ThreeRenderer *);
 
 void three_renderer_destroy(ThreeRenderer *);
 

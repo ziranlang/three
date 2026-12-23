@@ -7,6 +7,9 @@ typedef struct ThreeSurface ThreeSurface;
 /* A current GLES 3/WebGL 2 context is required for every call. */
 ThreeSurface *three_surface_create(ThreeImageDecoder decode);
 void three_surface_destroy(ThreeSurface *surface);
+void three_surface_pictures(ThreeSurface *surface, ThreePictures pictures);
+/* Nothing in 3D is shown now: keeps only the programs and the pictures still wanted. */
+void three_surface_trim(ThreeSurface *surface);
 void three_surface_draw(ThreeSurface *surface, const Scene3d *scene);
 void three_surface_draw_into(ThreeSurface *surface, const Scene3d *scene,
                              unsigned framebuffer, int width, int height);

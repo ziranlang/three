@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A texture is held once, on the graphics side, and an app keeps little of a 3D page that was left.
 - `modelReady` reads a model beside the program; several models of one file read it once.
 - A 3D scene that stands still is drawn once, so a page with figures scrolls smoother.
 - Require `new` for the constructors in TypeScript, as three.js does.

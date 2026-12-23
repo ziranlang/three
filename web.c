@@ -829,7 +829,8 @@ void *web_scene3d_capture(const AppImage *image) {
     return NULL;
   }
   const Scene3d *old = gpu_three_frame_scene(*earlier);
-  if (old && old->width == scene->width && old->height == scene->height) {
+  if (old && old->width == scene->width && old->height == scene->height &&
+      gpu_three_frame_usable(*earlier)) {
     frame = gpu_three_frame_retain(*earlier);
   } else {
     Scene3d empty = *scene;
@@ -869,7 +870,10 @@ int web_scene3d_draw(void *user, void *frame, unsigned framebuffer, int width,
                      int height) {
   (void)user;
   if (!presented) {
-    presented = three_surface_create(gpu_three_snapshot_decode);
+    presented = three_surface_create(gpu_three_picture_take);
+    three_surface_pictures(presented,
+                           (ThreePictures){.wanted = gpu_three_picture_wanted,
+                                           .gone = gpu_three_picture_gone});
   }
   three_surface_draw_frame(presented, gpu_three_frame_scene(frame),
                            gpu_three_frame_serial(frame), framebuffer, width, height);

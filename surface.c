@@ -113,6 +113,20 @@ void three_surface_destroy(ThreeSurface *surface) {
   free(surface);
 }
 
+void three_surface_pictures(ThreeSurface *surface, ThreePictures pictures) {
+  three_renderer_pictures(surface->renderer, pictures);
+}
+
+void three_surface_trim(ThreeSurface *surface) {
+  if (!surface) {
+    return;
+  }
+  for (int i = 0; i < STILLS; i++) {
+    still_free(&surface->stills[i]);
+  }
+  three_renderer_trim(surface->renderer);
+}
+
 static void draw_samples(ThreeSurface *surface, const Scene3d *scene, int width,
                          int height) {
   if (scene->width <= 0 || scene->height <= 0 || width <= 0 || height <= 0) {

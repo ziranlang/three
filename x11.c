@@ -24,7 +24,9 @@ static void release(void *frame) {
 
 static int draw(void *frame, unsigned framebuffer, int width, int height) {
   if (!surface) {
-    surface = three_surface_create(gpu_three_snapshot_decode);
+    surface = three_surface_create(gpu_three_picture_take);
+    three_surface_pictures(surface, (ThreePictures){.wanted = gpu_three_picture_wanted,
+                                                    .gone = gpu_three_picture_gone});
   }
   three_surface_draw_frame(surface, gpu_three_frame_scene(frame),
                            gpu_three_frame_serial(frame), framebuffer, width, height);

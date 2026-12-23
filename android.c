@@ -1,7 +1,9 @@
 #include "surface.h"
 #include "png.h"
+#include "platform/android/gpu.h"
 #include "platform/gpu/three_snapshot.h"
 #include "runtime/threading.h"
+#include <GLES3/gl3.h>
 #include <android/bitmap.h>
 #include <android/log.h>
 #include <android/trace.h>
@@ -10,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static struct {
   jclass presentation;
@@ -269,7 +272,8 @@ void android_scene3d_window(int open) {
 
 static GpuThreeFrame *unfinished(GpuThreeFrame *earlier, const Scene3d *scene) {
   const Scene3d *old = earlier ? gpu_three_frame_scene(earlier) : NULL;
-  if (old && old->width == scene->width && old->height == scene->height) {
+  if (old && old->width == scene->width && old->height == scene->height &&
+      gpu_three_frame_usable(earlier)) {
     return gpu_three_frame_retain(earlier);
   }
   Scene3d empty = *scene;
@@ -308,15 +312,24 @@ void android_scene3d_release(void *frame) {
   gpu_three_frame_release(frame);
 }
 
-/* Memory is low: decoded pictures go, unless a visible scene needs them again at once.
- */
-int android_scene3d_trim(void) {
-  if (shown.count) {
-    return 0;
+/* Memory is low: only what a visible scene shows stays. */
+void android_scene3d_trim(void) {
+  gpu_three_cache_trim(three.cache, 0, shown.items, shown.count);
+}
+
+/* The window shows a page with this many canvases, also outside the visible part.
+ * Returns 1 when the last page with 3D is gone. A small part of the phone's memory
+ * keeps what it showed last, so that it comes back at once. */
+int android_scene3d_page(int canvases) {
+  static int page;
+  int left = page && !canvases;
+  page = canvases;
+  if (left) {
+    size_t memory =
+        (size_t)sysconf(_SC_PHYS_PAGES) / 40 * (size_t)sysconf(_SC_PAGESIZE);
+    gpu_three_cache_trim(three.cache, memory, shown.items, shown.count);
   }
-  gpu_three_cache_destroy(three.cache);
-  three.cache = NULL;
-  return 1;
+  return left;
 }
 
 void android_scene3d_capture_reset(void) {
@@ -338,14 +351,31 @@ void android_scene3d_capture_reset(void) {
 int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width,
                         int height) {
   (void)user;
+  if (!gpu_three_frame_usable(frame)) {
+    /* The context took its textures along. Empty until the scene is there again. */
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (android_gpu_ask) {
+      android_gpu_ask();
+    }
+    return 1;
+  }
   trace_begin("ZX Three GLES");
   if (!three.surface) {
-    three.surface = three_surface_create(gpu_three_snapshot_decode);
+    three.surface = three_surface_create(gpu_three_picture_take);
+    three_surface_pictures(three.surface,
+                           (ThreePictures){.wanted = gpu_three_picture_wanted,
+                                           .gone = gpu_three_picture_gone});
   }
   three_surface_draw_frame(three.surface, gpu_three_frame_scene(frame),
                            gpu_three_frame_serial(frame), framebuffer, width, height);
   trace_end();
   return 1;
+}
+
+void android_scene3d_gpu_trim(void) {
+  three_surface_trim(three.surface);
 }
 
 void android_scene3d_gpu_close(void) {

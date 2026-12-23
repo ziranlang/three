@@ -34,6 +34,7 @@ typedef struct GeometryBuffer {
 
 typedef struct Texture {
   const unsigned char *bytes;
+  const void *picture; /* held until nobody else wants it */
   int resource, srgb;
   GLuint name;
   unsigned last_used;
@@ -81,6 +82,7 @@ enum {
 
 struct ThreeRenderer {
   ThreeImageDecoder decode;
+  ThreePictures pictures;
   StandardProgram standard[StandardProgramCount];
   GLuint active_program;
   GeometryBuffer *geometries;
@@ -872,6 +874,7 @@ static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
   t->bytes = image.bytes;
   t->resource = image.resource;
   t->srgb = srgb;
+  t->picture = dynamic && r->pictures.gone ? image.bytes : NULL;
   glGenTextures(1, &t->name);
   glBindTexture(GL_TEXTURE_2D, t->name);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -964,7 +967,7 @@ static void use_skin_palette(ThreeRenderer *r, const ModelMaterial *model) {
   }
 }
 
-static void prune(ThreeRenderer *r) {
+static void prune(ThreeRenderer *r, int closing) {
   for (GeometryBuffer **at = &r->geometries; *at;) {
     GeometryBuffer *b = *at;
     if (r->frame - b->last_used > CACHE_FRAMES) {
@@ -978,8 +981,12 @@ static void prune(ThreeRenderer *r) {
   }
   for (Texture **at = &r->textures; *at;) {
     Texture *t = *at;
-    if (r->frame - t->last_used > CACHE_FRAMES) {
+    int old = r->frame - t->last_used > CACHE_FRAMES;
+    if (t->picture ? closing || !r->pictures.wanted(t->picture) : old) {
       *at = t->next;
+      if (t->picture) {
+        r->pictures.gone(t->picture);
+      }
       glDeleteTextures(1, &t->name);
       free(t);
     } else {
@@ -1490,7 +1497,19 @@ void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   r->active_program = 0;
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
-  prune(r);
+  prune(r, 0);
+}
+
+void three_renderer_pictures(ThreeRenderer *r, ThreePictures pictures) {
+  r->pictures = pictures;
+}
+
+/* Programs stay: few bytes, and linking them again takes long. */
+void three_renderer_trim(ThreeRenderer *r) {
+  for (GeometryBuffer *b = r->geometries; b; b = b->next) {
+    b->last_used = r->frame - CACHE_FRAMES - 1;
+  }
+  prune(r, 0);
 }
 
 void three_renderer_destroy(ThreeRenderer *r) {
@@ -1507,7 +1526,7 @@ void three_renderer_destroy(ThreeRenderer *r) {
   for (ShaderProgram *p = r->shaders; p; p = p->next) {
     p->last_used = 0;
   }
-  prune(r);
+  prune(r, 1);
   for (int i = 0; i < StandardProgramCount; i++) {
     if (r->standard[i].program) {
       glDeleteProgram(r->standard[i].program);
