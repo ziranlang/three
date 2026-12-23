@@ -252,6 +252,11 @@ rotation. Use `position`, `rotation`, and `scale` to place the complete model.
 Pass exact glTF mesh names in `hiddenMeshes` to omit them when building the
 scene. Descendant meshes and joints retain their transforms.
 
+Reading a large model takes a while. `modelReady(bytes)` starts it beside the
+program and returns whether it is done, so a page can show a placeholder until
+then. Models of the same resource share the file they were read from. In a
+browser `modelReady` returns true and the model is read when it is shown.
+
 ```tsx
 import { Canvas, SkinnedModel } from "ziran/three/fiber";
 import model from "./figure.bin";

@@ -101,3 +101,9 @@ export interface SkinnedModelProps {
 
 export const SkinnedModel: (props: SkinnedModelProps) => Element =
   native("three.SkinnedModel");
+
+/**
+ * Whether `SkinnedModel` can show this file without reading it first. The first call
+ * starts reading it beside the program, so a page with a large model stays responsive.
+ */
+export const modelReady: (bytes: Resource) => boolean = native("three.modelReady");

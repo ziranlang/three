@@ -7,6 +7,12 @@
 #include <float.h>
 #include <stdint.h>
 
+/* A page in a browser has no thread for reading a model beside the program. */
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+#define MODEL_THREADS 1
+#include <pthread.h>
+#endif
+
 typedef struct {
   const unsigned char *bytes;
   size_t size;
@@ -15,6 +21,32 @@ typedef struct {
 } ModelBuffer;
 
 typedef struct ThreeModel ThreeModel;
+typedef struct ReadAhead ReadAhead;
+
+/* A parsed file. Every model of the same resource shares it. */
+typedef struct Asset {
+  struct Asset *next;
+  const unsigned char *bytes; /* of the resource, NULL for other data */
+  ZxGltfModel *gltf;
+  int users;
+  ReadAhead *ahead;
+} Asset;
+
+/* A file that is parsed before a model asks for it. The thread works on a copy: the
+ * program's resources can go while it runs. */
+struct ReadAhead {
+  Asset *asset;
+  ZxGltfModel *gltf;
+  const unsigned char *bytes;
+  unsigned char *copy;
+  size_t size;
+  int reading, done;
+#ifdef MODEL_THREADS
+  pthread_t thread;
+#endif
+};
+
+static Asset *assets;
 
 typedef struct {
   ZxRuntime *runtime;
@@ -25,7 +57,8 @@ typedef struct {
 struct ThreeModel {
   Models *owner;
   ThreeModel *next;
-  ZxGltfModel *asset;
+  Asset *shared;
+  const ZxGltfModel *asset;
   unsigned char *owned_bytes;
   float (*rotations)[4];
   float (*next_rotations)[4];
@@ -65,6 +98,37 @@ static int model_load(void *context, int id, const unsigned char **bytes, size_t
   return 0;
 }
 
+static void asset_release(Asset *asset) {
+  if (!asset || --asset->users) {
+    return;
+  }
+  Asset **link = &assets;
+  while (*link != asset) {
+    link = &(*link)->next;
+  }
+  *link = asset->next;
+  zx_gltf_free(asset->gltf);
+  free(asset);
+}
+
+static Asset *asset_add(const unsigned char *bytes, ZxGltfModel *gltf) {
+  Asset *asset = calloc(1, sizeof *asset);
+  if (!asset) {
+    zx_gltf_free(gltf);
+    zx_error("three: cannot allocate glTF model data");
+  }
+  *asset = (Asset){.next = assets, .bytes = bytes, .gltf = gltf, .users = 1};
+  return assets = asset;
+}
+
+static Asset *asset_find(const unsigned char *bytes) {
+  Asset *asset = assets;
+  while (asset && asset->bytes != bytes) {
+    asset = asset->next;
+  }
+  return asset;
+}
+
 static void dispose_model(void *data) {
   ThreeModel *model = data;
   Models *owner = model->owner;
@@ -89,7 +153,7 @@ static void dispose_model(void *data) {
   free(model->next_rotations);
   free(model->world);
   free(model->palette);
-  zx_gltf_free(model->asset);
+  asset_release(model->shared);
   free(model->owned_bytes);
   free(model);
 }
@@ -172,22 +236,168 @@ static int add_buffer(ThreeModel *model, ModelBuffer buffer) {
   return id;
 }
 
-static ZxValue load_asset(UiScope *s, ThreeModel *model, ZxValue data) {
+#ifdef MODEL_THREADS
+static void *read_run(void *data) {
+  ReadAhead *ahead = data;
+  char error[256];
+  ahead->gltf = zx_gltf_load(ahead->copy, ahead->size, error, sizeof error);
+  __atomic_store_n(&ahead->done, 1, __ATOMIC_RELEASE);
+  return NULL;
+}
+
+static void point_back(const unsigned char **data, const ReadAhead *ahead) {
+  uintptr_t offset = (uintptr_t)*data - (uintptr_t)ahead->copy;
+  if (*data && offset < ahead->size) {
+    *data = ahead->bytes + offset;
+  }
+}
+
+/* Waits for the thread. A file that it could not read is parsed again by the model that
+ * needs it, which reports the fault. */
+static void read_end(ReadAhead *ahead) {
+  pthread_join(ahead->thread, NULL);
+  ahead->reading = 0;
+  ZxGltfModel *gltf = ahead->gltf;
+  ahead->gltf = NULL;
+  if (gltf) {
+    for (int i = 0; i < gltf->buffer_count; i++) {
+      point_back(&gltf->buffers[i].data, ahead);
+    }
+    for (int i = 0; i < gltf->image_count; i++) {
+      point_back(&gltf->images[i].data, ahead);
+    }
+    ahead->asset = asset_add(ahead->bytes, gltf);
+    ahead->asset->ahead = ahead;
+  }
+  free(ahead->copy);
+  ahead->copy = NULL;
+}
+#endif
+
+static void dispose_read(void *data) {
+  ReadAhead *ahead = data;
+#ifdef MODEL_THREADS
+  if (ahead->reading) {
+    pthread_join(ahead->thread, NULL);
+    zx_gltf_free(ahead->gltf);
+    free(ahead->copy);
+  }
+#endif
+  if (ahead->asset) {
+    ahead->asset->ahead = NULL;
+    asset_release(ahead->asset);
+  }
+  free(ahead);
+}
+
+static const ZxClass read_class = {"three.ModelRead", dispose_read, NULL};
+
+static const ZxResource *model_resource(UiScope *s, ZxValue data, ZxValue *id) {
+  *id = data.type == ZX_OBJECT ? u_get(s, data, "__ziranResource") : zx_void();
+  ZxProgram *program = &s->runtime->program;
+  if (id->type != ZX_NUMBER ||
+      !(id->number >= 0 && id->number < program->resource_count) ||
+      floor(id->number) != id->number) {
+    zx_error("three: model bytes must be a resource, byte string or byte array");
+  }
+  return &program->resources[(uint32_t)id->number];
+}
+
+/* The list of reads, one place for each resource. */
+static ZxValue *read_place(ZxRuntime *r, ZxValue reads, size_t index) {
+  zx_reserve_values(r, reads.heap, index + 1);
+  while (reads.heap->length <= index) {
+    reads.heap->items[reads.heap->length++] = zx_void();
+  }
+  return &reads.heap->items[index];
+}
+
+ZxValue zx_three_model_ready(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                             size_t count);
+
+UI_NATIVE(zx_three_model_ready) {
+  UI_SCOPE;
+  ZxValue id;
+  const ZxResource *resource = model_resource(s, count == 1 ? args[0] : zx_void(), &id);
+#ifdef MODEL_THREADS
+  ZxValue reads = self.heap->items[0];
+  ZxValue *place = read_place(r, reads, (size_t)id.number);
+  ReadAhead *ahead =
+      place->type == ZX_VOID ? NULL : zx_userdata_data(*place, &read_class);
+  if (ahead && ahead->reading) {
+    if (!__atomic_load_n(&ahead->done, __ATOMIC_ACQUIRE)) {
+      UI_RETURN(zx_boolean(0));
+    }
+    read_end(ahead);
+    UI_RETURN(zx_boolean(1));
+  }
+  if (asset_find(resource->bytes) || resource->length > ZX_GLTF_BYTES_MAX) {
+    UI_RETURN(zx_boolean(1));
+  }
+  if (!ahead) {
+    ahead = allocate(1, sizeof *ahead);
+    ZxValue value = u_keep(s, zx_userdata(r, &read_class, ahead, zx_void()));
+    *read_place(r, reads, (size_t)id.number) = value;
+  }
+  ahead->bytes = resource->bytes;
+  ahead->size = resource->length;
+  ahead->done = 0;
+  ahead->copy = malloc(resource->length ? resource->length : 1);
+  if (ahead->copy) {
+    memcpy(ahead->copy, resource->bytes, resource->length);
+    ahead->reading = !pthread_create(&ahead->thread, NULL, read_run, ahead);
+  }
+  if (!ahead->reading) {
+    free(ahead->copy);
+    ahead->copy = NULL;
+  }
+  UI_RETURN(zx_boolean(!ahead->reading));
+#else
+  (void)resource;
+  (void)self;
+  UI_RETURN(zx_boolean(1));
+#endif
+}
+
+/* The parsed file of a resource, when there is one. */
+static Asset *asset_ready(UiScope *s, ZxValue reads, ZxValue id,
+                          const unsigned char *bytes) {
+#ifdef MODEL_THREADS
+  ZxValue *place = read_place(s->runtime, reads, (size_t)id.number);
+  ReadAhead *ahead =
+      place->type == ZX_VOID ? NULL : zx_userdata_data(*place, &read_class);
+  if (ahead && ahead->reading) {
+    read_end(ahead);
+  }
+#else
+  (void)s;
+  (void)reads;
+  (void)id;
+#endif
+  Asset *asset = asset_find(bytes);
+  if (asset && asset->ahead) {
+    /* From here on it lives as long as the models that use it. */
+    asset->ahead->asset = NULL;
+    asset->ahead = NULL;
+  } else if (asset) {
+    asset->users++;
+  }
+  return asset;
+}
+
+static ZxValue load_asset(UiScope *s, ThreeModel *model, ZxValue data, ZxValue reads) {
   ZxValue resource_id = zx_void();
   const unsigned char *bytes;
   size_t size;
   if (data.type == ZX_OBJECT) {
-    ZxValue id = u_get(s, data, "__ziranResource");
-    ZxProgram *program = &s->runtime->program;
-    if (id.type != ZX_NUMBER ||
-        !(id.number >= 0 && id.number < program->resource_count) ||
-        floor(id.number) != id.number) {
-      zx_error("three: model bytes must be a resource, byte string or byte array");
-    }
-    const ZxResource *resource = &program->resources[(uint32_t)id.number];
-    resource_id = id;
+    const ZxResource *resource = model_resource(s, data, &resource_id);
     bytes = resource->bytes;
     size = resource->length;
+    model->shared = asset_ready(s, reads, resource_id, bytes);
+    if (model->shared) {
+      model->asset = model->shared->gltf;
+      return resource_id;
+    }
   } else if (data.type == ZX_ARRAY || data.type == ZX_STRING) {
     size = data.heap->length;
     if (size > ZX_GLTF_BYTES_MAX) {
@@ -208,10 +418,12 @@ static ZxValue load_asset(UiScope *s, ThreeModel *model, ZxValue data) {
     zx_error("three: model bytes must be a resource, byte string or byte array");
   }
   char error[256];
-  model->asset = zx_gltf_load(bytes, size, error, sizeof error);
-  if (!model->asset) {
+  ZxGltfModel *gltf = zx_gltf_load(bytes, size, error, sizeof error);
+  if (!gltf) {
     zx_error("three: %s", error);
   }
+  model->shared = asset_add(data.type == ZX_OBJECT ? bytes : NULL, gltf);
+  model->asset = gltf;
   return resource_id;
 }
 
@@ -540,7 +752,8 @@ UI_NATIVE(zx_three_skinned_model) {
   }
   ThreeModel *model = allocate(1, sizeof *model);
   ZxValue state = u_keep(s, zx_userdata(r, &model_class, model, zx_void()));
-  ZxValue resource = load_asset(s, model, u_read(s, props, "bytes"));
+  ZxValue resource =
+      load_asset(s, model, u_read(s, props, "bytes"), self.heap->items[1]);
   const ZxGltfModel *asset = model->asset;
   model->rotations = allocate((size_t)asset->node_count, sizeof *model->rotations);
   model->next_rotations =
