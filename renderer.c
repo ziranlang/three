@@ -851,14 +851,19 @@ static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
   }
 
   size_t row = (size_t)width * 4;
-  unsigned char *flipped = malloc(row * (size_t)height);
-  if (!flipped) {
+  unsigned char *line = malloc(row);
+  if (!line) {
     fail("out of memory");
   }
-  for (int y = 0; y < height; y++) {
-    memcpy(flipped + (size_t)y * row, rgba + (size_t)(height - 1 - y) * row, row);
+  /* GL counts rows from the bottom. In place: a figure's texture can take 16 MB. */
+  for (int y = 0; y < height / 2; y++) {
+    unsigned char *top = rgba + (size_t)y * row;
+    unsigned char *bottom = rgba + (size_t)(height - 1 - y) * row;
+    memcpy(line, top, row);
+    memcpy(top, bottom, row);
+    memcpy(bottom, line, row);
   }
-  free(rgba);
+  free(line);
 
   Texture *t = calloc(1, sizeof *t);
   if (!t) {
@@ -871,8 +876,8 @@ static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
   glBindTexture(GL_TEXTURE_2D, t->name);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   glTexImage2D(GL_TEXTURE_2D, 0, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, width, height, 0,
-               GL_RGBA, GL_UNSIGNED_BYTE, flipped);
-  free(flipped);
+               GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+  free(rgba);
   glGenerateMipmap(GL_TEXTURE_2D);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
