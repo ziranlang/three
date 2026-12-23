@@ -1,6 +1,7 @@
 #include "surface.h"
 #include "png.h"
 #include "platform/gpu/three_snapshot.h"
+#include "runtime/threading.h"
 #include <android/bitmap.h>
 #include <android/log.h>
 #include <android/trace.h>
@@ -24,6 +25,133 @@ static void fail(const char *message) {
   abort();
 }
 
+/* A large PNG is decoded beside the program. Until all pictures of a scene are there,
+ * its canvas keeps the frame it showed before. A new canvas is empty. */
+enum { DECODE_WORKERS = 2, DECODE_WAITING = 64, DECODE_AT_ONCE = 16384 };
+
+typedef struct {
+  const unsigned char *source; /* tells pictures apart, never read by the worker */
+  size_t length;
+  int resource, width, height, done;
+  unsigned char *bytes, *rgba;
+} Picture;
+
+static struct {
+  ZxExecutor *executor;
+  Picture *items[DECODE_WAITING];
+  int count, missing, announced, stopping;
+} pictures;
+
+/* The frame each canvas shows, by the canvas's place in the window. */
+static struct {
+  GpuThreeFrame **items;
+  size_t count, next;
+  int open;
+} shown;
+
+static void picture_free(Picture *p) {
+  free(p->bytes);
+  free(p->rgba);
+  free(p);
+}
+
+static void picture_decode(void *payload) {
+  Picture *p = payload;
+  AppImage image = {.bytes = p->bytes, .length = p->length, .mime = "image/png"};
+  if (!__atomic_load_n(&pictures.stopping, __ATOMIC_RELAXED)) {
+    p->rgba = three_png_pixels(&image, &p->width, &p->height);
+  }
+  __atomic_store_n(&p->done, 1, __ATOMIC_RELEASE);
+}
+
+static int picture_done(const Picture *p) {
+  return __atomic_load_n(&p->done, __ATOMIC_ACQUIRE);
+}
+
+/* Returns 0 when the picture has to be decoded at once. */
+static int picture_start(const AppImage *image) {
+  if (pictures.count == DECODE_WAITING) {
+    return 0;
+  }
+  if (!pictures.executor) {
+    ZxExecutorConfig config = {
+        .workers = DECODE_WORKERS, .capacity = DECODE_WAITING, .name = "zx-texture"};
+    pictures.executor = zx_executor_create(&config);
+  }
+  Picture *p = pictures.executor ? calloc(1, sizeof *p) : NULL;
+  if (!p) {
+    return 0;
+  }
+  *p = (Picture){.source = image->bytes,
+                 .length = image->length,
+                 .resource = image->resource,
+                 .bytes = malloc(image->length)};
+  if (!p->bytes) {
+    free(p);
+    return 0;
+  }
+  memcpy(p->bytes, image->bytes, image->length);
+  if (zx_executor_submit(pictures.executor,
+                         (ZxTask){.run = picture_decode, .payload = p})) {
+    picture_free(p);
+    return 0;
+  }
+  pictures.items[pictures.count++] = p;
+  pictures.announced = 0;
+  return 1;
+}
+
+static unsigned char *png_image(const AppImage *image, int *width, int *height) {
+  for (int i = 0; i < pictures.count; i++) {
+    Picture *p = pictures.items[i];
+    if (p->source != image->bytes || p->length != image->length ||
+        p->resource != image->resource) {
+      continue;
+    }
+    if (!picture_done(p)) {
+      pictures.missing = 1;
+      *width = -1;
+      return NULL;
+    }
+    unsigned char *rgba = p->rgba;
+    *width = p->width;
+    *height = p->height;
+    p->rgba = NULL;
+    picture_free(p);
+    pictures.items[i] = pictures.items[--pictures.count];
+    return rgba;
+  }
+  if (image->length <= DECODE_AT_ONCE || !picture_start(image)) {
+    return three_png_pixels(image, width, height);
+  }
+  pictures.missing = 1;
+  *width = -1;
+  return NULL;
+}
+
+int android_scene3d_decoding(void) {
+  for (int i = 0; i < pictures.count; i++) {
+    if (!picture_done(pictures.items[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int android_scene3d_ready(void) {
+  if (!pictures.count || android_scene3d_decoding()) {
+    return 0;
+  }
+  if (!pictures.announced) {
+    return pictures.announced = 1;
+  }
+  /* The frame after the announcement took what it shows. The rest left the page. */
+  while (pictures.count) {
+    picture_free(pictures.items[--pictures.count]);
+  }
+  return 0;
+}
+
 static unsigned char *decode_image(const AppImage *source, int *width, int *height) {
   JNIEnv *env = three.env;
   AppImage image = *source;
@@ -31,7 +159,7 @@ static unsigned char *decode_image(const AppImage *source, int *width, int *heig
     return NULL;
   }
   if (!strcmp(image.mime, "image/png")) {
-    return three_png_pixels(&image, width, height);
+    return png_image(&image, width, height);
   }
   if (image.length > INT_MAX) {
     fail("texture resource is too large");
@@ -113,6 +241,45 @@ static void trace_end(void) {
   }
 }
 
+static GpuThreeFrame **next_canvas(void) {
+  if (!shown.open) {
+    return NULL;
+  }
+  if (shown.next == shown.count) {
+    GpuThreeFrame **grown =
+        realloc(shown.items, (shown.count + 1) * sizeof *shown.items);
+    if (!grown) {
+      fail("cannot allocate Three canvases");
+    }
+    shown.items = grown;
+    shown.items[shown.count++] = NULL;
+  }
+  return &shown.items[shown.next++];
+}
+
+/* Brackets the capture of the visible window. Pages captured ahead have no frame yet.
+ */
+void android_scene3d_window(int open) {
+  while (!open && shown.count > shown.next) {
+    gpu_three_frame_release(shown.items[--shown.count]);
+  }
+  shown.next = 0;
+  shown.open = open;
+}
+
+static GpuThreeFrame *unfinished(GpuThreeFrame *earlier, const Scene3d *scene) {
+  const Scene3d *old = earlier ? gpu_three_frame_scene(earlier) : NULL;
+  if (old && old->width == scene->width && old->height == scene->height) {
+    return gpu_three_frame_retain(earlier);
+  }
+  Scene3d empty = *scene;
+  empty.draws = NULL;
+  empty.lights = NULL;
+  empty.draw_count = empty.light_count = 0;
+  empty.has_background = 0;
+  return gpu_three_frame(three.cache, &empty);
+}
+
 void *android_scene3d_capture(JNIEnv *env, const AppImage *image) {
   trace_begin("ZX Three capture");
   if (!three.presentation) {
@@ -123,7 +290,15 @@ void *android_scene3d_capture(JNIEnv *env, const AppImage *image) {
     return NULL;
   }
   three.env = env;
+  pictures.missing = 0;
   GpuThreeFrame *frame = gpu_three_frame(three.cache, image->scene3d);
+  GpuThreeFrame **canvas = next_canvas();
+  if (frame && canvas) {
+    gpu_three_frame_release(*canvas);
+    *canvas = gpu_three_frame_retain(frame);
+  } else if (!frame && pictures.missing) {
+    frame = unfinished(canvas ? *canvas : NULL, image->scene3d);
+  }
   three.env = NULL;
   trace_end();
   return frame;
@@ -133,7 +308,29 @@ void android_scene3d_release(void *frame) {
   gpu_three_frame_release(frame);
 }
 
+/* Memory is low: decoded pictures go, unless a visible scene needs them again at once.
+ */
+int android_scene3d_trim(void) {
+  if (shown.count) {
+    return 0;
+  }
+  gpu_three_cache_destroy(three.cache);
+  three.cache = NULL;
+  return 1;
+}
+
 void android_scene3d_capture_reset(void) {
+  if (pictures.executor) {
+    __atomic_store_n(&pictures.stopping, 1, __ATOMIC_RELAXED);
+    zx_executor_destroy(pictures.executor);
+    pictures.executor = NULL;
+    pictures.stopping = 0;
+  }
+  shown.next = 0;
+  android_scene3d_window(0);
+  while (pictures.count) {
+    picture_free(pictures.items[--pictures.count]);
+  }
   gpu_three_cache_destroy(three.cache);
   three.cache = NULL;
 }
