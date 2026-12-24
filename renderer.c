@@ -7,10 +7,31 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define MAX_LIGHTS 16
 #define CACHE_FRAMES 120
 #define STRIP_BYTES (512 * 1024)
+
+/* ZIRAN_THREE_TIMING=1 prints what a draw still had to build: shader
+ * preparation, texture uploads and the decode work feeding them. One line per
+ * draw that did new work, then the counters reset. */
+static uint64_t timing_now(void) {
+  struct timespec time;
+  if (clock_gettime(CLOCK_MONOTONIC, &time)) {
+    return 0;
+  }
+  return (uint64_t)time.tv_sec * UINT64_C(1000000000) + (uint64_t)time.tv_nsec;
+}
+
+static int three_timing(void) {
+  static int timing = -1;
+  if (timing < 0) {
+    const char *value = getenv("ZIRAN_THREE_TIMING");
+    timing = value && !strcmp(value, "1");
+  }
+  return timing;
+}
 
 enum {
   AttributePosition,
@@ -96,6 +117,7 @@ struct ThreeRenderer {
   GLuint palette;
   int palette_resource;
   float palette_revision;
+  uint64_t shader_ns, upload_ns, decode_ns;
 };
 
 typedef struct {
@@ -709,6 +731,7 @@ static ShaderProgram *shader_program(ThreeRenderer *r, const Scene3dMaterial *m)
     }
   }
 
+  uint64_t shader_started = three_timing() ? timing_now() : 0;
   char *vertex_source = expand_includes(m->vertex_shader);
   char *fragment_source = expand_includes(m->fragment_shader);
   GLuint vertex, fragment;
@@ -738,6 +761,9 @@ static ShaderProgram *shader_program(ThreeRenderer *r, const Scene3dMaterial *m)
   p->last_used = r->frame;
   p->next = r->shaders;
   r->shaders = p;
+  if (shader_started) {
+    r->shader_ns += timing_now() - shader_started;
+  }
   return p;
 }
 
@@ -847,7 +873,11 @@ static Texture *begin_texture(ThreeRenderer *r, const AppImage *source, int srgb
   }
 
   int width = 0, height = 0;
+  uint64_t decode_started = three_timing() ? timing_now() : 0;
   unsigned char *rgba = r->decode(&image, &width, &height);
+  if (decode_started) {
+    r->decode_ns += timing_now() - decode_started;
+  }
   app_image_result(&image, rgba != NULL);
   if (!rgba) {
     if (dynamic) {
@@ -887,7 +917,8 @@ static void turn_over(unsigned char *rgba, size_t row, int from, int end) {
 }
 
 /* Uploads one strip of rows, or makes the smaller sizes once all rows are there. */
-static void step_texture(Texture *t) {
+static void step_texture(ThreeRenderer *r, Texture *t) {
+  uint64_t upload_started = three_timing() ? timing_now() : 0;
   size_t row = (size_t)t->width * 4;
   if (!t->name) {
     glGenTextures(1, &t->name);
@@ -904,6 +935,9 @@ static void step_texture(Texture *t) {
     glGenerateMipmap(GL_TEXTURE_2D);
     free(t->pixels);
     t->pixels = NULL;
+    if (upload_started) {
+      r->upload_ns += timing_now() - upload_started;
+    }
     return;
   }
   int count = row < STRIP_BYTES ? (int)(STRIP_BYTES / row) : 1;
@@ -916,12 +950,15 @@ static void step_texture(Texture *t) {
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, t->rows, t->width, count, GL_RGBA,
                   GL_UNSIGNED_BYTE, t->pixels + (size_t)(end - count) * row);
   t->rows += count;
+  if (upload_started) {
+    r->upload_ns += timing_now() - upload_started;
+  }
 }
 
 static GLuint texture(ThreeRenderer *r, const AppImage *source, int srgb) {
   Texture *t = begin_texture(r, source, srgb);
   while (t && t->pixels) {
-    step_texture(t);
+    step_texture(r, t);
   }
   return t ? t->name : 0;
 }
@@ -1265,7 +1302,11 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   }
   StandardProgram *p = &r->standard[kind];
   if (!p->program) {
+    uint64_t shader_started = three_timing() ? timing_now() : 0;
     create_standard(p, kind);
+    if (shader_started) {
+      r->shader_ns += timing_now() - shader_started;
+    }
   }
   use_program(r, p->program);
   if (!p->scene_ready) {
@@ -1532,6 +1573,12 @@ void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
   prune(r, 0);
+  if (three_timing() && (r->shader_ns || r->upload_ns || r->decode_ns)) {
+    fprintf(stderr, "ZX_THREE\tshader=%llu\tupload=%llu\tdecode=%llu\n",
+            (unsigned long long)r->shader_ns, (unsigned long long)r->upload_ns,
+            (unsigned long long)r->decode_ns);
+    r->shader_ns = r->upload_ns = r->decode_ns = 0;
+  }
 }
 
 static int texture_ready(ThreeRenderer *r, const AppImage *image, int srgb) {
@@ -1561,7 +1608,7 @@ int three_renderer_ready(ThreeRenderer *r, const Scene3d *scene) {
 int three_renderer_step(ThreeRenderer *r) {
   for (Texture *t = r->textures; t; t = t->next) {
     if (t->pixels) {
-      step_texture(t);
+      step_texture(r, t);
       return 1;
     }
   }
