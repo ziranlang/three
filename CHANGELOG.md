@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Use less graphics memory for 3D views by drawing into the compositor’s target and discarding spent depth data.
 - On Android the textures of a 3D scene are uploaded in small parts between pictures, so opening a page with figures no longer stalls. The scene shows once it is complete.
 - A texture is held once, on the graphics side, and an app keeps little of a 3D page that was left.
 - `modelReady` reads a model beside the program; several models of one file read it once.

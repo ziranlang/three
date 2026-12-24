@@ -51,6 +51,7 @@ static void resize_framebuffers(ThreeSurface *surface, int width, int height) {
     GLuint renderbuffers[] = {surface->sample_color, surface->sample_depth,
                               surface->resolve_color};
     glDeleteRenderbuffers(3, renderbuffers);
+    surface->resolve_framebuffer = surface->resolve_color = 0;
   }
 
   GLint limit = 0;
@@ -74,18 +75,26 @@ static void resize_framebuffers(ThreeSurface *surface, int width, int height) {
     fail("the sampled 3D framebuffer is incomplete");
   }
 
-  glGenRenderbuffers(1, &surface->resolve_color);
-  glBindRenderbuffer(GL_RENDERBUFFER, surface->resolve_color);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
-  glGenFramebuffers(1, &surface->resolve_framebuffer);
-  glBindFramebuffer(GL_FRAMEBUFFER, surface->resolve_framebuffer);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
-                            surface->resolve_color);
-  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-    fail("the 3D resolve framebuffer is incomplete");
-  }
   surface->width = width;
   surface->height = height;
+}
+
+/* The compositor supplies a destination texture. Only standalone draws need
+ * a private destination for presentation or explicit pixel reads. */
+static void ensure_resolve(ThreeSurface *surface) {
+  if (surface->resolve_framebuffer) {
+    return;
+  }
+  glGenRenderbuffers(1, &surface->resolve_color);
+  glBindRenderbuffer(GL_RENDERBUFFER, surface->resolve_color);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, surface->width, surface->height);
+  glGenFramebuffers(1, &surface->resolve_framebuffer);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, surface->resolve_framebuffer);
+  glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
+                            surface->resolve_color);
+  if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    fail("the 3D resolve framebuffer is incomplete");
+  }
 }
 
 static void still_free(Still *still) {
@@ -136,6 +145,9 @@ static void draw_samples(ThreeSurface *surface, const Scene3d *scene, int width,
   glBindFramebuffer(GL_FRAMEBUFFER, surface->sample_framebuffer);
   glViewport(0, 0, width * 2, height * 2);
   three_renderer_draw(surface->renderer, scene);
+  /* Only color is resolved. A tile GPU can discard depth before the blit. */
+  const GLenum depth = GL_DEPTH_ATTACHMENT;
+  glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &depth);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->sample_framebuffer);
 }
 
@@ -147,6 +159,7 @@ static void resolve(ThreeSurface *surface, GLuint framebuffer) {
 
 void three_surface_draw(ThreeSurface *surface, const Scene3d *scene) {
   draw_samples(surface, scene, scene->width, scene->height);
+  ensure_resolve(surface);
   resolve(surface, surface->resolve_framebuffer);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->resolve_framebuffer);
 }

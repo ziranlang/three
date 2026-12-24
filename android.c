@@ -3,6 +3,11 @@
 #include "platform/android/gpu.h"
 #include "platform/gpu/three_snapshot.h"
 #include "runtime/threading.h"
+#if ZIRAN_ANDROID_FRAME_TIMING
+#include <GLES3/gl3.h>
+#include <inttypes.h>
+#include <time.h>
+#endif
 #include <android/bitmap.h>
 #include <android/log.h>
 #include <android/trace.h>
@@ -19,6 +24,9 @@ static struct {
   JNIEnv *env;
   GpuThreeCache *cache;
   ThreeSurface *surface;
+#if ZIRAN_ANDROID_FRAME_TIMING
+  int reported_renderer;
+#endif
 } three;
 
 static void fail(const char *message) {
@@ -365,9 +373,27 @@ int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width
                            (ThreePictures){.wanted = gpu_three_picture_wanted,
                                            .gone = gpu_three_picture_gone});
   }
-  if (three_surface_ready(three.surface, gpu_three_frame_scene(frame))) {
-    three_surface_draw_frame(three.surface, gpu_three_frame_scene(frame),
-                             gpu_three_frame_serial(frame), framebuffer, width, height);
+  const Scene3d *scene = gpu_three_frame_scene(frame);
+  if (three_surface_ready(three.surface, scene)) {
+    three_surface_draw_frame(three.surface, scene, gpu_three_frame_serial(frame),
+                             framebuffer, width, height);
+#if ZIRAN_ANDROID_FRAME_TIMING
+    if (scene->draw_count) {
+      if (!three.reported_renderer) {
+        __android_log_print(ANDROID_LOG_INFO, "ZX_THREE", "renderer=%s version=%s",
+                            glGetString(GL_RENDERER), glGetString(GL_VERSION));
+        three.reported_renderer = 1;
+      }
+      struct timespec now;
+      if (!clock_gettime(CLOCK_MONOTONIC, &now)) {
+        uint64_t ns = (uint64_t)now.tv_sec * UINT64_C(1000000000) + now.tv_nsec;
+        __android_log_print(ANDROID_LOG_INFO, "ZX_THREE",
+                            "draw=%" PRIu64 " serial=%" PRIu64 " size=%dx%d meshes=%zu",
+                            ns, gpu_three_frame_serial(frame), width, height,
+                            scene->draw_count);
+      }
+    }
+#endif
   } else {
     /* Large textures would hold up the whole page. The scene follows. */
     three_surface_empty(framebuffer);
@@ -388,4 +414,7 @@ void android_scene3d_gpu_trim(void) {
 void android_scene3d_gpu_close(void) {
   three_surface_destroy(three.surface);
   three.surface = NULL;
+#if ZIRAN_ANDROID_FRAME_TIMING
+  three.reported_renderer = 0;
+#endif
 }
