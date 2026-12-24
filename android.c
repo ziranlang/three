@@ -3,8 +3,9 @@
 #include "platform/android/gpu.h"
 #include "platform/gpu/three_snapshot.h"
 #include "runtime/threading.h"
-#if ZIRAN_ANDROID_FRAME_TIMING
+#include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#if ZIRAN_ANDROID_FRAME_TIMING
 #include <inttypes.h>
 #include <time.h>
 #endif
@@ -355,6 +356,100 @@ void android_scene3d_capture_reset(void) {
   three.cache = NULL;
 }
 
+/* A shared context can link programs without stopping window swaps. The worker
+ * never touches a scene or the renderer, only a mask of built-in materials.
+ * At most one batch is in flight. Join it before releasing the share group. */
+static struct {
+  ZxExecutor *worker;
+  EGLDisplay display;
+  EGLContext parent;
+  EGLConfig config;
+  unsigned mask;
+  ThreePrograms *programs;
+  int done, stopping, unavailable;
+} compiler;
+
+static void compile_programs(void *unused) {
+  (void)unused;
+  EGLDisplay display = compiler.display;
+  const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  const EGLint size[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+  EGLContext context =
+      eglCreateContext(display, compiler.config, compiler.parent, version);
+  if (context != EGL_NO_CONTEXT) {
+    EGLSurface idle = eglCreatePbufferSurface(display, compiler.config, size);
+    if (idle != EGL_NO_SURFACE) {
+      if (eglMakeCurrent(display, idle, idle, context)) {
+#if ZIRAN_ANDROID_FRAME_TIMING
+        double start = zx_executor_clock();
+#endif
+        compiler.programs = three_programs_compile(compiler.mask);
+        glFlush();
+#if ZIRAN_ANDROID_FRAME_TIMING
+        __android_log_print(ANDROID_LOG_INFO, "ZX_THREE",
+                            "ZX_THREE linked=%x start_ms=%.3f ms=%.2f", compiler.mask,
+                            start, zx_executor_clock() - start);
+#endif
+        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+      }
+      eglDestroySurface(display, idle);
+    }
+    eglDestroyContext(display, context);
+  }
+  eglReleaseThread();
+  __atomic_store_n(&compiler.done, 1, __ATOMIC_RELEASE);
+  while (!__atomic_load_n(&compiler.stopping, __ATOMIC_ACQUIRE) &&
+         !android_gpu_programs_ready()) {
+    usleep(1000);
+  }
+}
+
+static void take_programs(void) {
+  __atomic_store_n(&compiler.stopping, 1, __ATOMIC_RELEASE);
+  zx_executor_destroy(compiler.worker);
+  compiler.worker = NULL;
+  if (compiler.programs) {
+    three_surface_take_programs(three.surface, compiler.programs);
+    compiler.programs = NULL;
+  } else {
+    compiler.unavailable = 1;
+  }
+}
+
+static int programs_ready(const Scene3d *scene) {
+  if (compiler.worker && __atomic_load_n(&compiler.done, __ATOMIC_ACQUIRE)) {
+    take_programs();
+  }
+  if (compiler.unavailable) {
+    return 1; /* Context sharing unavailable. The drawing context links as usual. */
+  }
+  unsigned mask = three_surface_missing_programs(three.surface, scene);
+  if (!mask || compiler.worker) {
+    return !mask;
+  }
+  compiler.display = eglGetCurrentDisplay();
+  compiler.parent = eglGetCurrentContext();
+  EGLint id, count;
+  if (eglQueryContext(compiler.display, compiler.parent, EGL_CONFIG_ID, &id)) {
+    EGLint attributes[] = {EGL_CONFIG_ID, id, EGL_NONE};
+    if (eglChooseConfig(compiler.display, attributes, &compiler.config, 1, &count) &&
+        count) {
+      compiler.mask = mask;
+      compiler.done = compiler.stopping = 0;
+      compiler.worker = zx_executor_create(
+          &(ZxExecutorConfig){.workers = 1, .capacity = 1, .name = "zx-shaders"});
+      if (compiler.worker &&
+          !zx_executor_submit(compiler.worker, (ZxTask){.run = compile_programs})) {
+        return 0;
+      }
+      zx_executor_destroy(compiler.worker);
+      compiler.worker = NULL;
+    }
+  }
+  compiler.unavailable = 1;
+  return 1;
+}
+
 int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width,
                         int height) {
   (void)user;
@@ -374,7 +469,9 @@ int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width
                                            .gone = gpu_three_picture_gone});
   }
   const Scene3d *scene = gpu_three_frame_scene(frame);
-  if (three_surface_ready(three.surface, scene)) {
+  int linked = programs_ready(scene);
+  int uploaded = three_surface_ready(three.surface, scene);
+  if (linked && uploaded) {
     three_surface_draw_frame(three.surface, scene, gpu_three_frame_serial(frame),
                              framebuffer, width, height);
 #if ZIRAN_ANDROID_FRAME_TIMING
@@ -395,9 +492,11 @@ int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width
     }
 #endif
   } else {
-    /* Large textures would hold up the whole page. The scene follows. */
+    /* Upload alongside the compiler. Each signals completion independently. */
     three_surface_empty(framebuffer);
-    android_gpu_unfinished();
+    if (!uploaded) {
+      android_gpu_unfinished();
+    }
   }
   trace_end();
   return 1;
@@ -412,6 +511,10 @@ void android_scene3d_gpu_trim(void) {
 }
 
 void android_scene3d_gpu_close(void) {
+  if (compiler.worker) {
+    take_programs();
+  }
+  compiler.unavailable = 0;
   three_surface_destroy(three.surface);
   three.surface = NULL;
 #if ZIRAN_ANDROID_FRAME_TIMING

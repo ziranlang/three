@@ -122,6 +122,15 @@ void three_surface_destroy(ThreeSurface *surface) {
   free(surface);
 }
 
+unsigned three_surface_missing_programs(const ThreeSurface *surface,
+                                        const Scene3d *scene) {
+  return three_renderer_missing_programs(surface->renderer, scene);
+}
+
+void three_surface_take_programs(ThreeSurface *surface, ThreePrograms *programs) {
+  three_renderer_take_programs(surface->renderer, programs);
+}
+
 void three_surface_pictures(ThreeSurface *surface, ThreePictures pictures) {
   three_renderer_pictures(surface->renderer, pictures);
 }

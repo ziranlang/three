@@ -1271,8 +1271,14 @@ static void set_standard_scene(const ThreeRenderer *r, const Scene3d *scene,
   }
 }
 
-static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d,
-                          const ModelMaterial *model, const float world[16]) {
+typedef struct {
+  const AppImage *map_image;
+  float alpha_test, dash_period;
+  int lit, use_fog, tone_mapped, kind;
+} StandardDraw;
+
+static StandardDraw standard_draw(const Scene3d *scene, const Scene3dDraw *d,
+                                  const ModelMaterial *model) {
   const Scene3dMaterial *m = d->material;
   const AppImage *map_image = model->color ? model->map : m->has_map ? &m->map : NULL;
   float alpha_test = model->alpha == 2 ? model->alpha_cutoff : m->alpha_test;
@@ -1300,10 +1306,67 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
     /* Only omit the sampler and discard paths when neither can run. */
     kind = !map_image && alpha_test <= 0 && dash_period <= 0 ? RigidLitSolid : RigidLit;
   }
-  StandardProgram *p = &r->standard[kind];
+  return (StandardDraw){map_image, alpha_test,  dash_period, lit,
+                        use_fog,   tone_mapped, kind};
+}
+
+struct ThreePrograms {
+  StandardProgram standard[StandardProgramCount];
+};
+
+unsigned three_renderer_missing_programs(const ThreeRenderer *r, const Scene3d *scene) {
+  unsigned mask = 0;
+  for (size_t i = 0; i < scene->draw_count; i++) {
+    const Scene3dDraw *draw = &scene->draws[i];
+    const Scene3dMaterial *m = draw->material;
+    ModelMaterial model = model_material(m);
+    if (!model.color &&
+        (m->kind == Scene3dMaterialShader || m->kind == Scene3dMaterialRawShader)) {
+      continue;
+    }
+    int kind = standard_draw(scene, draw, &model).kind;
+    if (!r->standard[kind].program) {
+      mask |= 1u << kind;
+    }
+  }
+  return mask;
+}
+
+ThreePrograms *three_programs_compile(unsigned mask) {
+  ThreePrograms *programs = calloc(1, sizeof *programs);
+  if (!programs) {
+    fail("cannot allocate the 3D programs");
+  }
+  for (int i = 0; i < StandardProgramCount; i++) {
+    if (mask & (1u << i)) {
+      create_standard(&programs->standard[i], i);
+    }
+  }
+  return programs;
+}
+
+void three_renderer_take_programs(ThreeRenderer *r, ThreePrograms *programs) {
+  for (int i = 0; i < StandardProgramCount; i++) {
+    StandardProgram *p = &programs->standard[i];
+    if (p->program) {
+      if (r->standard[i].program) {
+        glDeleteProgram(p->program);
+      } else {
+        r->standard[i] = *p;
+      }
+    }
+  }
+  free(programs);
+}
+
+static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d,
+                          const ModelMaterial *model, const float world[16]) {
+  const Scene3dMaterial *m = d->material;
+  StandardDraw params = standard_draw(scene, d, model);
+  StandardProgram *p = &r->standard[params.kind];
   if (!p->program) {
     uint64_t shader_started = three_timing() ? timing_now() : 0;
-    create_standard(p, kind);
+    create_standard(p, params.kind);
     if (shader_started) {
       r->shader_ns += timing_now() - shader_started;
     }
@@ -1328,13 +1391,13 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform3fv(p->emissive, 1, emissive);
   glUniform1f(p->roughness, m->roughness);
   glUniform1f(p->metalness, m->metalness);
-  glUniform1f(p->alpha_test, alpha_test);
-  if (lit && !model->palette) {
+  glUniform1f(p->alpha_test, params.alpha_test);
+  if (params.lit && !model->palette) {
     glUniform1i(p->standard_material, m->kind == Scene3dMaterialStandard);
   }
   glUniform1i(p->model_alpha, model->alpha);
   glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
-  glUniform1i(p->tone_mapped, tone_mapped);
+  glUniform1i(p->tone_mapped, params.tone_mapped);
 
   /* Sizes are canvas pixels. A perspective view shrinks points with distance,
    * as three.js does with half the drawing height as the reference. */
@@ -1343,15 +1406,15 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform1f(p->point_size, attenuate ? m->size : m->size * sampling);
   glUniform1f(p->point_scale, attenuate ? r->viewport[3] * .5f : 0);
   glUniform1i(p->point_map, d->primitive == Scene3dPointList);
-  glUniform3f(p->dash, m->dash_scale, m->dash_size, dash_period);
+  glUniform3f(p->dash, m->dash_scale, m->dash_size, params.dash_period);
 
-  glUniform1i(p->use_fog, use_fog);
+  glUniform1i(p->use_fog, params.use_fog);
 
   if (model->palette) {
     use_skin_palette(r, model);
   }
   glActiveTexture(GL_TEXTURE0);
-  GLuint map = map_image ? texture(r, map_image, scene->output_srgb) : 0;
+  GLuint map = params.map_image ? texture(r, params.map_image, scene->output_srgb) : 0;
   if (model->map && !map) {
     fail("cannot decode glTF base texture");
   }

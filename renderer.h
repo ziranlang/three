@@ -36,6 +36,14 @@ int three_renderer_ready(ThreeRenderer *, const Scene3d *);
 /* Uploads a small part of one texture. Answers 0 once there was none left. */
 int three_renderer_step(ThreeRenderer *);
 
+/* A host can compile the missing built-in programs in a shared GLES context.
+ * Only the mask crosses to the compiler. The render thread takes ownership of
+ * the linked programs when the compiler has released its context. */
+typedef struct ThreePrograms ThreePrograms;
+ThreePrograms *three_programs_compile(unsigned mask);
+unsigned three_renderer_missing_programs(const ThreeRenderer *, const Scene3d *);
+void three_renderer_take_programs(ThreeRenderer *, ThreePrograms *);
+
 void three_renderer_pictures(ThreeRenderer *, ThreePictures);
 
 /* Nothing in 3D is shown now: frees the geometry and the textures nobody wants. */
