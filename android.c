@@ -1,5 +1,9 @@
 #include "surface.h"
 #include "png.h"
+#ifdef ZIRAN_ANDROID_AVIF
+#include "../avif/decode.h"
+#include <avif/avif.h>
+#endif
 #include "platform/android/gpu.h"
 #include "platform/gpu/three_snapshot.h"
 #include "runtime/threading.h"
@@ -36,14 +40,23 @@ static void fail(const char *message) {
   abort();
 }
 
-/* A large PNG is decoded beside the program. Until all pictures of a scene are there,
- * its canvas keeps the frame it showed before. A new canvas is empty. */
+#ifdef ZIRAN_ANDROID_AVIF
+/* BitmapFactory on older Android releases cannot decode AVIF. Three needs
+ * straight RGBA, exactly as returned by the shared decoder. */
+static unsigned char *avif_pixels(const AppImage *image, int *width, int *height) {
+  return avif_decode_rgba(image->bytes, image->length, width, height);
+}
+#endif
+
+/* A large texture is decoded beside the program. Until all pictures of a scene are
+ * there, its canvas keeps the frame it showed before. A new canvas is empty. */
 enum { DECODE_WORKERS = 2, DECODE_WAITING = 64, DECODE_AT_ONCE = 16384 };
 
 typedef struct {
   const unsigned char *source; /* tells pictures apart, never read by the worker */
   size_t length;
   int resource, width, height, done;
+  ThreeImageDecoder decode;
   unsigned char *bytes, *rgba;
 } Picture;
 
@@ -68,9 +81,9 @@ static void picture_free(Picture *p) {
 
 static void picture_decode(void *payload) {
   Picture *p = payload;
-  AppImage image = {.bytes = p->bytes, .length = p->length, .mime = "image/png"};
+  AppImage image = {.bytes = p->bytes, .length = p->length};
   if (!__atomic_load_n(&pictures.stopping, __ATOMIC_RELAXED)) {
-    p->rgba = three_png_pixels(&image, &p->width, &p->height);
+    p->rgba = p->decode(&image, &p->width, &p->height);
   }
   __atomic_store_n(&p->done, 1, __ATOMIC_RELEASE);
 }
@@ -80,7 +93,7 @@ static int picture_done(const Picture *p) {
 }
 
 /* Returns 0 when the picture has to be decoded at once. */
-static int picture_start(const AppImage *image) {
+static int picture_start(const AppImage *image, ThreeImageDecoder decode) {
   if (pictures.count == DECODE_WAITING) {
     return 0;
   }
@@ -93,7 +106,8 @@ static int picture_start(const AppImage *image) {
   if (!p) {
     return 0;
   }
-  *p = (Picture){.source = image->bytes,
+  *p = (Picture){.decode = decode,
+                 .source = image->bytes,
                  .length = image->length,
                  .resource = image->resource,
                  .bytes = malloc(image->length)};
@@ -112,11 +126,12 @@ static int picture_start(const AppImage *image) {
   return 1;
 }
 
-static unsigned char *png_image(const AppImage *image, int *width, int *height) {
+static unsigned char *picture_pixels(const AppImage *image, ThreeImageDecoder decode,
+                                     int *width, int *height) {
   for (int i = 0; i < pictures.count; i++) {
     Picture *p = pictures.items[i];
     if (p->source != image->bytes || p->length != image->length ||
-        p->resource != image->resource) {
+        p->resource != image->resource || p->decode != decode) {
       continue;
     }
     if (!picture_done(p)) {
@@ -132,8 +147,8 @@ static unsigned char *png_image(const AppImage *image, int *width, int *height) 
     pictures.items[i] = pictures.items[--pictures.count];
     return rgba;
   }
-  if (image->length <= DECODE_AT_ONCE || !picture_start(image)) {
-    return three_png_pixels(image, width, height);
+  if (image->length <= DECODE_AT_ONCE || !picture_start(image, decode)) {
+    return decode(image, width, height);
   }
   pictures.missing = 1;
   *width = -1;
@@ -169,8 +184,13 @@ static unsigned char *decode_image(const AppImage *source, int *width, int *heig
   if (!app_load_image(&image)) {
     return NULL;
   }
+#ifdef ZIRAN_ANDROID_AVIF
+  if (avifPeekCompatibleFileType(&(avifROData){image.bytes, image.length})) {
+    return picture_pixels(&image, avif_pixels, width, height);
+  }
+#endif
   if (!strcmp(image.mime, "image/png")) {
-    return png_image(&image, width, height);
+    return picture_pixels(&image, three_png_pixels, width, height);
   }
   if (image.length > INT_MAX) {
     fail("texture resource is too large");
