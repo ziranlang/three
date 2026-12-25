@@ -204,8 +204,15 @@ static unsigned char *decode_image(const AppImage *source, int *width, int *heig
   jobject bitmap =
       (*env)->CallStaticObjectMethod(env, three.presentation, three.decode, bytes);
   (*env)->DeleteLocalRef(env, bytes);
-  if ((*env)->ExceptionCheck(env) || !bitmap) {
-    fail("cannot decode texture image");
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    __android_log_print(ANDROID_LOG_ERROR, "Three",
+                        "Texture decode failed (%s, %zu bytes)", image.mime,
+                        image.length);
+    return NULL;
+  }
+  if (!bitmap) {
+    return NULL;
   }
   AndroidBitmapInfo info;
   void *pixels;

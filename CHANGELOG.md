@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Open 3D scenes with AVIF textures on older Android devices without crashing.
+- Open 3D scenes with AVIF textures on older Android devices and report unreadable textures without aborting.
 - Use less graphics memory for 3D views by drawing into the compositor’s target and discarding spent depth data.
 - Android prepares built-in shaders in the background and uploads textures in small steps so the page stays responsive while a 3D figure loads.
 - A texture is held once, on the graphics side, and an app keeps little of a 3D page that was left.
