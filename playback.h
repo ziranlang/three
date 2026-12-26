@@ -130,32 +130,54 @@ static zx_value property_op(zx_value cap, zx_value args) {
   return zxv_undefined();
 }
 
+/* The front of the group holds cached objects, followed by active objects.
+ * Keep a UUID index so activation and removal move only the boundary item. */
+static void group_put(zx_value objects, zx_value indices, int slot, zx_value item) {
+  write_index(objects, slot, item);
+  zxv_set(indices, u_get(item, "uuid"), zxv_number(slot));
+}
+
 static zx_value group_op(zx_value cap, zx_value args) {
-  zx_value self = u_at(cap, 0), active = u_get(self, "_active"),
-           all = u_get(self, "_all"), stats = u_get(u_get(self, "stats"), "objects");
-  int op = u_int(cap, 1);
+  zx_value self = u_at(cap, 0), objects = u_get(self, "_objects"),
+           indices = u_get(self, "_indicesByUUID");
+  int op = u_int(cap, 1), cached = (int)u_num(self, "nCachedObjects_");
   for (size_t i = 0; i < u_length(args); i++) {
-    zx_value obj = u_at(args, i);
-    if (!u_is_object(obj)) {
+    zx_value item = u_at(args, i), id = u_get(item, "uuid"),
+             index = zxv_get(indices, id);
+    if (u_is_undefined(index)) {
+      if (op == 0) {
+        group_put(objects, indices, (int)u_length(objects), item);
+      }
       continue;
     }
-    int a = three_index(active, obj), b = three_index(all, obj);
-    if (op == 0) {
-      if (a < 0) {
-        u_push(active, obj);
+    int slot = (int)zxv_as_number(index);
+    if (op == 0 && slot < cached) {
+      --cached;
+      group_put(objects, indices, slot, u_at(objects, cached));
+      group_put(objects, indices, cached, item);
+    } else if (op == 1 && slot >= cached) {
+      group_put(objects, indices, slot, u_at(objects, cached));
+      group_put(objects, indices, cached, item);
+      cached++;
+    } else if (op == 2) {
+      zxv_delete_property(indices, id);
+      int last = (int)u_length(objects) - 1;
+      if (slot < cached) {
+        --cached;
+        group_put(objects, indices, slot, u_at(objects, cached));
+        group_put(objects, indices, cached, u_at(objects, last));
+      } else if (last > 0) {
+        /* r180 also indexes the last active object when it is itself
+         * the item being uncached. This affects a later add of that UUID. */
+        group_put(objects, indices, slot, u_at(objects, last));
       }
-      if (b < 0) {
-        u_push(all, obj);
-      }
-    } else {
-      three_remove(active, a);
-      if (op == 2) {
-        three_remove(all, b);
-      }
+      zxv_method0(objects, "pop");
     }
   }
-  u_number(stats, "total", u_length(all));
-  u_number(stats, "inUse", u_length(active));
+  u_number(self, "nCachedObjects_", cached);
+  zx_value stats = u_get(u_get(self, "stats"), "objects");
+  u_number(stats, "total", u_length(objects));
+  u_number(stats, "inUse", (double)u_length(objects) - cached);
   return zxv_undefined();
 }
 
@@ -397,8 +419,10 @@ static zx_value playback_item(int kind, zx_value args) {
   if (kind == GROUP_ANIM) {
     u_set(obj, "isAnimationObjectGroup", zxv_boolean(1));
     u_set(obj, "stats", zxv_record("objects", zxv_object()));
-    u_set(obj, "_active", zxv_array());
-    u_set(obj, "_all", zxv_array());
+    u_set(obj, "uuid", three_uuid());
+    u_number(obj, "nCachedObjects_", 0);
+    u_set(obj, "_objects", zxv_array());
+    u_set(obj, "_indicesByUUID", zxv_object());
     const char *names[] = {"add", "remove", "uncache"};
     motion_methods(obj, names, u_count(names), kind, group_op);
     group_op(zxv_list(obj, zxv_number(0)), args);

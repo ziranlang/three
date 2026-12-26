@@ -24,6 +24,11 @@ enum {
   CLEAR_OBJECT,
   TRAVERSE,
   TRAVERSE_VISIBLE,
+  TRAVERSE_ANCESTORS,
+  BY_ID,
+  BY_NAME,
+  BY_PROPERTY,
+  ALL_BY_PROPERTY,
   LOOK_AT
 };
 
@@ -40,18 +45,62 @@ static void detach(zx_value child) {
               zxv_record("type", zxv_string("childremoved"), "child", child));
 }
 
+/* Search the object hierarchy in insertion order. Renderer-only children
+ * such as geometry and material elements are not scene objects. */
+static zx_value search_tree(zx_value obj, zx_value key, zx_value value,
+                            zx_value matches) {
+  if (zxv_equal(zxv_get(obj, key), value)) {
+    if (u_is_undefined(matches)) {
+      return obj;
+    }
+    u_push(matches, obj);
+  }
+  zx_value children = u_get(obj, "children");
+  for (size_t i = 0; i < u_length(children); i++) {
+    zx_value child = u_at(children, i);
+    if (zxv_truth(u_get(child, "isObject3D"))) {
+      zx_value found = search_tree(child, key, value, matches);
+      if (!u_is_undefined(found)) {
+        return found;
+      }
+    }
+  }
+  return zxv_undefined();
+}
+
 static zx_value tree_action(zx_value captures, zx_value args) {
   zx_value obj = u_at(captures, 0), children = u_get(obj, "children");
   int op = u_int(captures, 1);
   if (op == DETACH_OBJECT) {
     detach(obj);
   } else if (op == CLEAR_OBJECT) {
-    for (int i = (int)u_length(children) - 1; i >= 0; i--) {
-      zx_value child = u_at(children, i);
-      if (zxv_truth(u_get(child, "isObject3D"))) {
+    /* remove(...children) snapshots the list before any removed event.
+     * A listener can move a later child or append a new one. */
+    zx_value original = zxv_method0(children, "slice");
+    for (size_t i = 0; i < u_length(original); i++) {
+      zx_value child = u_at(original, i);
+      if (zxv_equal(u_get(child, "parent"), obj)) {
         detach(child);
       }
     }
+  } else if (op == TRAVERSE_ANCESTORS) {
+    for (zx_value parent = u_get(obj, "parent"); u_is_object(parent);
+         parent = u_get(parent, "parent")) {
+      zxv_call1(u_at(args, 0), parent);
+    }
+    return zxv_undefined();
+  } else if (op == ALL_BY_PROPERTY) {
+    zx_value matches = u_at(args, 2);
+    if (u_is_undefined(matches)) {
+      matches = zxv_array();
+    }
+    search_tree(obj, u_at(args, 0), u_at(args, 1), matches);
+    return matches;
+  } else if (op == BY_ID || op == BY_NAME || op == BY_PROPERTY) {
+    zx_value key =
+        op == BY_PROPERTY ? u_at(args, 0) : zxv_string(op == BY_ID ? "id" : "name");
+    return search_tree(obj, key, u_at(args, op == BY_PROPERTY ? 1 : 0),
+                       zxv_undefined());
   } else if (op == TRAVERSE || op == TRAVERSE_VISIBLE) {
     if (op == TRAVERSE_VISIBLE && !zxv_truth(u_get(obj, "visible"))) {
       return zxv_undefined();
@@ -99,16 +148,37 @@ static zx_value tree_action(zx_value captures, zx_value args) {
   return obj;
 }
 
+static unsigned next_object_id;
+
 static zx_value object3d(zx_value tag, const char *type) {
   zx_value node = u_element(tag, zxv_object(), zxv_array());
   u_set(node, "type", zxv_string(type));
   attach_events(node);
+  u_set(node, "uuid", three_uuid());
   u_set(node, "parent", zxv_null());
   u_set(node, "name", zxv_string(""));
+  zxv_define_property(node, zxv_string("id"),
+                      zxv_record("value", zxv_number(next_object_id++)));
+  u_set(node, "userData", zxv_object());
+  u_set(node, "up", vec3(0, 1, 0));
+  u_set(node, "animations", zxv_array());
+  u_set(node, "castShadow", zxv_boolean(0));
+  u_set(node, "receiveShadow", zxv_boolean(0));
+  u_set(node, "frustumCulled", zxv_boolean(1));
+  u_number(node, "renderOrder", 0);
   u_set(node, "isObject3D", zxv_boolean(1));
   u_set(node, "layers", make_layers());
-  const char *methods[] = {"add",   "remove",   "removeFromParent",
-                           "clear", "traverse", "traverseVisible",
+  const char *methods[] = {"add",
+                           "remove",
+                           "removeFromParent",
+                           "clear",
+                           "traverse",
+                           "traverseVisible",
+                           "traverseAncestors",
+                           "getObjectById",
+                           "getObjectByName",
+                           "getObjectByProperty",
+                           "getObjectsByProperty",
                            "lookAt"};
   for (int i = 0; i <= LOOK_AT; i++) {
     u_set(node, methods[i], u_bind(tree_action, node, i, 0));
@@ -126,11 +196,15 @@ static zx_value object3d(zx_value tag, const char *type) {
 }
 
 zx_value three_group(void) {
-  return object3d(zxv_string("group"), "Group");
+  zx_value node = object3d(zxv_string("group"), "Group");
+  u_set(node, "isGroup", zxv_boolean(1));
+  return node;
 }
 
 zx_value three_scene(void) {
-  return object3d(zxv_string("group"), "Scene");
+  zx_value node = object3d(zxv_string("group"), "Scene");
+  u_set(node, "isScene", zxv_boolean(1));
+  return node;
 }
 
 zx_value three_mesh(zx_value geometry, zx_value material) {
@@ -277,6 +351,18 @@ static zx_value radial_geometry(int kind, zx_value args) {
 
 static zx_value update_bones(zx_value root, zx_value args);
 
+/* Point and spot lights expose luminous intensity through the renderer's
+ * live intensity property. Their luminous power uses different solid angles. */
+static zx_value light_power(zx_value captures, zx_value args) {
+  zx_value node = u_at(captures, 0);
+  double solid_angle = u_at_number(captures, 1);
+  if (u_length(args)) {
+    u_number(node, "intensity", u_at_number(args, 0) / solid_angle);
+    return zxv_undefined();
+  }
+  return zxv_number(u_num(node, "intensity") * solid_angle);
+}
+
 static zx_value make_scene_item(zx_value which, zx_value args) {
   int kind = (int)zxv_as_number(which);
   if (kind >= RING_SHAPE) {
@@ -307,10 +393,17 @@ static zx_value make_scene_item(zx_value which, zx_value args) {
     return node;
   }
   scene_number(node, "intensity", u_at(args, 1), 1);
+  zx_value power = zxv_bind(
+      light_power, zxv_list(node, zxv_number(kind == POINT_LIGHT ? 12.566370614359172
+                                                                 : 3.141592653589793)));
+  zxv_define_property(node, zxv_string("power"),
+                      zxv_record("get", power, "set", power));
   scene_number(node, "distance", u_at(args, 2), 0);
   scene_number(node, "decay", u_at(args, kind == SPOT_LIGHT ? 5 : 3), 2);
   if (kind == SPOT_LIGHT) {
     u_set(node, "isSpotLight", zxv_boolean(1));
+    u_set(node, "target", object3d(zxv_string("group"), "Object3D"));
+    u_set(node, "map", zxv_null());
     u_number(u_get(node, "position"), "y", 1);
     scene_number(node, "angle", u_at(args, 3), 1.0471975511965976);
     scene_number(node, "penumbra", u_at(args, 4), 0);

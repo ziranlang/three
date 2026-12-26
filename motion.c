@@ -352,6 +352,7 @@ static zx_value motion_item(int kind, zx_value args) {
     zx_value obj = zxv_record("name", a, "duration", three_option(b, -1), "tracks",
                               zxv_is_array(d) ? d : zxv_array(), "blendMode",
                               three_option(opt, 2500));
+    u_set(obj, "uuid", three_uuid());
     const char *names[] = {"resetDuration", "trim", "validate", "optimize", "clone"};
     motion_methods(obj, names, u_count(names), kind, clip_op);
     if (u_num(obj, "duration") < 0) {

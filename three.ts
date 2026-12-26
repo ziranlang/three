@@ -50,6 +50,20 @@ import {
 export interface Object3D extends EventDispatcher {
   name: string;
   isObject3D: boolean;
+  readonly id: number;
+  uuid: string;
+  userData: Record<string, any>;
+  up: Vector3;
+  animations: AnimationClip[];
+  castShadow: boolean;
+  receiveShadow: boolean;
+  frustumCulled: boolean;
+  renderOrder: number;
+  getObjectByName(name: string): Object3D | undefined;
+  getObjectById(id: number): Object3D | undefined;
+  getObjectByProperty(name: string, value: any): Object3D | undefined;
+  getObjectsByProperty(name: string, value: any, target?: Object3D[]): Object3D[];
+  traverseAncestors(callback: (object: Object3D) => void): void;
   parent: Object3D | null;
   layers: Layers;
   remove(...objects: Object3D[]): Object3D;
@@ -79,8 +93,17 @@ export interface MaterialParameters {
   side?: number;
 }
 
-export const Group = three_group as unknown as { new (): Object3D };
-export const Scene = three_scene as unknown as { new (): Object3D };
+export interface Group extends Object3D {
+  readonly isGroup: boolean;
+}
+
+export const Group = three_group as unknown as { new (): Group };
+
+export interface Scene extends Object3D {
+  readonly isScene: boolean;
+}
+
+export const Scene = three_scene as unknown as { new (): Scene };
 export const Mesh = three_mesh as unknown as {
   new (
     geometry: Element | BufferGeometry | RadialGeometry,
@@ -671,11 +694,19 @@ export interface Light extends Object3D {
 }
 
 export interface PointLight extends Light {
+  readonly isPointLight: boolean;
+  power: number;
   distance: number;
   decay: number;
 }
 
-export interface SpotLight extends PointLight {
+export interface SpotLight extends Light {
+  readonly isSpotLight: boolean;
+  power: number;
+  distance: number;
+  decay: number;
+  target: Object3D;
+  map: Texture | null;
   angle: number;
   penumbra: number;
 }
@@ -2090,6 +2121,7 @@ export const BooleanKeyframeTrack = motion.BooleanKeyframeTrack as TrackConstruc
 export const StringKeyframeTrack = motion.StringKeyframeTrack as TrackConstructor;
 
 export interface AnimationClip {
+  uuid: string;
   name: string;
   duration: number;
   tracks: KeyframeTrack[];
@@ -2143,6 +2175,9 @@ export const PropertyMixer = motion.PropertyMixer as {
 };
 
 export interface AnimationObjectGroup {
+  readonly isAnimationObjectGroup: boolean;
+  readonly uuid: string;
+  readonly nCachedObjects_: number;
   stats: { objects: { total: number; inUse: number } };
   add(...objects: Object3D[]): void;
   remove(...objects: Object3D[]): void;

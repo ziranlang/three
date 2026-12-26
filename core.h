@@ -3,6 +3,29 @@
 
 #include "../ui/components.h"
 
+/* Object and clip identifiers use the UUID v4 layout, including the variant
+ * bits in the first nibble of the fourth group. */
+static inline zx_value three_uuid(void) {
+  zx_value hex = zxv_random_id();
+  unsigned short units[36];
+  unsigned j = 0;
+  for (unsigned i = 0; i < 36; i++) {
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      units[i] = '-';
+      continue;
+    }
+    unsigned c = u_code(hex, j++);
+    if (i == 14) {
+      c = '4';
+    } else if (i == 19) {
+      unsigned value = c <= '9' ? c - '0' : c - 'a' + 10;
+      c = "89ab"[value & 3];
+    }
+    units[i] = (unsigned short)c;
+  }
+  return zxv_units_from(units, 36);
+}
+
 static inline zx_value three_option(zx_value value, double initial) {
   return u_is_undefined(value) ? zxv_number(initial) : value;
 }
