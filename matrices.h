@@ -1,6 +1,7 @@
 #ifndef THREE_MATRICES_H
 #define THREE_MATRICES_H
 #include "../ui/components.h"
+#include "../math/ziran_vector3.h"
 
 static zx_value matrix(int rank, zx_value args);
 
@@ -24,6 +25,27 @@ enum {
   MATRIX_ROTATE_Y,
   MATRIX_ROTATE_Z
 };
+
+/* Three.js r180 Matrix3.invert uses cofactors. Cross products of the three
+ * columns give the rows of the adjugate in the same arithmetic order, down
+ * to signed zero. Read all inputs before mutating the public elements array. */
+static void matrix3_invert(zx_value elements) {
+  ZxMathVec3 columns[3];
+  for (int i = 0; i < 3; i++) {
+    columns[i] = zx_vec3(u_at_number(elements, 3 * i), u_at_number(elements, 3 * i + 1),
+                         u_at_number(elements, 3 * i + 2));
+  }
+  ZxMathVec3 rows[3] = {zx_vec3_cross(columns[1], columns[2]),
+                        zx_vec3_cross(columns[2], columns[0]),
+                        zx_vec3_cross(columns[0], columns[1])};
+  double det = zx_vec3_dot(columns[0], rows[0]);
+  for (int i = 0; i < 3; i++) {
+    ZxMathVec3 row = det == 0 ? zx_vec3(0, 0, 0) : zx_vec3_scale(rows[i], 1 / det);
+    zxv_set(elements, zxv_number(i), zxv_number(row.x));
+    zxv_set(elements, zxv_number(i + 3), zxv_number(row.y));
+    zxv_set(elements, zxv_number(i + 6), zxv_number(row.z));
+  }
+}
 
 /* Gauss-Jordan elimination on a private augmented matrix. Public storage
  * remains column-major and the original elements array keeps its identity. */
@@ -98,6 +120,10 @@ static void matrix_product(zx_value out, zx_value left, zx_value right, int n) {
 static zx_value matrix_op(zx_value captured, zx_value args) {
   zx_value self = u_at(captured, 0), e = u_get(self, "elements"), arg = u_at(args, 0);
   int op = u_int(captured, 1), n = u_int(captured, 2);
+  if (op == MATRIX_INVERT && n == 3) {
+    matrix3_invert(e);
+    return self;
+  }
   if (op == MATRIX_DET || op == MATRIX_INVERT) {
     double d = eliminate(e, n, op == MATRIX_INVERT);
     return op == MATRIX_DET ? zxv_number(d) : self;

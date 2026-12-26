@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Matrix3 inversion matches Three.js r180 rounding and signed zeros for translated and dense matrices.
 - Open 3D scenes with AVIF textures on older Android devices and report unreadable textures without aborting.
 - Use less graphics memory for 3D views by drawing into the compositor’s target and discarding spent depth data.
 - Android prepares built-in shaders in the background and uploads textures in small steps so the page stays responsive while a 3D figure loads.
