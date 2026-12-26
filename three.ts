@@ -1454,6 +1454,10 @@ import { three_textures } from "./textures.c";
 const textures: any = three_textures();
 
 export interface Source {
+  readonly id: number;
+  readonly isSource: boolean;
+  uuid: string;
+  needsUpdate: boolean;
   data: any;
   dataReady: boolean;
   version: number;
@@ -1464,6 +1468,20 @@ export interface Source {
 export const Source = textures.Source as { new (data?: any): Source };
 
 export interface Texture extends EventDispatcher {
+  readonly id: number;
+  readonly isTexture: boolean;
+  uuid: string;
+  needsUpdate: boolean;
+  needsPMREMUpdate: boolean;
+  pmremVersion: number;
+  premultiplyAlpha: boolean;
+  matrixAutoUpdate: boolean;
+  isArrayTexture: boolean;
+  isRenderTargetTexture: boolean;
+  renderTarget: RenderTarget | null;
+  internalFormat: string | null;
+  userData: Record<string, any>;
+  onUpdate: ((texture: Texture) => void) | null;
   name: string;
   source: Source;
   image: any;
@@ -1514,6 +1532,11 @@ export interface CubeTexture extends Texture {
 }
 
 export interface DepthTexture extends Texture {
+  image: { width: number; height: number; depth: number };
+  source: Source;
+  renderTarget: RenderTarget | null;
+  clone(): DepthTexture;
+  copy(source: DepthTexture): DepthTexture;
   compareFunction: number | null;
 }
 
@@ -1530,6 +1553,13 @@ export interface VideoFrameTexture extends VideoTexture {
 }
 
 export interface RenderTarget extends EventDispatcher {
+  readonly isRenderTarget: boolean;
+  resolveDepthBuffer: boolean;
+  resolveStencilBuffer: boolean;
+  multiview: boolean;
+  depthTexture: DepthTexture | null;
+  copy(source: RenderTarget): RenderTarget;
+  clone(): RenderTarget;
   width: number;
   height: number;
   depth: number;

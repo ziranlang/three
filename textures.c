@@ -42,13 +42,27 @@ static zx_value source_method(zx_value captured, zx_value args) {
   } else if (u_is_object(data)) {
     image = source_image(data);
   }
-  return zxv_record("url", image);
+  return zxv_record("uuid", u_get(obj, "uuid"), "url", image);
+}
+
+static unsigned next_source_id, next_texture_id;
+
+static zx_value mark_source(zx_value obj, zx_value args) {
+  if (zxv_equal(u_at(args, 0), zxv_boolean(1))) {
+    u_number(obj, "version", u_num(obj, "version") + 1);
+  }
+  return zxv_undefined();
 }
 
 static zx_value source(zx_value data) {
   zx_value obj = zxv_record("isSource", zxv_boolean(1), "data",
                             u_is_undefined(data) ? zxv_null() : data, "dataReady",
                             zxv_boolean(1), "version", zxv_number(0));
+  zxv_define_property(obj, zxv_string("id"),
+                      zxv_record("value", zxv_number(next_source_id++)));
+  u_set(obj, "uuid", three_uuid());
+  zxv_define_property(obj, zxv_string("needsUpdate"),
+                      zxv_record("set", zxv_bind(mark_source, obj)));
   u_set(obj, "getSize", u_bind(source_method, obj, 0, 0));
   u_set(obj, "toJSON", u_bind(source_method, obj, 1, 0));
   return obj;
@@ -114,6 +128,40 @@ static void touch_texture(zx_value obj) {
   u_number(src, "version", u_num(src, "version") + 1);
 }
 
+static zx_value texture_update(zx_value captured, zx_value args) {
+  zx_value obj = u_at(captured, 0);
+  if (zxv_equal(u_at(args, 0), zxv_boolean(1))) {
+    if (u_int(captured, 1)) {
+      u_number(obj, "pmremVersion", u_num(obj, "pmremVersion") + 1);
+    } else {
+      touch_texture(obj);
+    }
+  }
+  return zxv_undefined();
+}
+
+/* All samplers of a source see replacements of its image immediately. */
+static zx_value texture_image(zx_value obj, zx_value args) {
+  zx_value src = u_get(obj, "source");
+  if (u_length(args)) {
+    zx_value image = u_at(args, 0);
+    u_set(src, "data", u_is_undefined(image) ? zxv_null() : image);
+  }
+  return u_get(src, "data");
+}
+
+static zx_value independent_image(zx_value texture) {
+  zx_value image = u_get(texture, "image"), copy = zxv_object();
+  if (u_is_object(image) || zxv_is_array(image)) {
+    zx_value keys = zxv_keys(image);
+    for (size_t i = 0; i < u_length(keys); i++) {
+      zx_value key = u_at(keys, i);
+      zxv_set(copy, key, zxv_get(image, key));
+    }
+  }
+  return source(copy);
+}
+
 static double wrap_uv(double u, int mode) {
   if (u >= 0 && u <= 1) {
     return u;
@@ -150,8 +198,7 @@ static zx_value layer_contains(zx_value self, zx_value args) {
 static void copy_sampler(zx_value dest, zx_value src) {
   const char *fields[] = {"name",
                           "source",
-                          "image",
-                          "images",
+                          "renderTarget",
                           "channel",
                           "mapping",
                           "wrapS",
@@ -185,7 +232,23 @@ static void copy_sampler(zx_value dest, zx_value src) {
     zxv_call1(u_get(u_get(dest, copies[i]), "copy"), u_get(src, copies[i]));
   }
   u_set(dest, "mipmaps", zxv_method0(u_get(src, "mipmaps"), "slice"));
+  u_set(
+      dest, "userData",
+      u_get(zxv_json_parse_safe(zxv_json_stringify(u_get(src, "userData"))), "value"));
   touch_texture(dest);
+  if (zxv_truth(u_get(dest, "isDepthTexture"))) {
+    u_set(dest, "source", independent_image(src));
+  }
+}
+
+/* A video callback is one-shot. Keep the latest request for cancellation. */
+static zx_value video_frame(zx_value context, zx_value args) {
+  (void)args;
+  zx_value self = u_at(context, 0), video = u_at(context, 1);
+  touch_texture(self);
+  u_set(self, "_requestVideoFrameCallbackId",
+        zxv_method1(video, "requestVideoFrameCallback", u_at(context, 2)));
+  return zxv_undefined();
 }
 
 static zx_value texture_action(zx_value captured, zx_value args) {
@@ -205,7 +268,11 @@ static zx_value texture_action(zx_value captured, zx_value args) {
     return arg;
   }
   if (op == TEX_CLONE || op == TEX_COPY) {
-    zx_value dest = op == TEX_CLONE ? texture(kind, zxv_array()) : self;
+    zx_value dest = self;
+    if (op == TEX_CLONE) {
+      dest = texture(kind,
+                     kind == TEX_VIDEO ? zxv_list(u_get(self, "image")) : zxv_array());
+    }
     copy_sampler(dest, op == TEX_COPY ? arg : self);
     return dest;
   }
@@ -214,16 +281,25 @@ static zx_value texture_action(zx_value captured, zx_value args) {
     for (size_t i = 0; i < u_length(keys); i++) {
       zx_value key = u_at(keys, i), value = zxv_get(arg, key),
                field = zxv_get(self, key);
-      if (u_is_object(field) && zxv_truth(u_get(field, "isVector2"))) {
+      if (u_is_undefined(value)) {
+        continue;
+      }
+      if (u_is_object(field) && u_is_object(value) &&
+          ((zxv_truth(u_get(field, "isVector2")) &&
+            zxv_truth(u_get(value, "isVector2"))) ||
+           (zxv_truth(u_get(field, "isMatrix3")) &&
+            zxv_truth(u_get(value, "isMatrix3"))))) {
         zxv_call1(u_get(field, "copy"), value);
-      } else if (u_is(key, "needsUpdate") && zxv_truth(value)) {
-        touch_texture(self);
       } else if (!u_is_undefined(field) && !u_is_function(field)) {
         zxv_set(self, key, value);
       }
     }
   }
   if (op == TEX_DISPOSE) {
+    if (kind == TEX_VIDEO && zxv_truth(u_get(self, "_requestVideoFrameCallbackId"))) {
+      zxv_method1(u_get(self, "image"), "cancelVideoFrameCallback",
+                  u_get(self, "_requestVideoFrameCallbackId"));
+    }
     zxv_call1(u_get(self, "dispatchEvent"), zxv_record("type", zxv_string("dispose")));
   }
   if (op == TEX_RANGE) {
@@ -231,7 +307,7 @@ static zx_value texture_action(zx_value captured, zx_value args) {
            zxv_record("start", arg, "count", u_at(args, 1)));
   }
   if (op == TEX_CLEAR) {
-    u_set(self, "updateRanges", zxv_array());
+    u_number(u_get(self, "updateRanges"), "length", 0);
   }
   if (op == TEX_LAYER || op == TEX_CLEAR_LAYERS) {
     zx_value set = u_get(self, "layerUpdates"), items = u_get(set, "items");
@@ -245,7 +321,6 @@ static zx_value texture_action(zx_value captured, zx_value args) {
   }
   if (op == TEX_FRAME) {
     u_set(self, "image", arg);
-    u_set(u_get(self, "source"), "data", arg);
     touch_texture(self);
   }
   if (op == TEX_VIDEO_UPDATE && kind == TEX_VIDEO) {
@@ -313,7 +388,7 @@ static zx_value texture(int kind, zx_value args) {
     start = 3;
   } else {
     if (kind == TEX_VIDEO_FRAME) {
-      image = zxv_null();
+      image = zxv_object();
       start = 0;
     }
     format = u_at(args, start + 5);
@@ -325,7 +400,6 @@ static zx_value texture(int kind, zx_value args) {
       image = zxv_array();
     }
     u_set(obj, "isCubeTexture", zxv_boolean(1));
-    u_set(obj, "images", image);
   }
   if (compressed) {
     u_set(obj, "isCompressedTexture", zxv_boolean(1));
@@ -334,7 +408,28 @@ static zx_value texture(int kind, zx_value args) {
     u_set(obj, "isVideoTexture", zxv_boolean(1));
   }
   u_set(obj, "source", source(image));
-  u_set(obj, "image", image);
+  zx_value image_access = zxv_bind(texture_image, obj);
+  zx_value descriptor = zxv_record("get", image_access, "set", image_access);
+  zxv_define_property(obj, zxv_string("image"), descriptor);
+  if (cube) {
+    zxv_define_property(obj, zxv_string("images"), descriptor);
+  }
+  zxv_define_property(obj, zxv_string("id"),
+                      zxv_record("value", zxv_number(next_texture_id++)));
+  u_set(obj, "uuid", three_uuid());
+  u_set(obj, "userData", zxv_object());
+  u_set(obj, "internalFormat", zxv_null());
+  u_set(obj, "premultiplyAlpha", zxv_boolean(0));
+  u_set(obj, "isArrayTexture",
+        zxv_boolean(kind == TEX && u_is_object(image) && u_num(image, "depth") > 1));
+  u_set(obj, "isRenderTargetTexture", zxv_boolean(0));
+  u_set(obj, "renderTarget", zxv_null());
+  u_set(obj, "onUpdate", zxv_null());
+  u_number(obj, "pmremVersion", 0);
+  zxv_define_property(obj, zxv_string("needsUpdate"),
+                      zxv_record("set", u_bind(texture_update, obj, 0, 0)));
+  zxv_define_property(obj, zxv_string("needsPMREMUpdate"),
+                      zxv_record("set", u_bind(texture_update, obj, 1, 0)));
   u_set(obj, "mipmaps", mips);
   u_set(obj, "name", zxv_string(""));
   u_set(obj, "updateRanges", zxv_array());
@@ -384,6 +479,14 @@ static zx_value texture(int kind, zx_value args) {
     u_set(layers, "has", zxv_bind(layer_contains, layers));
     u_set(obj, "layerUpdates", layers);
   }
+  if (kind == TEX_VIDEO && u_is_object(image) &&
+      u_is_function(u_get(image, "requestVideoFrameCallback"))) {
+    zx_value context = zxv_list(obj, image);
+    zx_value callback = zxv_bind(video_frame, context);
+    u_push(context, callback);
+    u_set(obj, "_requestVideoFrameCallbackId",
+          zxv_method1(image, "requestVideoFrameCallback", callback));
+  }
   if (kind == TEX_CANVAS || kind == TEX_FRAMEBUFFER) {
     touch_texture(obj);
   }
@@ -405,8 +508,69 @@ static void resize_image(zx_value image, zx_value w, zx_value h, zx_value depth)
   u_set(image, "depth", depth);
 }
 
+static zx_value make_target(zx_value type, zx_value args);
+
+static zx_value target_attachment(zx_value captured, zx_value args) {
+  zx_value obj = u_at(captured, 0), value = u_at(args, 0);
+  if (!u_int(captured, 1)) {
+    zx_value maps = u_get(obj, "textures");
+    if (u_length(args)) {
+      zxv_set(maps, zxv_number(0), value);
+    }
+    return u_at(maps, 0);
+  }
+  zx_value old = u_get(obj, "_depthTexture");
+  if (u_length(args)) {
+    if (u_is_object(old)) {
+      u_set(old, "renderTarget", zxv_null());
+    }
+    if (u_is_object(value)) {
+      u_set(value, "renderTarget", obj);
+    }
+    u_set(obj, "_depthTexture", value);
+  }
+  return old;
+}
+
+static zx_value copy_target(zx_value dest, zx_value src) {
+  const char *fields[] = {"width",
+                          "height",
+                          "depth",
+                          "scissorTest",
+                          "depthBuffer",
+                          "stencilBuffer",
+                          "resolveDepthBuffer",
+                          "resolveStencilBuffer",
+                          "samples"};
+  for (size_t i = 0; i < u_count(fields); i++) {
+    u_set(dest, fields[i], u_get(src, fields[i]));
+  }
+  zxv_method1(u_get(dest, "viewport"), "copy", u_get(src, "viewport"));
+  zxv_method1(u_get(dest, "scissor"), "copy", u_get(src, "scissor"));
+  zx_value maps = u_get(dest, "textures"), original = u_get(src, "textures");
+  u_number(maps, "length", 0);
+  for (size_t i = 0; i < u_length(original); i++) {
+    zx_value map = u_at(original, i), clone = zxv_method0(map, "clone");
+    u_set(clone, "isRenderTargetTexture", zxv_boolean(1));
+    u_set(clone, "renderTarget", dest);
+    u_set(clone, "source", independent_image(map));
+    u_push(maps, clone);
+  }
+  zx_value depth = u_get(src, "depthTexture");
+  if (u_is_object(depth)) {
+    u_set(dest, "depthTexture", zxv_method0(depth, "clone"));
+  }
+  return dest;
+}
+
 static zx_value target_action(zx_value captured, zx_value args) {
   zx_value obj = u_at(captured, 0);
+  if (u_int(captured, 1) == 2) {
+    return copy_target(obj, u_at(args, 0));
+  }
+  if (u_int(captured, 1) == 3) {
+    return copy_target(make_target(u_at(captured, 2), zxv_array()), obj);
+  }
   if (u_int(captured, 1) == 1) {
     zxv_call1(u_get(obj, "dispatchEvent"), zxv_record("type", zxv_string("dispose")));
     return zxv_undefined();
@@ -462,39 +626,61 @@ static zx_value make_target(zx_value type, zx_value args) {
   if (count < 1) {
     zxv_throw(zxv_string("A render target needs at least one attachment"));
   }
+  /* Ordinary color attachments share a source until the target is copied.
+   * 3D, array and cube constructors replace only the first sampler. */
+  zx_value base =
+      texture(TEX, zxv_list(zxv_record("width", w, "height", h, "depth",
+                                       three_option(u_get(options, "depth"), 1))));
   for (int i = 0; i < count; i++) {
-    zx_value map;
-    if (volume) {
+    zx_value map = zxv_method0(base, "clone");
+    u_set(map, "renderTarget", obj);
+    if (i == 0 && volume) {
       map = texture(kind == RT_ARRAY ? TEX_ARRAY : TEX_3D,
                     zxv_list(zxv_null(), w, h, depth));
-    } else if (kind == RT_CUBE) {
-      zx_value images = zxv_array();
-      for (int j = 0; j < 6; j++) {
-        u_push(images, zxv_record("width", w, "height", h, "depth", depth));
-      }
-      map = texture(TEX_CUBE, zxv_list(images));
-    } else {
-      map = texture(TEX, zxv_list(zxv_record("width", w, "height", h, "depth", depth)));
+    } else if (i == 0 && kind == RT_CUBE) {
+      zx_value face = zxv_record("width", w, "height", h, "depth", zxv_number(1));
+      map = texture(TEX_CUBE, zxv_list(zxv_list(face, face, face, face, face, face)));
     }
     u_set(map, "isRenderTargetTexture", zxv_boolean(1));
-    u_set(map, "renderTarget", obj);
     u_set(map, "flipY", zxv_boolean(0));
     u_set(map, "generateMipmaps", zxv_boolean(0));
     u_number(map, "minFilter", 1006);
-    u_number(map, "magFilter", 1006);
     const char *keys[] = {
-        "wrapS", "wrapT",      "magFilter",  "minFilter",       "format",
-        "type",  "anisotropy", "colorSpace", "generateMipmaps", "internalFormat"};
+        "mapping",    "flipY",      "wrapS",           "wrapT",
+        "magFilter",  "minFilter",  "format",          "type",
+        "anisotropy", "colorSpace", "generateMipmaps", "internalFormat"};
     for (size_t j = 0; j < u_count(keys); j++) {
       zx_value value = u_get(options, keys[j]);
       if (!u_is_undefined(value)) {
         u_set(map, keys[j], value);
       }
     }
+    if (!u_is_undefined(u_get(map, "wrapR")) &&
+        !u_is_undefined(u_get(options, "wrapR"))) {
+      u_set(map, "wrapR", u_get(options, "wrapR"));
+    }
     u_push(textures, map);
   }
   u_set(obj, "textures", textures);
-  u_set(obj, "texture", u_at(textures, 0));
+  u_set(obj, "copy", u_bind(target_action, obj, 2, kind));
+  u_set(obj, "clone", u_bind(target_action, obj, 3, kind));
+  u_set(obj, "_depthTexture", zxv_null());
+  const char *names[] = {"texture", "depthTexture"};
+  for (int i = 0; i < 2; i++) {
+    zx_value access = u_bind(target_attachment, obj, i, 0);
+    zxv_define_property(obj, zxv_string(names[i]),
+                        zxv_record("get", access, "set", access));
+  }
+  zx_value attachment = u_get(options, "depthTexture");
+  if (!u_is_undefined(attachment)) {
+    u_set(obj, "depthTexture", attachment);
+  }
+  const char *options_names[] = {"resolveDepthBuffer", "resolveStencilBuffer",
+                                 "multiview"};
+  for (int i = 0; i < 3; i++) {
+    zx_value option = u_get(options, options_names[i]);
+    u_set(obj, options_names[i], u_is_undefined(option) ? zxv_boolean(i != 2) : option);
+  }
   return obj;
 }
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Texture clones share live image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
 - Animation groups track cached objects by UUID when removing, reactivating and uncaching scene nodes.
 - Look up scene objects by name, ID or property, walk ancestors, clear children in order and adjust point and spot light power.
 - Matrix3 inversion matches Three.js r180 rounding and signed zeros for translated and dense matrices.
