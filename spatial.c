@@ -170,6 +170,14 @@ static zx_value plane_op(zx_value c, zx_value args) {
     return put3(u_at(args, 1),
                 minus3(coord(arg), scale3(n, plane_distance(self, coord(arg)))));
   }
+  if (op == 8) {
+    return spatial_item(PLANE3, zxv_list(zxv_method0(normal, "clone"), zxv_number(k)));
+  }
+  if (op == 9) {
+    put3(normal, field3(arg, "normal"));
+    u_set(self, "constant", u_get(arg, "constant"));
+    return self;
+  }
   XYZ a = field3(arg, "start"), d = minus3(field3(arg, "end"), a);
   double denominator = dot3(n, d), distance = plane_distance(self, a);
   if (!denominator) {
@@ -498,7 +506,8 @@ static zx_value spatial_item(int kind, zx_value args) {
     const char *names[] = {
         "normalize",    "negate",        "setFromNormalAndCoplanarPoint",
         "translate",    "coplanarPoint", "distanceToPoint",
-        "projectPoint", "intersectLine"};
+        "projectPoint", "intersectLine", "clone",
+        "copy"};
     bind_ops(obj, names, u_count(names), kind, plane_op);
   } else if (kind == BALL) {
     u_set(obj, "center", given(args, 0, vec3(0, 0, 0)));

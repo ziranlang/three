@@ -1205,6 +1205,8 @@ export const ColorManagement = materials.ColorManagement as {
 };
 
 export interface Fog {
+  readonly isFog: boolean;
+  toJSON(): { type: string; name: string; color: number; near: number; far: number };
   color: Color;
   name: string;
   near: number;
@@ -1217,6 +1219,8 @@ export const Fog = materials.Fog as {
 };
 
 export interface FogExp2 {
+  readonly isFogExp2: boolean;
+  toJSON(): { type: string; name: string; color: number; density: number };
   color: Color;
   name: string;
   density: number;
@@ -1235,6 +1239,8 @@ export interface Uniform {
 export const Uniform = materials.Uniform as { new (value: any): Uniform };
 
 export interface UniformsGroup extends EventDispatcher {
+  readonly id: number;
+  readonly isUniformsGroup: boolean;
   name: string;
   usage: number;
   uniforms: Uniform[];
@@ -1258,6 +1264,44 @@ export const UniformsLib = materials.UniformsLib as {
 };
 
 export interface MaterialProperties extends EventDispatcher {
+  readonly id: number;
+  readonly uuid: string;
+  readonly isMaterial: boolean;
+  readonly version: number;
+  needsUpdate: boolean;
+  userData: Record<string, any>;
+  alphaHash: boolean;
+  alphaToCoverage: boolean;
+  premultipliedAlpha: boolean;
+  allowOverride: boolean;
+  forceSinglePass: boolean;
+  blendColor: Color;
+  blendAlpha: number;
+  blendSrc: number;
+  blendDst: number;
+  blendEquation: number;
+  blendSrcAlpha: number | null;
+  blendDstAlpha: number | null;
+  blendEquationAlpha: number | null;
+  colorWrite: boolean;
+  depthFunc: number;
+  stencilWrite: boolean;
+  stencilWriteMask: number;
+  stencilFunc: number;
+  stencilRef: number;
+  stencilFuncMask: number;
+  stencilFail: number;
+  stencilZFail: number;
+  stencilZPass: number;
+  clipIntersection: boolean;
+  clipShadows: boolean;
+  clippingPlanes: Plane[] | null;
+  shadowSide: number | null;
+  precision: string | null;
+  polygonOffset: boolean;
+  polygonOffsetFactor: number;
+  polygonOffsetUnits: number;
+  dithering: boolean;
   name: string;
   type: string;
   visible: boolean;
@@ -1282,6 +1326,32 @@ export interface Material extends MaterialProperties {
 export const Material = materials.Material as { new (): Material };
 
 export interface MeshPhongMaterial extends MaterialProperties {
+  readonly isMeshPhongMaterial: boolean;
+  displacementMap: Texture | null;
+  displacementBias: number;
+  displacementScale: number;
+  map: Texture | null;
+  alphaMap: Texture | null;
+  normalMap: Texture | null;
+  bumpMap: Texture | null;
+  normalMapType: number;
+  bumpScale: number;
+  normalScale: Vector2;
+  wireframeLinewidth: number;
+  aoMap: Texture | null;
+  emissiveMap: Texture | null;
+  lightMap: Texture | null;
+  aoMapIntensity: number;
+  lightMapIntensity: number;
+  wireframeLinecap: string;
+  wireframeLinejoin: string;
+  fog: boolean;
+  specularMap: Texture | null;
+  envMap: Texture | null;
+  combine: number;
+  reflectivity: number;
+  refractionRatio: number;
+  flatShading: boolean;
   color: Color;
   specular: Color;
   shininess: number;
@@ -1296,6 +1366,58 @@ export const MeshPhongMaterial = materials.MeshPhongMaterial as {
 };
 
 export interface MeshPhysicalMaterial extends MaterialProperties {
+  readonly isMeshPhysicalMaterial: boolean;
+  displacementMap: Texture | null;
+  displacementBias: number;
+  displacementScale: number;
+  map: Texture | null;
+  alphaMap: Texture | null;
+  normalMap: Texture | null;
+  bumpMap: Texture | null;
+  normalMapType: number;
+  bumpScale: number;
+  normalScale: Vector2;
+  wireframe: boolean;
+  wireframeLinewidth: number;
+  aoMap: Texture | null;
+  emissiveMap: Texture | null;
+  lightMap: Texture | null;
+  aoMapIntensity: number;
+  lightMapIntensity: number;
+  emissiveIntensity: number;
+  wireframeLinecap: string;
+  wireframeLinejoin: string;
+  emissive: Color;
+  fog: boolean;
+  anisotropyMap: Texture | null;
+  clearcoatMap: Texture | null;
+  clearcoatNormalMap: Texture | null;
+  clearcoatRoughnessMap: Texture | null;
+  iridescenceMap: Texture | null;
+  iridescenceThicknessMap: Texture | null;
+  sheenColorMap: Texture | null;
+  sheenRoughnessMap: Texture | null;
+  specularColorMap: Texture | null;
+  specularIntensityMap: Texture | null;
+  thicknessMap: Texture | null;
+  transmissionMap: Texture | null;
+  envMap: Texture | null;
+  metalnessMap: Texture | null;
+  roughnessMap: Texture | null;
+  defines: Record<string, string>;
+  anisotropy: number;
+  anisotropyRotation: number;
+  dispersion: number;
+  sheen: number;
+  sheenRoughness: number;
+  sheenColor: Color;
+  specularColor: Color;
+  reflectivity: number;
+  iridescence: number;
+  iridescenceIOR: number;
+  iridescenceThicknessRange: number[];
+  attenuationColor: Color;
+  attenuationDistance: number;
   color: Color;
   roughness: number;
   metalness: number;
@@ -1314,6 +1436,11 @@ export const MeshPhysicalMaterial = materials.MeshPhysicalMaterial as {
 };
 
 export interface MeshDepthMaterial extends MaterialProperties {
+  readonly isMeshDepthMaterial: boolean;
+  displacementMap: Texture | null;
+  map: Texture | null;
+  alphaMap: Texture | null;
+  wireframeLinewidth: number;
   depthPacking: number;
   displacementScale: number;
   displacementBias: number;
@@ -1326,6 +1453,10 @@ export const MeshDepthMaterial = materials.MeshDepthMaterial as {
 };
 
 export interface MeshDistanceMaterial extends MaterialProperties {
+  readonly isMeshDistanceMaterial: boolean;
+  displacementMap: Texture | null;
+  map: Texture | null;
+  alphaMap: Texture | null;
   displacementScale: number;
   displacementBias: number;
   clone(): MeshDistanceMaterial;
@@ -1336,6 +1467,18 @@ export const MeshDistanceMaterial = materials.MeshDistanceMaterial as {
 };
 
 export interface MeshMatcapMaterial extends MaterialProperties {
+  readonly isMeshMatcapMaterial: boolean;
+  displacementMap: Texture | null;
+  displacementBias: number;
+  displacementScale: number;
+  map: Texture | null;
+  alphaMap: Texture | null;
+  normalMap: Texture | null;
+  bumpMap: Texture | null;
+  normalMapType: number;
+  matcap: Texture | null;
+  fog: boolean;
+  defines: Record<string, string>;
   color: Color;
   bumpScale: number;
   normalScale: Vector2;
@@ -1348,6 +1491,14 @@ export const MeshMatcapMaterial = materials.MeshMatcapMaterial as {
 };
 
 export interface MeshNormalMaterial extends MaterialProperties {
+  readonly isMeshNormalMaterial: boolean;
+  displacementMap: Texture | null;
+  displacementBias: number;
+  displacementScale: number;
+  normalMap: Texture | null;
+  bumpMap: Texture | null;
+  normalMapType: number;
+  wireframeLinewidth: number;
   bumpScale: number;
   normalScale: Vector2;
   flatShading: boolean;
@@ -1360,6 +1511,28 @@ export const MeshNormalMaterial = materials.MeshNormalMaterial as {
 };
 
 export interface MeshToonMaterial extends MaterialProperties {
+  readonly isMeshToonMaterial: boolean;
+  displacementMap: Texture | null;
+  displacementBias: number;
+  displacementScale: number;
+  map: Texture | null;
+  alphaMap: Texture | null;
+  normalMap: Texture | null;
+  bumpMap: Texture | null;
+  normalMapType: number;
+  bumpScale: number;
+  normalScale: Vector2;
+  wireframeLinewidth: number;
+  aoMap: Texture | null;
+  emissiveMap: Texture | null;
+  lightMap: Texture | null;
+  aoMapIntensity: number;
+  lightMapIntensity: number;
+  wireframeLinecap: string;
+  wireframeLinejoin: string;
+  fog: boolean;
+  gradientMap: Texture | null;
+  defines: Record<string, string>;
   color: Color;
   emissive: Color;
   emissiveIntensity: number;
@@ -1372,6 +1545,9 @@ export const MeshToonMaterial = materials.MeshToonMaterial as {
 };
 
 export interface LineBasicMaterial extends MaterialProperties {
+  readonly isLineBasicMaterial: boolean;
+  map: Texture | null;
+  fog: boolean;
   color: Color;
   linewidth: number;
   linecap: string;
@@ -1384,6 +1560,9 @@ export const LineBasicMaterial = materials.LineBasicMaterial as {
 };
 
 export interface LineDashedMaterial extends MaterialProperties {
+  readonly isLineDashedMaterial: boolean;
+  map: Texture | null;
+  fog: boolean;
   linecap: string;
   linejoin: string;
   color: Color;
@@ -1399,6 +1578,9 @@ export const LineDashedMaterial = materials.LineDashedMaterial as {
 };
 
 export interface PointsMaterial extends MaterialProperties {
+  readonly isPointsMaterial: boolean;
+  fog: boolean;
+  alphaMap: Texture | null;
   map: Texture | null;
   color: Color;
   size: number;
@@ -1411,6 +1593,7 @@ export const PointsMaterial = materials.PointsMaterial as {
 };
 
 export interface ShadowMaterial extends MaterialProperties {
+  readonly isShadowMaterial: boolean;
   color: Color;
   fog: boolean;
   clone(): ShadowMaterial;
@@ -1421,6 +1604,10 @@ export const ShadowMaterial = materials.ShadowMaterial as {
 };
 
 export interface SpriteMaterial extends MaterialProperties {
+  readonly isSpriteMaterial: boolean;
+  map: Texture | null;
+  fog: boolean;
+  alphaMap: Texture | null;
   color: Color;
   rotation: number;
   sizeAttenuation: boolean;
@@ -1432,6 +1619,16 @@ export const SpriteMaterial = materials.SpriteMaterial as {
 };
 
 export interface ShaderMaterial extends MaterialProperties {
+  readonly isShaderMaterial: boolean;
+  clipping: boolean;
+  uniformsNeedUpdate: boolean;
+  linewidth: number;
+  wireframeLinewidth: number;
+  uniformsGroups: UniformsGroup[];
+  extensions: { clipCullDistance: boolean; multiDraw: boolean };
+  defaultAttributeValues: Record<string, number[]>;
+  index0AttributeName: string | undefined;
+  glslVersion: string | null;
   uniforms: Record<string, any>;
   vertexShader: string;
   fragmentShader: string;
@@ -1820,6 +2017,8 @@ export interface Line3 {
 export const Line3 = spatial.Line3 as { new (start?: Vector3, end?: Vector3): Line3 };
 
 export interface Plane {
+  copy(source: Plane): Plane;
+  clone(): Plane;
   normal: Vector3;
   constant: number;
   normalize(): Plane;

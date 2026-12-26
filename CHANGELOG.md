@@ -3,8 +3,8 @@
 ## Unreleased
 
 - Texture clones share live image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
-- Animation groups track cached objects by UUID when removing, reactivating and uncaching scene nodes.
-- Look up scene objects by name, ID or property, walk ancestors, clear children in order and adjust point and spot light power.
+- Material copies preserve independent clipping planes and shader settings. Physical features update the program version when switched on or off.
+- Scene objects support property lookup and ancestor traversal, lights expose power and animation groups track cached objects by UUID.
 - Matrix3 inversion matches Three.js r180 rounding and signed zeros for translated and dense matrices.
 - Open 3D scenes with AVIF textures on older Android devices and report unreadable textures without aborting.
 - Use less graphics memory for 3D views by drawing into the compositor’s target and discarding spent depth data.

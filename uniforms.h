@@ -108,6 +108,9 @@ static zx_value uniform_group(zx_value context, zx_value args) {
   zx_value obj = attach_events(zxv_record("name", zxv_string(""), "usage",
                                           zxv_number(35044), "isUniformsGroup",
                                           zxv_boolean(1), "uniforms", zxv_array()));
+  static unsigned next_group_id;
+  zxv_define_property(obj, zxv_string("id"),
+                      zxv_record("value", zxv_number(next_group_id++)));
   const char *methods[] = {"add",   "remove", "setName", "setUsage",
                            "clone", "copy",   "dispose"};
   for (int i = 0; i <= GROUP_DISPOSE; i++) {
