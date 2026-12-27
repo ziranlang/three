@@ -240,10 +240,55 @@ zx_value three_group(void) {
   return node;
 }
 
-zx_value three_scene(void) {
+static zx_value make_scene(zx_value euler, zx_value args);
+
+static zx_value clone_scene(zx_value capture, zx_value args) {
+  zx_value result = make_scene(u_at(capture, 1), zxv_array());
+  return zxv_method2(result, "copy", u_at(capture, 0), u_at(args, 0));
+}
+
+static zx_value copy_scene(zx_value dest, zx_value args) {
+  zx_value src = u_at(args, 0);
+  copy_transform(dest, src, u_at(args, 1));
+  const char *resources[] = {"background", "environment", "fog", "overrideMaterial"};
+  for (size_t i = 0; i < u_count(resources); i++) {
+    zx_value item = u_get(src, resources[i]);
+    if (!zxv_equal(item, zxv_null())) {
+      u_set(dest, resources[i], zxv_method0(item, "clone"));
+    }
+  }
+  const char *settings[] = {"backgroundBlurriness", "backgroundIntensity",
+                            "environmentIntensity"};
+  for (size_t i = 0; i < u_count(settings); i++) {
+    u_set(dest, settings[i], u_get(src, settings[i]));
+  }
+  const char *angles[] = {"backgroundRotation", "environmentRotation"};
+  for (size_t i = 0; i < u_count(angles); i++) {
+    zxv_method1(u_get(dest, angles[i]), "copy", u_get(src, angles[i]));
+  }
+  return dest;
+}
+
+static zx_value make_scene(zx_value euler, zx_value args) {
+  (void)args;
   zx_value node = object3d(zxv_string("group"), "Scene");
   u_set(node, "isScene", zxv_boolean(1));
+  u_set(node, "background", zxv_null());
+  u_set(node, "environment", zxv_null());
+  u_set(node, "fog", zxv_null());
+  u_set(node, "overrideMaterial", zxv_null());
+  u_number(node, "backgroundBlurriness", 0);
+  u_number(node, "backgroundIntensity", 1);
+  u_number(node, "environmentIntensity", 1);
+  u_set(node, "backgroundRotation", zxv_call0(euler));
+  u_set(node, "environmentRotation", zxv_call0(euler));
+  u_set(node, "copy", zxv_bind(copy_scene, node));
+  u_set(node, "clone", zxv_bind(clone_scene, zxv_list(node, euler)));
   return node;
+}
+
+zx_value three_scene(zx_value euler) {
+  return zxv_bind(make_scene, euler);
 }
 
 zx_value three_mesh(zx_value geometry, zx_value material) {

@@ -2,7 +2,7 @@ export declare function three_vector3(x?: number, y?: number, z?: number): unkno
 
 export declare function three_group(): unknown;
 
-export declare function three_scene(): unknown;
+export declare function three_scene(euler: unknown): unknown;
 
 export declare function three_mesh(geometry: unknown, material: unknown): unknown;
 

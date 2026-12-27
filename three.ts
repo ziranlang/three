@@ -236,9 +236,18 @@ export const Group = three_group as unknown as { new (): Group };
 
 export interface Scene extends Object3D {
   readonly isScene: boolean;
+  background: Color | Texture | null;
+  environment: Texture | null;
+  fog: Fog | FogExp2 | null;
+  overrideMaterial: Material | MeshSurface | null;
+  backgroundBlurriness: number;
+  backgroundIntensity: number;
+  environmentIntensity: number;
+  backgroundRotation: Euler;
+  environmentRotation: Euler;
+  clone(recursive?: boolean): this;
+  copy(source: Scene, recursive?: boolean): this;
 }
-
-export const Scene = three_scene as unknown as { new (): Scene };
 
 interface MorphTargets {
   morphTargetInfluences?: number[];
@@ -1223,6 +1232,8 @@ export interface Euler {
 export const Euler = numerics.Euler as {
   new (x?: number, y?: number, z?: number, order?: string): Euler;
 };
+
+export const Scene = three_scene(Euler) as { new (): Scene };
 
 export interface Quaternion {
   x: number;
@@ -2581,7 +2592,7 @@ export interface Plane {
   coplanarPoint(target: Vector3): Vector3;
   distanceToPoint(p: Vector3): number;
   projectPoint(p: Vector3, target: Vector3): Vector3;
-  intersectLine(line: Line3, target: Vector3): Vector3 | null;
+  intersectLine(line: { start: Point3; end: Point3 }, target: Vector3): Vector3 | null;
 }
 
 export const Plane = spatial.Plane as {
