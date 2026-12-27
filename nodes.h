@@ -128,77 +128,369 @@ static zx_value clone_node(zx_value obj, zx_value args) {
   return copy;
 }
 
+/* Each mesh and its renderer read the same packed storage. The color buffer
+ * is allocated on first use, at full capacity even if count has been reduced. */
+static zx_value instance_buffer(zx_value obj, int count, int width) {
+  zx_value data = zxv_array();
+  for (int i = 0; i < count; i++) {
+    for (int j = 0; j < width; j++) {
+      u_push(data, zxv_number(width == 3 || j % 5 == 0));
+    }
+  }
+  return zxv_call2(u_get(u_get(obj, "_api"), "InstancedBufferAttribute"), data,
+                   zxv_number(width));
+}
+
+static zx_value morph_weights(zx_value obj, int index, zx_value mesh, int write) {
+  zx_value weights = u_get(mesh, "morphTargetInfluences"),
+           tex = u_get(obj, "morphTexture");
+  size_t stride = u_length(weights) + 1;
+  if (write && !u_is_object(tex)) {
+    zx_value api = u_get(obj, "_api"), data = zxv_array(), count = u_get(obj, "count");
+    double rows = u_value_number(count);
+    if (!isfinite(rows) || rows < 0 || rows > 2147483647.0 / stride) {
+      zxv_throw(zxv_string("Invalid morph texture size"));
+    }
+    size_t total = (size_t)rows * stride;
+    for (size_t j = 0; j < total; ++j) {
+      u_push(data, zxv_number(0));
+    }
+    tex = zxv_invoke(u_get(api, "DataTexture"), data, zxv_number(stride), count,
+                     u_get(api, "RedFormat"), u_get(api, "FloatType"));
+    u_set(obj, "morphTexture", tex);
+  }
+  if (!u_is_object(tex)) {
+    zxv_throw(zxv_string("No morph texture"));
+  }
+  zx_value data = u_get(u_get(tex, "image"), "data");
+  size_t start = index * stride;
+  if (start + stride > u_length(data)) {
+    zxv_throw(zxv_string("Morph weights exceed texture capacity"));
+  }
+  double sum = 0;
+  for (size_t j = 0; j < stride - 1; j++) {
+    if (write) {
+      double v = u_at_number(weights, j);
+      sum += v;
+      zxv_set(data, zxv_number(start + 1 + j), zxv_number(single_precision(v)));
+    } else {
+      zxv_set(weights, zxv_number(j), u_at(data, start + 1 + j));
+    }
+  }
+  if (write) {
+    int relative = zxv_truth(u_get(u_get(obj, "geometry"), "morphTargetsRelative"));
+    zxv_set(data, zxv_number(start),
+            zxv_number(relative ? 1 : single_precision(1 - sum)));
+  }
+  return zxv_undefined();
+}
+
+static zx_value instance_dispose(zx_value obj, zx_value args) {
+  (void)args;
+  zxv_method1(obj, "dispatchEvent", zxv_record("type", zxv_string("dispose")));
+  zx_value texture = u_get(obj, "morphTexture");
+  if (u_is_object(texture)) {
+    zxv_method0(texture, "dispose");
+    u_set(obj, "morphTexture", zxv_null());
+  }
+  return zxv_undefined();
+}
+
+enum {
+  SET_MATRIX_AT,
+  GET_MATRIX_AT,
+  SET_COLOR_AT,
+  GET_COLOR_AT,
+  SET_MORPH_AT,
+  GET_MORPH_AT
+};
+
 static zx_value instance_op(zx_value cap, zx_value args) {
-  zx_value obj = u_at(cap, 0), index = u_at(args, 0), value = u_at(args, 1),
-           matrices = u_get(obj, "_matrices"), colors = u_get(obj, "_colors"),
-           active = u_get(obj, "_visible"), geos = u_get(obj, "_geometries");
-  int op = u_int(cap, 1), i = u_int(args, 0);
-  int batch = zxv_truth(u_get(obj, "isBatchedMesh"));
-  if (op == 4) {
-    int id = (int)u_length(geos);
-    zx_value pos = node_attr(index, "position");
-    int count = (int)u_num(pos, "count"),
-        indices = u_is_object(u_get(index, "index"))
-                      ? (int)u_num(u_get(index, "index"), "count")
-                      : 0;
-    if (count > u_num(obj, "unusedVertexCount") ||
-        indices > u_num(obj, "unusedIndexCount")) {
-      zxv_throw(zxv_string("BatchedMesh geometry exceeds storage"));
-    }
-    u_number(obj, "unusedVertexCount", u_num(obj, "unusedVertexCount") - count);
-    u_number(obj, "unusedIndexCount", u_num(obj, "unusedIndexCount") - indices);
-    u_push(geos, index);
-    return zxv_number(id);
-  }
-  if (op == 5) {
-    if (i < 0 || i >= (int)u_length(geos) ||
-        u_num(obj, "instanceCount") >= u_num(obj, "maxInstanceCount")) {
-      zxv_throw(zxv_string("Invalid batch instance"));
-    }
-    int id = (int)u_length(matrices);
-    u_push(matrices, matrix(4, zxv_array()));
-    u_push(active, zxv_boolean(1));
-    u_push(u_get(obj, "_geometryIds"), index);
-    u_number(obj, "instanceCount", id + 1);
-    return zxv_number(id);
-  }
-  if (i < 0 || i >= (int)u_length(matrices)) {
+  zx_value obj = u_at(cap, 0), value = u_at(args, 1),
+           attr = u_get(obj, "instanceMatrix");
+  int op = u_int(cap, 1), index = u_int(args, 0), count = (int)u_num(attr, "count");
+  if (index < 0 || index >= count) {
     zxv_throw(zxv_string("Invalid mesh instance index"));
   }
-  if (op == 0) {
-    zx_value elements = u_get(u_at(matrices, i), "elements"),
-             src = u_get(value, "elements");
-    for (int j = 0; j < 16; j++) {
-      zxv_set(elements, zxv_number(j),
+  if (op >= SET_MORPH_AT) {
+    return morph_weights(obj, index, value, op == SET_MORPH_AT);
+  }
+  if (op >= SET_COLOR_AT) {
+    attr = u_get(obj, "instanceColor");
+    if (!u_is_object(attr)) {
+      if (op == GET_COLOR_AT) {
+        zxv_throw(zxv_string("No instance colors"));
+      }
+      attr = instance_buffer(obj, count, 3);
+      u_set(obj, "instanceColor", attr);
+    }
+  }
+  zx_value data = u_get(attr, "array");
+  int width = op >= SET_COLOR_AT ? 3 : 16;
+  if (op == GET_COLOR_AT || op == GET_MATRIX_AT) {
+    zxv_method2(value, "fromArray", data, zxv_number(index * width));
+  } else {
+    zx_value src =
+        op == SET_MATRIX_AT ? u_get(value, "elements") : zxv_method0(value, "toArray");
+    for (int j = 0; j < width; j++) {
+      zxv_set(data, zxv_number(index * width + j),
               zxv_number(single_precision(u_at_number(src, j))));
     }
   }
-  if (op == 1) {
-    zxv_call1(u_get(value, "copy"), u_at(matrices, i));
-    return batch ? value : zxv_undefined();
+  return zxv_undefined();
+}
+
+enum {
+  ADD_GEOMETRY = GET_COLOR_AT + 1,
+  ADD_INSTANCE,
+  SET_VISIBLE_AT,
+  GET_VISIBLE_AT,
+  GET_GEOMETRY_ID,
+  SET_GEOMETRY_ID,
+  VALIDATE_INSTANCE,
+  VALIDATE_GEOMETRY,
+  GET_GEOMETRY_RANGE,
+  SET_CUSTOM_SORT,
+  DELETE_INSTANCE,
+  DELETE_GEOMETRY,
+  OPTIMIZE_BATCH,
+  REPLACE_GEOMETRY
+};
+
+static void require_batch_id(zx_value obj, int index, int geometry) {
+  zx_value list = u_get(obj, geometry ? "_geometries" : "_matrices");
+  if (index < 0 || index >= (int)u_length(list) || !u_is_object(u_at(list, index))) {
+    zxv_throw(zxv_string(geometry ? "Invalid batch geometry index"
+                                  : "Invalid batch instance index"));
   }
-  if (op == 2) {
-    zxv_set(colors, index, zxv_call0(u_get(value, "clone")));
+}
+
+/* Ids are reused in increasing order. Allocation order is separate so
+ * compaction preserves draw ranges when a low numbered slot is reused. */
+static size_t vacant_slot(zx_value list, size_t occupied) {
+  if (occupied == u_length(list)) {
+    return occupied;
   }
-  if (op == 3) {
-    zx_value color = u_at(colors, i);
-    if (u_is_object(color)) {
-      zxv_call1(u_get(value, "copy"), color);
-    } else {
-      zxv_call1(u_get(value, "set"), zxv_number(0xffffff));
+  size_t i = 0;
+  while (i < u_length(list) && u_is_object(u_at(list, i))) {
+    ++i;
+  }
+  return i;
+}
+
+static void remove_instance(zx_value obj, zx_value index) {
+  zxv_set(u_get(obj, "_visible"), index, zxv_boolean(0));
+  zxv_set(u_get(obj, "_matrices"), index, zxv_null());
+  zxv_set(u_get(obj, "_geometryIds"), index, zxv_number(-1));
+  zx_value colors = u_get(obj, "_colors");
+  if (u_length(colors)) {
+    zxv_set(colors, index, zxv_null());
+  }
+  u_number(obj, "instanceCount", u_num(obj, "instanceCount") - 1);
+}
+
+static void compact_batch(zx_value obj) {
+  zx_value order = u_get(obj, "_order"), ranges = u_get(obj, "_ranges");
+  int vertices = 0, indices = 0;
+  for (size_t i = 0; i < u_length(order); i++) {
+    zx_value range = zxv_get(ranges, u_at(order, i));
+    int indexed = u_num(range, "indexStart") >= 0;
+    u_number(range, "start", indexed ? indices : vertices);
+    u_number(range, "vertexStart", vertices);
+    vertices += (int)u_num(range, "reservedVertexCount");
+    if (indexed) {
+      u_number(range, "indexStart", indices);
+      indices += (int)u_num(range, "reservedIndexCount");
     }
-    return batch ? value : zxv_undefined();
   }
-  if (op == 6) {
+  u_number(obj, "unusedVertexCount", u_num(obj, "_vertexCapacity") - vertices);
+  u_number(obj, "unusedIndexCount", u_num(obj, "_indexCapacity") - indices);
+}
+
+static zx_value batch_geometry(zx_value obj, zx_value args) {
+  zx_value geo = u_at(args, 0), geos = u_get(obj, "_geometries"),
+           index = u_get(geo, "index"), pos = node_attr(geo, "position");
+  int indexed = u_is_object(index);
+  if (!u_is_object(pos) ||
+      (u_length(geos) && indexed != zxv_truth(u_get(obj, "_indexed")))) {
+    zxv_throw(zxv_string("Incompatible batch geometry"));
+  }
+  int vertices = (int)u_num(pos, "count"),
+      indices = indexed ? (int)u_num(index, "count") : -1;
+  int rv = u_length(args) > 1 && !u_is_undefined(u_at(args, 1)) ? u_int(args, 1) : -1;
+  int ri = indexed && u_length(args) > 2 && !u_is_undefined(u_at(args, 2))
+               ? u_int(args, 2)
+               : -1;
+  if (rv == -1) {
+    rv = vertices;
+  }
+  if (ri == -1) {
+    ri = indices;
+  }
+  if (rv < vertices || ri < indices || rv > u_num(obj, "unusedVertexCount") ||
+      ri > u_num(obj, "unusedIndexCount")) {
+    zxv_throw(zxv_string("BatchedMesh geometry exceeds storage"));
+  }
+  int start = (int)(u_num(obj, "_vertexCapacity") - u_num(obj, "unusedVertexCount"));
+  int offset =
+      indexed ? (int)(u_num(obj, "_indexCapacity") - u_num(obj, "unusedIndexCount"))
+              : -1;
+  zx_value range = zxv_record(
+      "vertexStart", zxv_number(start), "vertexCount", zxv_number(vertices),
+      "reservedVertexCount", zxv_number(rv), "indexStart", zxv_number(offset),
+      "indexCount", zxv_number(indices), "reservedIndexCount", zxv_number(ri), "start",
+      zxv_number(indexed ? offset : start), "count",
+      zxv_number(indexed ? indices : vertices));
+  u_number(obj, "unusedVertexCount", u_num(obj, "unusedVertexCount") - rv);
+  if (indexed) {
+    u_number(obj, "unusedIndexCount", u_num(obj, "unusedIndexCount") - ri);
+  }
+  u_set(obj, "_indexed", zxv_boolean(indexed));
+  zx_value id = zxv_number(vacant_slot(geos, u_length(u_get(obj, "_order"))));
+  zxv_set(u_get(obj, "_ranges"), id, range);
+  zxv_set(geos, id, geo);
+  u_push(u_get(obj, "_order"), id);
+  return id;
+}
+
+static zx_value batch_op(zx_value cap, zx_value args) {
+  zx_value obj = u_at(cap, 0), index = u_at(args, 0), value = u_at(args, 1),
+           matrices = u_get(obj, "_matrices"), colors = u_get(obj, "_colors"),
+           active = u_get(obj, "_visible"), ids = u_get(obj, "_geometryIds");
+  int op = u_int(cap, 1);
+  if (op == ADD_GEOMETRY) {
+    return batch_geometry(obj, args);
+  }
+  if (op == SET_CUSTOM_SORT) {
+    u_set(obj, "customSort", index);
+    return obj;
+  }
+  if (op == OPTIMIZE_BATCH) {
+    compact_batch(obj);
+    return obj;
+  }
+  int i = u_int(args, 0);
+  if (op == DELETE_GEOMETRY) {
+    zx_value geos = u_get(obj, "_geometries"), order = u_get(obj, "_order");
+    if (i < 0 || i >= (int)u_length(geos) || !u_is_object(u_at(geos, i))) {
+      return obj;
+    }
+    for (size_t j = 0; j < u_length(ids); j++) {
+      if (u_int(ids, j) == i) {
+        remove_instance(obj, zxv_number(j));
+      }
+    }
+    for (size_t j = 0; j < u_length(order); j++) {
+      if (u_int(order, j) == i) {
+        zxv_method2(order, "splice", zxv_number(j), zxv_number(1));
+        break;
+      }
+    }
+    zxv_set(geos, index, zxv_null());
+    zxv_set(u_get(obj, "_ranges"), index, zxv_null());
+    u_set(obj, "_parts", zxv_array());
+    return obj;
+  }
+  require_batch_id(obj, i,
+                   op == ADD_INSTANCE || op == VALIDATE_GEOMETRY ||
+                       op == GET_GEOMETRY_RANGE || op == REPLACE_GEOMETRY);
+  if (op == DELETE_INSTANCE) {
+    remove_instance(obj, index);
+    return obj;
+  }
+  if (op == REPLACE_GEOMETRY) {
+    zx_value range = u_at(u_get(obj, "_ranges"), i), pos = node_attr(value, "position"),
+             indices = u_get(value, "index");
+    int indexed = u_is_object(indices);
+    if (!u_is_object(pos) || indexed != zxv_truth(u_get(obj, "_indexed")) ||
+        u_num(pos, "count") > u_num(range, "reservedVertexCount") ||
+        (indexed && u_num(indices, "count") > u_num(range, "reservedIndexCount"))) {
+      zxv_throw(
+          zxv_string("Incompatible batch geometry or insufficient reserved space"));
+    }
+    u_set(range, "vertexCount", u_get(pos, "count"));
+    if (indexed) {
+      u_set(range, "indexCount", u_get(indices, "count"));
+    }
+    u_set(range, "count", u_get(indexed ? indices : pos, "count"));
+    zxv_set(u_get(obj, "_geometries"), index, value);
+    u_set(obj, "_parts", zxv_array());
+    return index;
+  }
+  if (op == VALIDATE_GEOMETRY || op == VALIDATE_INSTANCE) {
+    return zxv_undefined();
+  }
+  if (op == GET_GEOMETRY_RANGE) {
+    zx_value range = u_at(u_get(obj, "_ranges"), i), keys = zxv_keys(range);
+    if (u_is_undefined(value)) {
+      value = zxv_object();
+    }
+    for (size_t j = 0; j < u_length(keys); j++) {
+      zx_value key = u_at(keys, j);
+      zxv_set(value, key, zxv_get(range, key));
+    }
+    return value;
+  }
+  if (op == ADD_INSTANCE) {
+    if (u_num(obj, "instanceCount") >= u_num(obj, "maxInstanceCount")) {
+      zxv_throw(zxv_string("Batch instance capacity exceeded"));
+    }
+    zx_value id =
+        zxv_number(vacant_slot(matrices, (size_t)u_num(obj, "instanceCount")));
+    zxv_set(matrices, id, matrix(4, zxv_array()));
+    zxv_set(active, id, zxv_boolean(1));
+    zxv_set(ids, id, index);
+    u_number(obj, "instanceCount", u_num(obj, "instanceCount") + 1);
+    return id;
+  }
+  if (op == SET_VISIBLE_AT) {
     zxv_set(active, index, value);
   }
-  if (op == 7) {
+  if (op == GET_VISIBLE_AT) {
     return u_at(active, i);
   }
-  if (op == 8) {
-    return u_at(u_get(obj, "_geometryIds"), i);
+  if (op == GET_GEOMETRY_ID) {
+    return u_at(ids, i);
   }
-  return batch ? obj : zxv_undefined();
+  if (op == SET_GEOMETRY_ID) {
+    require_batch_id(obj, u_int(args, 1), 1);
+    zxv_set(ids, index, value);
+  }
+  if (op <= GET_COLOR_AT) {
+    switch (op) {
+    case SET_MATRIX_AT: {
+      zx_value elements = u_get(u_at(matrices, i), "elements"),
+               src = u_get(value, "elements");
+      for (int j = 0; j < 16; j++) {
+        zxv_set(elements, zxv_number(j),
+                zxv_number(single_precision(u_at_number(src, j))));
+      }
+      break;
+    }
+    case GET_MATRIX_AT:
+      return zxv_method1(value, "copy", u_at(matrices, i));
+    case SET_COLOR_AT: {
+      zx_value color = zxv_method0(value, "clone");
+      const char *keys[] = {"r", "g", "b"};
+      for (int j = 0; j < 3; j++) {
+        u_number(color, keys[j], single_precision(u_num(color, keys[j])));
+      }
+      zxv_set(colors, index, color);
+      break;
+    }
+    case GET_COLOR_AT:
+      if (!u_length(colors)) {
+        zxv_throw(zxv_string("No batch colors"));
+      }
+      if (u_is_object(u_at(colors, i))) {
+        zxv_method1(value, "copy", u_at(colors, i));
+      } else {
+        zxv_method1(value, "set", zxv_number(0xffffff));
+      }
+      return value;
+    }
+  }
+  return obj;
 }
 
 static zx_value normalize_weights(zx_value obj, zx_value args) {
@@ -982,31 +1274,11 @@ static zx_value sprite_center(zx_value obj, zx_value args) {
   return zxv_list(u_get(center, "x"), u_get(center, "y"));
 }
 
-/* Flatten the instance matrices, or the instance colors, for the renderer.
- * An instance without a color of its own is white. */
 static zx_value instance_values(zx_value cap, zx_value args) {
   (void)args;
-  zx_value obj = u_at(cap, 0), matrices = u_get(obj, "_matrices"),
-           colors = u_get(obj, "_colors"), out = zxv_array();
-  int as_colors = u_int(cap, 1);
-  if (as_colors && !u_length(colors)) {
-    return out;
-  }
-  for (size_t i = 0; i < u_length(matrices); i++) {
-    if (as_colors) {
-      zx_value color = u_at(colors, i);
-      int set = u_is_object(color);
-      u_push(out, zxv_number(set ? u_num(color, "r") : 1));
-      u_push(out, zxv_number(set ? u_num(color, "g") : 1));
-      u_push(out, zxv_number(set ? u_num(color, "b") : 1));
-      continue;
-    }
-    zx_value elements = u_get(u_at(matrices, i), "elements");
-    for (int j = 0; j < 16; j++) {
-      u_push(out, u_at(elements, j));
-    }
-  }
-  return out;
+  zx_value attr =
+      u_get(u_at(cap, 0), u_int(cap, 1) ? "instanceColor" : "instanceMatrix");
+  return u_is_object(attr) ? u_get(attr, "array") : zxv_array();
 }
 
 /* Matrices, or colors, of the visible batch instances that use one geometry. */
@@ -1045,7 +1317,9 @@ static zx_value batch_parts(zx_value obj, zx_value args) {
   (void)args;
   zx_value parts = u_get(obj, "_parts"), geometries = u_get(obj, "_geometries"),
            material = u_get(obj, "material");
-  for (size_t i = u_length(parts); i < u_length(geometries); i++) {
+  zx_value order = u_get(obj, "_order");
+  for (size_t slot = u_length(parts); slot < u_length(order); slot++) {
+    int i = u_int(order, slot);
     zx_value part = u_element(zxv_string("instancedMesh"), zxv_object(),
                               zxv_list(u_at(geometries, i)));
     if (u_is_object(material) && !u_is_undefined(u_get(material, "tag"))) {
@@ -1202,30 +1476,40 @@ static zx_value node_construct(zx_value cap, zx_value args) {
   if (k == BILLBOARD) {
     u_set(obj, "center", vec2(.5, .5));
   }
-  if (k == INSTANCES || k == BATCH) {
-    zx_value matrices = zxv_array();
-    u_set(obj, "_matrices", matrices);
-    u_set(obj, "_colors", zxv_array());
-    u_set(obj, "_visible", zxv_array());
-    u_set(obj, "_geometries", zxv_array());
-    u_set(obj, "_geometryIds", zxv_array());
-    if (k == INSTANCES) {
-      u_set(obj, "count", d);
-      for (int j = 0; j < u_int(args, 2); j++) {
-        u_push(matrices, matrix(4, zxv_array()));
-      }
-    } else {
-      u_set(obj, "_parts", zxv_array());
-      u_push(u_get(obj, "children"), zxv_bind(batch_parts, obj));
-      u_set(obj, "maxInstanceCount", a);
-      u_number(obj, "instanceCount", 0);
-      u_set(obj, "unusedVertexCount", b);
-      u_set(obj, "unusedIndexCount", three_option(d, 2 * u_value_number(b)));
+  if (k == INSTANCES) {
+    if (u_int(args, 2) < 0) {
+      zxv_throw(zxv_string("Invalid instance count"));
     }
-    const char *names[] = {"setMatrixAt",  "getMatrixAt",  "setColorAt",
-                           "getColorAt",   "addGeometry",  "addInstance",
-                           "setVisibleAt", "getVisibleAt", "getGeometryIdAt"};
-    set_node_ops(obj, names, k == BATCH ? 9 : 4, instance_op);
+    u_set(obj, "count", d);
+    u_set(obj, "instanceMatrix", instance_buffer(obj, u_int(args, 2), 16));
+    u_set(obj, "instanceColor", zxv_null());
+    u_set(obj, "morphTexture", zxv_null());
+    u_set(obj, "dispose", zxv_bind(instance_dispose, obj));
+    const char *names[] = {"setMatrixAt", "getMatrixAt", "setColorAt",
+                           "getColorAt",  "setMorphAt",  "getMorphAt"};
+    set_node_ops(obj, names, u_count(names), instance_op);
+  } else if (k == BATCH) {
+    const char *lists[] = {"_matrices",    "_colors", "_visible", "_geometries",
+                           "_geometryIds", "_parts",  "_ranges",  "_order"};
+    for (size_t i = 0; i < u_count(lists); i++) {
+      u_set(obj, lists[i], zxv_array());
+    }
+    u_push(u_get(obj, "children"), zxv_bind(batch_parts, obj));
+    u_set(obj, "maxInstanceCount", a);
+    u_number(obj, "instanceCount", 0);
+    u_set(obj, "customSort", zxv_null());
+    u_set(obj, "_vertexCapacity", b);
+    u_set(obj, "_indexCapacity", three_option(d, 2 * u_value_number(b)));
+    u_set(obj, "unusedVertexCount", b);
+    u_set(obj, "unusedIndexCount", u_get(obj, "_indexCapacity"));
+    const char *names[] = {
+        "setMatrixAt",        "getMatrixAt",        "setColorAt",
+        "getColorAt",         "addGeometry",        "addInstance",
+        "setVisibleAt",       "getVisibleAt",       "getGeometryIdAt",
+        "setGeometryIdAt",    "validateInstanceId", "validateGeometryId",
+        "getGeometryRangeAt", "setCustomSort",      "deleteInstance",
+        "deleteGeometry",     "optimize",           "setGeometryAt"};
+    set_node_ops(obj, names, u_count(names), batch_op);
   }
   if (k == AXES || k == GRID || k == POLAR) {
     u_set(mat, "vertexColors", zxv_boolean(1));

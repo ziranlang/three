@@ -4,7 +4,7 @@
 
 - Paths support arcs, ellipses and splines. Curves and parametric solids round-trip through JSON. Geometry copies own their vertex and index buffers.
 - Loaders route URL handlers, wait for work added during progress callbacks, remove cache keys and restore animation and material references.
-- Skinned meshes expose posed vertices and bounds. Skeletons restore the bind pose and update and release bone textures.
+- Instanced meshes share editable matrix and color buffers with the renderer. Batches track reserved geometry ranges. Skinned meshes expose posed vertices and bounds. Skeletons restore the bind pose and update and release bone textures.
 - Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
 - Mesh materials expose editable colors, maps and lighting settings. Copies preserve independent clipping planes and shader settings. Physical features update the program version when switched on or off.
 - Cameras honor parent transforms and off-axis bounds. LOD switches with zoom and hysteresis, area light power follows size, and XR spaces hide after disconnect events.

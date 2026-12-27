@@ -535,6 +535,7 @@ export interface InterleavedBufferAttribute extends AttributeComponents {
 }
 
 export interface InstancedBufferAttribute extends BufferAttribute {
+  readonly isInstancedBufferAttribute: boolean;
   meshPerAttribute: number;
 }
 
@@ -2898,6 +2899,8 @@ export const WireframeGeometry = solids.WireframeGeometry as {
 import { three_nodes } from "./objects.c";
 
 const nodes: any = three_nodes({
+  InstancedBufferAttribute,
+  RedFormat,
   MeshBasicMaterial,
   Box3,
   Sphere,
@@ -2948,6 +2951,13 @@ export interface Sprite extends Object3D {
 export const Sprite = nodes.Sprite as { new (material?: SpriteMaterial): Sprite };
 
 export interface InstancedMesh extends Object3D {
+  readonly isInstancedMesh: boolean;
+  instanceMatrix: InstancedBufferAttribute;
+  instanceColor: InstancedBufferAttribute | null;
+  morphTexture: Texture | null;
+  setMorphAt(i: number, mesh: { morphTargetInfluences: number[] }): void;
+  getMorphAt(i: number, mesh: { morphTargetInfluences: number[] }): void;
+  dispose(): void;
   count: number;
   geometry: BufferGeometry;
   setMatrixAt(i: number, matrix: Matrix4): void;
@@ -2964,12 +2974,41 @@ export const InstancedMesh = nodes.InstancedMesh as {
   ): InstancedMesh;
 };
 
+export interface BatchedMeshGeometryRange {
+  vertexStart: number;
+  vertexCount: number;
+  reservedVertexCount: number;
+  indexStart: number;
+  indexCount: number;
+  reservedIndexCount: number;
+  start: number;
+  count: number;
+}
+
 export interface BatchedMesh extends Object3D {
+  readonly isBatchedMesh: boolean;
+  deleteInstance(id: number): this;
+  deleteGeometry(id: number): this;
+  setGeometryAt(id: number, geometry: BufferGeometry): number;
+  optimize(): this;
+  customSort: ((items: any[], camera: Camera) => void) | null;
+  setCustomSort(fn: ((items: any[], camera: Camera) => void) | null): this;
+  setGeometryIdAt(i: number, geometryId: number): this;
+  validateInstanceId(i: number): void;
+  validateGeometryId(i: number): void;
+  getGeometryRangeAt(
+    geometryId: number,
+    target?: Partial<BatchedMeshGeometryRange>
+  ): BatchedMeshGeometryRange;
   instanceCount: number;
   maxInstanceCount: number;
   unusedVertexCount: number;
   unusedIndexCount: number;
-  addGeometry(geometry: BufferGeometry): number;
+  addGeometry(
+    geometry: BufferGeometry,
+    reservedVertexCount?: number,
+    reservedIndexCount?: number
+  ): number;
   addInstance(geometryId: number): number;
   setMatrixAt(i: number, m: Matrix4): BatchedMesh;
   getMatrixAt(i: number, m: Matrix4): Matrix4;
