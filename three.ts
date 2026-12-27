@@ -1258,6 +1258,10 @@ export const Scene = three_scene(Euler) as { new (): Scene };
 export interface Quaternion {
   readonly isQuaternion: true;
   equals(other: Quaternion): boolean;
+  angleTo(target: Quaternion): number;
+  rotateTowards(target: Quaternion, step: number): Quaternion;
+  slerp(target: Quaternion, t: number): Quaternion;
+  slerpQuaternions(left: Quaternion, right: Quaternion, t: number): Quaternion;
   fromBufferAttribute(attribute: AttributeReader, index: number): Quaternion;
   multiplyQuaternions(left: Quaternion, right: Quaternion): Quaternion;
   toJSON(): number[];
@@ -1284,6 +1288,15 @@ export interface Quaternion {
 }
 
 export const Quaternion = numerics.Quaternion as {
+  slerpFlat(
+    dst: number[],
+    dstOffset: number,
+    left: number[],
+    leftOffset: number,
+    right: number[],
+    rightOffset: number,
+    t: number
+  ): void;
   multiplyQuaternionsFlat(
     dst: number[],
     dstOffset: number,

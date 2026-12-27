@@ -1,6 +1,7 @@
 #include "core.h"
 #include "vectors.h"
 #include "matrices.h"
+#include "quaternion_blend.h"
 
 enum {
   CLAMP,
@@ -125,6 +126,46 @@ static zx_value flat_product(zx_value unused, zx_value args) {
     zxv_set(dst, zxv_number(start + i), zxv_number(out[i]));
   }
   return dst;
+}
+
+static zx_value flat_slerp(zx_value unused, zx_value args) {
+  (void)unused;
+  blend_quaternion(u_at(args, 0), u_int(args, 1), u_at(args, 2), u_int(args, 3),
+                   u_at(args, 4), u_int(args, 5), u_at_number(args, 6));
+  return zxv_undefined();
+}
+
+enum { Q_ANGLE, Q_STEP, Q_SLERP, Q_PAIR };
+
+static zx_value interpolate_rotation(zx_value cap, zx_value args) {
+  zx_value self = u_at(cap, 0), target = u_at(args, 0);
+  int op = u_int(cap, 1);
+  double t = u_at_number(args, 1);
+  if (op == Q_PAIR) {
+    zxv_method1(self, "copy", target);
+    target = u_at(args, 1);
+    t = u_at_number(args, 2);
+  }
+  double dot = fabs(u_value_number(zxv_method1(self, "dot", target)));
+  if (op == Q_ANGLE || op == Q_STEP) {
+    double angle = 2 * acos(u_min(1, dot));
+    if (op == Q_ANGLE) {
+      return zxv_number(angle);
+    }
+    if (angle == 0) {
+      return self;
+    }
+    t = u_min(1, t / angle);
+  }
+  if (t == 1) {
+    return zxv_method1(self, "copy", target);
+  }
+  if (t == 0 || dot >= 1) {
+    return self;
+  }
+  zx_value values = zxv_method0(self, "toArray");
+  blend_quaternion(values, 0, values, 0, zxv_method0(target, "toArray"), 0, t);
+  return zxv_method1(self, "fromArray", values);
 }
 
 static zx_value coordinates(zx_value capture, zx_value args) {
@@ -254,6 +295,10 @@ static zx_value make_numeric(zx_value type, zx_value args) {
           u_bind(vector_op, obj, V_FROM_BUFFER_ATTRIBUTE, 4));
     u_set(obj, "multiplyQuaternions", u_bind(coordinates, obj, COORD_PAIR, kind));
     u_set(obj, "toJSON", u_bind(coordinates, obj, COORD_JSON, kind));
+    const char *sampling[] = {"angleTo", "rotateTowards", "slerp", "slerpQuaternions"};
+    for (int i = Q_ANGLE; i <= Q_PAIR; i++) {
+      u_set(obj, sampling[i], u_bind(interpolate_rotation, obj, i, 0));
+    }
   }
   if (kind >= EULER) {
     u_set(obj, "equals", u_bind(coordinates, obj, COORD_EQUALS, kind));
@@ -301,6 +346,7 @@ zx_value three_numerics(void) {
     if (i == EULER) {
       u_set(constructor, "DEFAULT_ORDER", zxv_string("XYZ"));
     } else if (i == QUATERNION) {
+      u_set(constructor, "slerpFlat", zxv_bind(flat_slerp, zxv_undefined()));
       u_set(constructor, "multiplyQuaternionsFlat",
             zxv_bind(flat_product, zxv_undefined()));
     }

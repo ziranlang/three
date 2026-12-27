@@ -1,5 +1,6 @@
 #include "core.h"
 #include "precision.h"
+#include "quaternion_blend.h"
 
 enum {
   INTERP,
@@ -63,35 +64,6 @@ static zx_value floats(zx_value data) {
     u_push(out, zxv_number(single_precision(u_at_number(data, i))));
   }
   return out;
-}
-
-/* Blend orientations along the shortest arc. Source and destination may alias. */
-static void blend_quaternion(zx_value out, int base, zx_value a, int ai, zx_value b,
-                             int bi, double t) {
-  double l[4], r[4], dot = 0;
-  for (int j = 0; j < 4; j++) {
-    l[j] = u_at_number(a, ai + j);
-    r[j] = u_at_number(b, bi + j);
-    dot += l[j] * r[j];
-  }
-  double w0 = 1 - t, w1 = t;
-  if (fabs(dot) < 1 - 1e-15) {
-    double theta = acos(fabs(dot));
-    w0 = sin(w0 * theta) / sin(theta);
-    w1 = sin(w1 * theta) / sin(theta);
-  }
-  if (dot < 0) {
-    w1 = -w1;
-  }
-  double norm = 0;
-  for (int j = 0; j < 4; j++) {
-    l[j] = l[j] * w0 + r[j] * w1;
-    norm += l[j] * l[j];
-  }
-  norm = sqrt(norm);
-  for (int j = 0; j < 4; j++) {
-    write_index(out, base + j, zxv_number(norm ? l[j] / norm : l[j]));
-  }
 }
 
 /* Select the neighbors used by the existing Hermite sampler. An action
