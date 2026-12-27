@@ -1148,7 +1148,7 @@ static zx_value node_construct(zx_value cap, zx_value args) {
                  : k == BATCH     ? u_at(args, 3)
                                   : zxv_undefined();
   if (k == SKIN && !u_is_object(mat)) {
-    mat = three_basic(zxv_undefined());
+    mat = zxv_call0(u_get(api, "MeshBasicMaterial"));
   }
   if (!u_is_object(mat)) {
     mat = zxv_call0(u_get(api, k == DOTS        ? "PointsMaterial"

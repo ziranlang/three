@@ -3,6 +3,9 @@
 
 enum {
   MAT_BASE,
+  BASIC,
+  LAMBERT,
+  STANDARD,
   PHONG,
   PHYSICAL,
   DEPTH,
@@ -22,12 +25,24 @@ enum {
 enum { SET_VALUES, MAT_COPY, MAT_CLONE, MAT_DISPOSE };
 
 static const char *material_type(int kind) {
-  const char *names[] = {
-      "Material",           "MeshPhongMaterial",    "MeshPhysicalMaterial",
-      "MeshDepthMaterial",  "MeshDistanceMaterial", "MeshMatcapMaterial",
-      "MeshNormalMaterial", "MeshToonMaterial",     "LineBasicMaterial",
-      "LineDashedMaterial", "PointsMaterial",       "ShadowMaterial",
-      "SpriteMaterial",     "ShaderMaterial",       "RawShaderMaterial"};
+  const char *names[] = {"Material",
+                         "MeshBasicMaterial",
+                         "MeshLambertMaterial",
+                         "MeshStandardMaterial",
+                         "MeshPhongMaterial",
+                         "MeshPhysicalMaterial",
+                         "MeshDepthMaterial",
+                         "MeshDistanceMaterial",
+                         "MeshMatcapMaterial",
+                         "MeshNormalMaterial",
+                         "MeshToonMaterial",
+                         "LineBasicMaterial",
+                         "LineDashedMaterial",
+                         "PointsMaterial",
+                         "ShadowMaterial",
+                         "SpriteMaterial",
+                         "ShaderMaterial",
+                         "RawShaderMaterial"};
   return names[kind];
 }
 
@@ -118,14 +133,14 @@ static void material_defaults(zx_value obj, zx_value manager, int kind) {
 }
 
 static void material_maps(zx_value obj, int kind) {
-  if ((kind >= PHONG && kind <= TOON && kind != NORMAL) || kind == LINE_BASIC ||
+  if ((kind >= BASIC && kind <= TOON && kind != NORMAL) || kind == LINE_BASIC ||
       kind == LINE_DASHED || kind == POINTS_MAT || kind == SPRITE_MAT) {
     u_set(obj, "map", zxv_null());
     if (kind != LINE_BASIC && kind != LINE_DASHED) {
       u_set(obj, "alphaMap", zxv_null());
     }
   }
-  if (kind >= PHONG && kind <= TOON) {
+  if (kind >= LAMBERT && kind <= TOON) {
     u_set(obj, "displacementMap", zxv_null());
     if (kind != DEPTH && kind != DISTANCE) {
       u_set(obj, "bumpMap", zxv_null());
@@ -133,17 +148,27 @@ static void material_maps(zx_value obj, int kind) {
       u_number(obj, "normalMapType", 0);
     }
   }
-  if (kind == PHONG || kind == TOON || kind == PHYSICAL) {
+  if ((kind >= LAMBERT && kind <= PHYSICAL) || kind == TOON) {
     u_set(obj, "emissiveMap", zxv_null());
     u_set(obj, "aoMap", zxv_null());
     u_set(obj, "lightMap", zxv_null());
     u_set(obj, "wireframeLinecap", zxv_string("round"));
     u_set(obj, "wireframeLinejoin", zxv_string("round"));
   }
-  if (kind == PHONG || kind == PHYSICAL) {
+  if (kind == BASIC) {
+    u_set(obj, "aoMap", zxv_null());
+    u_set(obj, "lightMap", zxv_null());
+    u_number(obj, "aoMapIntensity", 1);
+    u_number(obj, "lightMapIntensity", 1);
+    u_set(obj, "wireframe", zxv_boolean(0));
+    u_number(obj, "wireframeLinewidth", 1);
+    u_set(obj, "wireframeLinecap", zxv_string("round"));
+    u_set(obj, "wireframeLinejoin", zxv_string("round"));
+  }
+  if (kind >= BASIC && kind <= PHYSICAL) {
     u_set(obj, "envMap", zxv_null());
   }
-  if (kind == PHONG) {
+  if (kind == BASIC || kind == LAMBERT || kind == PHONG) {
     u_set(obj, "specularMap", zxv_null());
     u_number(obj, "combine", 0);
     u_number(obj, "reflectivity", 1);
@@ -182,9 +207,43 @@ static void physical_defaults(zx_value obj, zx_value manager) {
   u_set(obj, "specularColor", color(manager, zxv_list(zxv_number(0xffffff))));
 }
 
-/* Only actual ShaderMaterial providers have a render tag. The other material
- * classes store and copy their own parameters without selecting a different
- * shading model when a renderer lacks that material. */
+/* Mesh materials keep their native Fiber element tag. Only properties that
+ * scene3d consumes belong in props. The other maps stay on the material. */
+static int mesh_element(zx_value obj) {
+  return zxv_truth(u_get(obj, "isMeshBasicMaterial")) ||
+         zxv_truth(u_get(obj, "isMeshLambertMaterial")) ||
+         (zxv_truth(u_get(obj, "isMeshStandardMaterial")) &&
+          !zxv_truth(u_get(obj, "isMeshPhysicalMaterial")));
+}
+
+static zx_value surface_value(zx_value captured, zx_value args) {
+  (void)args;
+  zx_value material = u_at(captured, 0), key = u_at(captured, 1),
+           value = zxv_get(material, key);
+  if (u_is(key, "color") || u_is(key, "emissive")) {
+    return zxv_concat(zxv_string("#"), zxv_method0(value, "getHexString"));
+  }
+  return value;
+}
+
+static void render_surface(zx_value obj) {
+  const char *keys[] = {
+      "color",     "opacity",  "transparent", "depthTest",         "depthWrite",
+      "side",      "blending", "toneMapped",  "vertexColors",      "fog",
+      "alphaTest", "map",      "emissive",    "emissiveIntensity", "roughness",
+      "metalness"};
+  zx_value props = u_get(obj, "props");
+  for (size_t i = 0; i < u_count(keys); i++) {
+    zx_value key = zxv_string(keys[i]);
+    if (u_is_undefined(zxv_get(obj, key))) {
+      continue;
+    }
+    zxv_define_property(props, key,
+                        zxv_record("get", zxv_bind(surface_value, zxv_list(obj, key)),
+                                   "enumerable", zxv_boolean(1)));
+  }
+}
+
 static void apply_values(zx_value self, zx_value options, int copying) {
   if (!u_is_object(options)) {
     return;
@@ -211,7 +270,8 @@ static void apply_values(zx_value self, zx_value options, int copying) {
          (u_is(key, "linewidth") && zxv_truth(u_get(self, "isShaderMaterial"))))) {
       continue;
     }
-    if ((!copying && u_is_undefined(current)) || u_is_function(val) ||
+    if ((!copying && u_is_undefined(current)) ||
+        (u_is_function(val) && !(u_is(key, "map") && mesh_element(self))) ||
         u_is_undefined(val) || u_is(key, "_listeners") || u_is(key, "children") ||
         u_is(key, "tag") || u_is(key, "props") || u_is(key, "type")) {
       continue;
@@ -221,6 +281,16 @@ static void apply_values(zx_value self, zx_value options, int copying) {
       continue;
     }
     if (copying) {
+      if (u_is(key, "envMapRotation") ||
+          (u_is(key, "normalScale") && mesh_element(self))) {
+        zxv_method1(current, "copy", val);
+        continue;
+      }
+      if (u_is(key, "defines") && zxv_truth(u_get(self, "isMeshStandardMaterial")) &&
+          mesh_element(self)) {
+        u_set(self, "defines", zxv_record("STANDARD", zxv_string("")));
+        continue;
+      }
       if (u_is(key, "uniforms")) {
         val = copy_uniforms(zxv_boolean(0), zxv_list(val));
       } else if (u_is(key, "userData")) {
@@ -285,6 +355,12 @@ static zx_value make_material(zx_value context, zx_value args) {
                                                            : "rawShaderMaterial"),
                                  zxv_object(), zxv_array())
                      : zxv_object();
+  int surface = kind >= BASIC && kind <= STANDARD;
+  zx_value elements = u_get(u_at(context, 2), "elements");
+  if (surface) {
+    obj = zxv_call1(zxv_get(elements, type), zxv_object());
+    u_set(obj, "envMapRotation", zxv_call0(u_get(elements, "Euler")));
+  }
   attach_events(obj);
   u_set(obj, "type", type);
   u_set(obj, "name", zxv_string(""));
@@ -307,7 +383,7 @@ static zx_value make_material(zx_value context, zx_value args) {
           color(manager, zxv_list(zxv_number(kind == SHADOW ? 0 : 0xffffff))));
     u_set(obj, "fog", zxv_boolean(1));
   }
-  if (kind >= PHONG && kind <= TOON) {
+  if (kind >= LAMBERT && kind <= TOON) {
     u_number(obj, "displacementScale", 1);
     u_number(obj, "displacementBias", 0);
     if (kind != DISTANCE) {
@@ -320,7 +396,7 @@ static zx_value make_material(zx_value context, zx_value args) {
       u_set(obj, "flatShading", zxv_boolean(0));
     }
   }
-  if (kind == PHONG || kind == TOON || kind == PHYSICAL) {
+  if ((kind >= LAMBERT && kind <= PHYSICAL) || kind == TOON) {
     u_set(obj, "emissive", color(manager, zxv_list(zxv_number(0))));
     u_number(obj, "emissiveIntensity", 1);
     u_number(obj, "aoMapIntensity", 1);
@@ -330,10 +406,18 @@ static zx_value make_material(zx_value context, zx_value args) {
     u_number(obj, "shininess", 30);
     u_set(obj, "specular", color(manager, zxv_list(zxv_number(0x111111))));
   }
-  if (kind == PHYSICAL) {
+  if (kind == STANDARD) {
+    u_set(obj, "defines", zxv_record("STANDARD", zxv_string("")));
+    u_set(obj, "metalnessMap", zxv_null());
+    u_set(obj, "roughnessMap", zxv_null());
+  }
+  if (kind == STANDARD || kind == PHYSICAL) {
+    u_number(obj, "envMapIntensity", 1);
     u_set(obj, "isMeshStandardMaterial", zxv_boolean(1));
     u_number(obj, "roughness", 1);
     u_number(obj, "metalness", 0);
+  }
+  if (kind == PHYSICAL) {
     u_number(obj, "ior", 1.5);
     physical_defaults(obj, manager);
     u_number(obj, "clearcoatRoughness", 0);
@@ -399,6 +483,9 @@ static zx_value make_material(zx_value context, zx_value args) {
           zxv_bind(material_action, zxv_list(obj, context, zxv_number(i))));
   }
   apply_values(obj, u_at(args, 0), 0);
+  if (surface) {
+    render_surface(obj);
+  }
   return obj;
 }
 
@@ -458,7 +545,8 @@ zx_value three_materials(void) {
       u_bind(make_fog, manager, 0, 0), "FogExp2", u_bind(make_fog, manager, 1, 0));
   register_uniforms(api, manager);
   for (int i = 0; i <= RAW_SHADER; i++) {
-    u_set(api, material_type(i), u_bind(make_material, manager, i, 0));
+    u_set(api, material_type(i),
+          zxv_bind(make_material, zxv_list(manager, zxv_number(i), api)));
   }
   return api;
 }

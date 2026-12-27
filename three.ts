@@ -81,9 +81,42 @@ export interface Object3D extends EventDispatcher {
   add(...objects: Object3D[]): Object3D;
 }
 
+type MeshMap = Resource | ImageHandle | (() => ImageHandle) | Texture | null;
+
 export interface MaterialParameters {
-  color?: string;
-  map?: Resource | ImageHandle | (() => ImageHandle);
+  color?: ColorRepresentation;
+  map?: MeshMap;
+  alphaMap?: Texture | null;
+  aoMap?: Texture | null;
+  lightMap?: Texture | null;
+  envMap?: Texture | null;
+  envMapRotation?: Euler;
+  aoMapIntensity?: number;
+  lightMapIntensity?: number;
+  fog?: boolean;
+  wireframe?: boolean;
+  wireframeLinewidth?: number;
+  wireframeLinecap?: string;
+  wireframeLinejoin?: string;
+  emissive?: ColorRepresentation;
+  emissiveIntensity?: number;
+  emissiveMap?: Texture | null;
+  normalMap?: Texture | null;
+  normalScale?: Vector2;
+  normalMapType?: number;
+  bumpMap?: Texture | null;
+  bumpScale?: number;
+  displacementMap?: Texture | null;
+  displacementScale?: number;
+  displacementBias?: number;
+  flatShading?: boolean;
+  envMapIntensity?: number;
+  metalnessMap?: Texture | null;
+  roughnessMap?: Texture | null;
+  specularMap?: Texture | null;
+  reflectivity?: number;
+  refractionRatio?: number;
+  combine?: number;
   roughness?: number;
   metalness?: number;
   transparent?: boolean;
@@ -110,15 +143,6 @@ export const Mesh = three_mesh as unknown as {
     material: Element | ShaderMaterial
   ): Object3D;
 };
-export const MeshBasicMaterial = function (...args: any[]) {
-  return three_basic(args[0]);
-} as unknown as { new (options?: MaterialParameters): Element };
-export const MeshStandardMaterial = function (...args: any[]) {
-  return three_standard(args[0]);
-} as unknown as { new (options?: MaterialParameters): Element };
-export const MeshLambertMaterial = function (...args: any[]) {
-  return three_lambert(args[0]);
-} as unknown as { new (options?: MaterialParameters): Element };
 export const PlaneGeometry = function (...args: any[]) {
   return three_plane(args[0], args[1]);
 } as unknown as { new (width?: number, height?: number): Element };
@@ -1219,6 +1243,12 @@ export const ShapePath = curves.ShapePath as { new (): ShapePath };
 import { three_materials } from "./materials.c";
 
 const materials: any = three_materials();
+materials.elements = {
+  MeshBasicMaterial: three_basic,
+  MeshStandardMaterial: three_standard,
+  MeshLambertMaterial: three_lambert,
+  Euler
+};
 export type ColorRepresentation = number | string | Color;
 
 export interface Color {
@@ -1377,6 +1407,75 @@ export interface Material extends MaterialProperties {
 }
 
 export const Material = materials.Material as { new (): Material };
+
+interface MeshSurface extends MaterialProperties, Element {
+  color: Color;
+  map: MeshMap;
+  alphaMap: Texture | null;
+  aoMap: Texture | null;
+  lightMap: Texture | null;
+  envMap: Texture | null;
+  envMapRotation: Euler;
+  aoMapIntensity: number;
+  lightMapIntensity: number;
+  fog: boolean;
+  wireframe: boolean;
+  wireframeLinewidth: number;
+  wireframeLinecap: string;
+  wireframeLinejoin: string;
+  copy(source: MaterialProperties): this;
+  clone(): this;
+}
+
+interface LitMeshSurface extends MeshSurface {
+  emissive: Color;
+  emissiveIntensity: number;
+  emissiveMap: Texture | null;
+  normalMap: Texture | null;
+  normalScale: Vector2;
+  normalMapType: number;
+  bumpMap: Texture | null;
+  bumpScale: number;
+  displacementMap: Texture | null;
+  displacementScale: number;
+  displacementBias: number;
+  flatShading: boolean;
+}
+
+interface ReflectedSurface {
+  specularMap: Texture | null;
+  reflectivity: number;
+  refractionRatio: number;
+  combine: number;
+}
+
+export interface MeshBasicMaterial extends MeshSurface, ReflectedSurface {
+  readonly isMeshBasicMaterial: boolean;
+}
+
+export interface MeshLambertMaterial extends LitMeshSurface, ReflectedSurface {
+  readonly isMeshLambertMaterial: boolean;
+}
+
+export interface MeshStandardMaterial extends LitMeshSurface {
+  readonly isMeshStandardMaterial: boolean;
+  defines: Record<string, string>;
+  envMapIntensity: number;
+  metalnessMap: Texture | null;
+  roughnessMap: Texture | null;
+  metalness: number;
+  roughness: number;
+}
+
+export const MeshBasicMaterial = materials.MeshBasicMaterial as {
+  new (options?: MaterialParameters): MeshBasicMaterial;
+};
+export const MeshStandardMaterial = materials.MeshStandardMaterial as {
+  new (options?: MaterialParameters): MeshStandardMaterial;
+};
+export const MeshLambertMaterial = materials.MeshLambertMaterial as {
+  new (options?: MaterialParameters): MeshLambertMaterial;
+};
 
 export interface MeshPhongMaterial extends MaterialProperties {
   readonly isMeshPhongMaterial: boolean;
@@ -2799,6 +2898,7 @@ export const WireframeGeometry = solids.WireframeGeometry as {
 import { three_nodes } from "./objects.c";
 
 const nodes: any = three_nodes({
+  MeshBasicMaterial,
   Box3,
   Sphere,
   DataTexture,
