@@ -1440,8 +1440,9 @@ static void set_shader_uniforms(ThreeRenderer *r, ShaderProgram *s,
       s->scene_ready = 0;
     }
     if (u->type == Scene3dUniformTexture) {
-      GLuint name = texture(r, &u->image, 0);
+      /* Uploading a new texture binds it on the active unit. */
       glActiveTexture(GL_TEXTURE0 + unit);
+      GLuint name = texture(r, &u->image, 0);
       glBindTexture(GL_TEXTURE_2D, name);
       glUniform1i(location, unit++);
       continue;
