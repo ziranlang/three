@@ -1469,9 +1469,29 @@ export const UniformsUtils = materials.UniformsUtils as {
   clone(source: Record<string, any>): Record<string, any>;
   merge(groups: Record<string, any>[]): Record<string, any>;
 };
+
+export interface ShaderUniform {
+  value: any;
+  properties?: Record<string, unknown>;
+}
+
 export const UniformsLib = materials.UniformsLib as {
-  common: Record<string, any>;
-  fog: Record<string, any>;
+  common: Record<string, ShaderUniform>;
+  specularmap: Record<string, ShaderUniform>;
+  envmap: Record<string, ShaderUniform>;
+  aomap: Record<string, ShaderUniform>;
+  lightmap: Record<string, ShaderUniform>;
+  bumpmap: Record<string, ShaderUniform>;
+  normalmap: Record<string, ShaderUniform>;
+  displacementmap: Record<string, ShaderUniform>;
+  emissivemap: Record<string, ShaderUniform>;
+  metalnessmap: Record<string, ShaderUniform>;
+  roughnessmap: Record<string, ShaderUniform>;
+  gradientmap: Record<string, ShaderUniform>;
+  fog: Record<string, ShaderUniform>;
+  lights: Record<string, ShaderUniform>;
+  points: Record<string, ShaderUniform>;
+  sprite: Record<string, ShaderUniform>;
 };
 
 export interface MaterialProperties extends EventDispatcher {
@@ -3445,9 +3465,7 @@ import { three_providers } from "./providers.c";
 
 const providers: any = three_providers({
   Canvas: zx_three_canvas,
-  WebGLRenderTarget,
-  UniformsLib,
-  UniformsUtils
+  WebGLRenderTarget
 });
 
 export interface ThreeCanvas extends Element {
@@ -3498,11 +3516,31 @@ export interface PMREMGenerator {
 export const PMREMGenerator = providers.PMREMGenerator as {
   new (renderer: WebGLRenderer): PMREMGenerator;
 };
-export const ShaderChunk = providers.ShaderChunk as Record<string, string>;
-export const ShaderLib = providers.ShaderLib as {
-  basic: {
-    vertexShader: string;
-    fragmentShader: string;
-    uniforms: Record<string, Uniform>;
-  };
+export const ShaderChunk = materials.ShaderChunk as Record<string, string>;
+
+export interface ShaderProgram {
+  vertexShader: string;
+  fragmentShader: string;
+  uniforms: Record<string, ShaderUniform>;
+}
+
+export const ShaderLib = materials.ShaderLib as {
+  basic: ShaderProgram;
+  lambert: ShaderProgram;
+  phong: ShaderProgram;
+  standard: ShaderProgram;
+  toon: ShaderProgram;
+  matcap: ShaderProgram;
+  points: ShaderProgram;
+  dashed: ShaderProgram;
+  depth: ShaderProgram;
+  normal: ShaderProgram;
+  sprite: ShaderProgram;
+  background: ShaderProgram;
+  backgroundCube: ShaderProgram;
+  cube: ShaderProgram;
+  equirect: ShaderProgram;
+  distanceRGBA: ShaderProgram;
+  shadow: ShaderProgram;
+  physical: ShaderProgram;
 };

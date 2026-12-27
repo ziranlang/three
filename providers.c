@@ -1,5 +1,4 @@
 #include "core.h"
-#include "shader_chunks.h"
 #include "environment.h"
 
 /* The host owns the actual ES context. Expose the same numeric format tokens
@@ -245,14 +244,5 @@ zx_value three_providers(zx_value api) {
   u_set(api, "WebGLUtils", zxv_bind(make_utils, zxv_null()));
   u_set(api, "PMREMGenerator",
         zxv_bind(make_generator, u_get(api, "WebGLRenderTarget")));
-  zx_value chunks = shader_chunks();
-  u_set(api, "ShaderChunk", chunks);
-  zx_value lib = u_get(api, "UniformsLib");
-  zx_value uniforms = zxv_call1(u_get(u_get(api, "UniformsUtils"), "merge"),
-                                zxv_list(u_get(lib, "common"), u_get(lib, "fog")));
-  zx_value basic =
-      zxv_record("uniforms", uniforms, "vertexShader", u_get(chunks, "meshbasic_vert"),
-                 "fragmentShader", u_get(chunks, "meshbasic_frag"));
-  u_set(api, "ShaderLib", zxv_record("basic", basic));
   return api;
 }

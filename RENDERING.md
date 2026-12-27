@@ -27,9 +27,10 @@ physical framebuffer allocation. `info.render` counts submitted visible meshes
 and their triangles before platform culling. `getContext` exposes format tokens
 for `WebGLUtils.convert`. The actual graphics context belongs to the host.
 
-`ShaderChunk` provides the r180 GLSL sources. `ShaderLib.basic` exposes the
-basic vertex and fragment sources and common and fog uniforms. The native
-renderer uses its own programs. Loading shader text does not expand `#include`
+`ShaderChunk` provides the r180 GLSL sources. `ShaderLib` pairs vertex and
+fragment sources with independent uniforms for the 18 built-in programs.
+`UniformsLib` exposes the 16 shared sets of defaults. The native renderer
+uses its own programs. Loading shader text does not expand `#include`
 directives or enable unsupported materials.
 
 `PMREMGenerator.fromEquirectangular` accepts a linear RGBA `DataTexture` at

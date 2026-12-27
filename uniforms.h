@@ -119,9 +119,7 @@ static zx_value uniform_group(zx_value context, zx_value args) {
   return obj;
 }
 
-static zx_value uniform_slot(zx_value value) {
-  return zxv_record("value", value);
-}
+#include "shader_library.h"
 
 static void register_uniforms(zx_value api, zx_value manager) {
   u_set(api, "Uniform", zxv_bind(make_uniform, zxv_null()));
@@ -129,16 +127,6 @@ static void register_uniforms(zx_value api, zx_value manager) {
   u_set(api, "UniformsUtils",
         zxv_record("clone", zxv_bind(copy_uniforms, zxv_boolean(0)), "merge",
                    zxv_bind(copy_uniforms, zxv_boolean(1))));
-  zx_value common = zxv_record(
-      "diffuse", uniform_slot(color(manager, zxv_array())), "opacity",
-      uniform_slot(zxv_number(1)), "map", uniform_slot(zxv_null()), "mapTransform",
-      uniform_slot(matrix(3, zxv_array())), "alphaMap", uniform_slot(zxv_null()),
-      "alphaMapTransform", uniform_slot(matrix(3, zxv_array())), "alphaTest",
-      uniform_slot(zxv_number(0)));
-  zx_value fog =
-      zxv_record("fogDensity", uniform_slot(zxv_number(.00025)), "fogNear",
-                 uniform_slot(zxv_number(1)), "fogFar", uniform_slot(zxv_number(2000)),
-                 "fogColor", uniform_slot(color(manager, zxv_array())));
-  u_set(api, "UniformsLib", zxv_record("common", common, "fog", fog));
+  register_shaders(api, manager);
 }
 #endif
