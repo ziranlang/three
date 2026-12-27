@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Paths support arcs, ellipses and splines. Curves and parametric solids round-trip through JSON. Geometry supports indexed expansion, independent buffer copies, morph bounds and transforms that update normals, tangents and cached bounds. Attribute views track storage replacements and version changes.
+- Shapes share path sampling, preserve holes in JSON and copy contours independently. Paths support arcs, ellipses and splines. Curves and parametric solids round-trip through JSON. Geometry supports indexed expansion, independent buffer copies, morph bounds and transforms that update normals, tangents and cached bounds. Attribute views track storage replacements and version changes.
 - Loaders route URL handlers, wait for work added during progress callbacks, remove cache keys and restore animation and material references.
 - Instanced meshes share editable matrix and color buffers with the renderer. Batches retain submitted geometry and track reserved ranges. Instanced and batched meshes compute transformed bounds. Skinned meshes expose posed vertices and bounds. Skeletons restore the bind pose and update and release bone textures.
 - Drawing buffer size and pixel ratio can change together without resizing the CSS box. Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.

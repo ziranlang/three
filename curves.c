@@ -16,6 +16,7 @@ enum CurveKind {
   CATMULL,
   CURVE_PATH,
   PATH,
+  SHAPE,
   SHAPE_PATH
 };
 
@@ -344,6 +345,20 @@ static zx_value path_action(zx_value self, int op, zx_value args) {
   return zxv_null();
 }
 
+/* Shape is a Path whose interior contours are independent Path objects. */
+static zx_value shape_points(zx_value cap, zx_value args) {
+  zx_value self = u_at(cap, 0), divisions = u_at(args, 0);
+  if (u_int(cap, 1)) {
+    return zxv_record("shape", zxv_method1(self, "getPoints", divisions), "holes",
+                      zxv_method1(self, "getPointsHoles", divisions));
+  }
+  zx_value holes = u_get(self, "holes"), result = zxv_array();
+  for (size_t i = 0; i < u_length(holes); i++) {
+    u_push(result, zxv_method1(u_at(holes, i), "getPoints", divisions));
+  }
+  return result;
+}
+
 static zx_value curve_action(zx_value captured, zx_value args) {
   zx_value self = u_at(captured, 0), arg = u_at(args, 0), target = u_at(args, 1);
   int kind = u_int(captured, 1), op = u_int(captured, 2);
@@ -423,6 +438,7 @@ static const char *curve_name(int which) {
                          "CatmullRomCurve3",
                          "CurvePath",
                          "Path",
+                         "Shape",
                          "ShapePath"};
   return names[which];
 }
@@ -496,7 +512,7 @@ static zx_value transfer_curve(zx_value cap, zx_value args) {
     u_set(out, "cacheArcLengths", zxv_null());
   }
   u_set(out, "arcLengthDivisions", u_get(src, "arcLengthDivisions"));
-  if (kind == CURVE_PATH || kind == PATH) {
+  if (kind == CURVE_PATH || kind == PATH || kind == SHAPE) {
     zx_value children = u_get(src, "curves"), list = zxv_array();
     for (size_t i = 0; i < u_length(children); i++) {
       zx_value child = u_at(children, i);
@@ -516,7 +532,7 @@ static zx_value transfer_curve(zx_value cap, zx_value args) {
     }
     u_set(out, "autoClose", u_get(src, "autoClose"));
     u_set(out, "curves", list);
-    if (kind == PATH) {
+    if (kind == PATH || kind == SHAPE) {
       zx_value current = u_get(src, "currentPoint");
       if (op == CURVE_WRITE) {
         u_set(out, "currentPoint", zxv_method0(current, "toArray"));
@@ -525,6 +541,23 @@ static zx_value transfer_curve(zx_value cap, zx_value args) {
       } else {
         zxv_method1(u_get(out, "currentPoint"), "copy", current);
       }
+    }
+    if (kind == SHAPE) {
+      zx_value holes = u_get(src, "holes"), contours = zxv_array();
+      if (op == CURVE_WRITE || op == CURVE_READ) {
+        u_set(out, "uuid", u_get(src, "uuid"));
+      }
+      for (size_t i = 0; i < u_length(holes); i++) {
+        zx_value path = u_at(holes, i);
+        if (op == CURVE_READ) {
+          u_push(contours,
+                 zxv_method1(make_curve(PATH, zxv_array()), "fromJSON", path));
+        } else {
+          u_push(contours, op == CURVE_WRITE ? zxv_method0(path, "toJSON")
+                                             : zxv_method0(path, "clone"));
+        }
+      }
+      u_set(out, "holes", contours);
     }
   } else if (kind == ELLIPSE || kind == ARC) {
     const char *keys[] = {"aX",          "aY",        "xRadius",    "yRadius",
@@ -587,10 +620,10 @@ static zx_value make_curve(int kind, zx_value args) {
                            "bezierCurveTo", "splineThru",     "setFromPoints",
                            "arc",           "absarc",         "ellipse",
                            "absellipse"};
-  int last = kind < CURVE_PATH    ? UPDATE_LENGTHS
-             : kind == CURVE_PATH ? CURVE_LENGTHS
-             : kind == PATH       ? ABS_ELLIPSE
-                                  : SPLINE_THRU;
+  int last = kind < CURVE_PATH               ? UPDATE_LENGTHS
+             : kind == CURVE_PATH            ? CURVE_LENGTHS
+             : kind == PATH || kind == SHAPE ? ABS_ELLIPSE
+                                             : SPLINE_THRU;
   for (int i = kind == SHAPE_PATH ? MOVE_TO : 0; i <= last; i++) {
     u_set(obj, methods[i], u_bind(curve_action, obj, kind, i));
   }
@@ -608,7 +641,13 @@ static zx_value make_curve(int kind, zx_value args) {
   } else if (kind >= CURVE_PATH) {
     u_set(obj, "curves", zxv_array());
     u_set(obj, "autoClose", zxv_boolean(0));
-    if (kind == PATH) {
+    if (kind == SHAPE) {
+      u_set(obj, "uuid", three_uuid());
+      u_set(obj, "holes", zxv_array());
+      u_set(obj, "getPointsHoles", u_bind(shape_points, obj, 0, 0));
+      u_set(obj, "extractPoints", u_bind(shape_points, obj, 1, 0));
+    }
+    if (kind == PATH || kind == SHAPE) {
       u_set(obj, "currentPoint", vec2(0, 0));
       if (!u_is_undefined(u_at(args, 0))) {
         path_action(obj, PATH_POINTS, args);

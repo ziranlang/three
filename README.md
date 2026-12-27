@@ -110,11 +110,13 @@ accept row-major arguments and store column-major elements. `Matrix3` and
 be constructed from Euler angles or an axis and angle. `Spherical` and
 `Cylindrical` convert Cartesian coordinates.
 
-`Shape` accepts `Vector2` points or
-`moveTo`, `lineTo`, `absarc` and `closePath`. `ShapeGeometry` and
+`Shape` accepts `Vector2` points and the drawing operations of `Path`.
+`extractPoints()` samples the contour and its holes. Copies have independent
+paths and JSON round trips preserve the shape UUID. `ShapeGeometry` and
 `ExtrudeGeometry` triangulate a single simple contour, including concave
-polygons. Extrusions can have rounded bevels. Holes and extrusion along a path
-are unsupported. Other constructors cover plane, box, sphere, circle, ring,
+polygons. Extrusions can have rounded bevels. The mesh constructors reject
+holes. Extrusion along a path is unsupported. Other constructors cover plane,
+box, sphere, circle, ring,
 cylinder and cone geometry, basic, Lambert and standard materials, and ambient,
 directional, point, spot and hemisphere lights. See `three.ts` for the supported
 arguments. These objects

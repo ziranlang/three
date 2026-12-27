@@ -16,44 +16,6 @@ zx_value three_vector2(zx_value x, zx_value y) {
   return vec2(u_value_number(x), u_value_number(y));
 }
 
-static zx_value command(zx_value captures, zx_value args) {
-  zx_value shape = u_at(captures, 0);
-  int op = u_int(captures, 1);
-  if (op == 0 && u_length(u_get(shape, "path"))) {
-    zxv_throw(zxv_string("Shape requires one continuous contour"));
-  }
-  zx_value path = u_get(shape, "path");
-  if (op == 3) {
-    if (u_length(path)) {
-      zx_value first = u_at(path, 0);
-      if (u_length(first) == 2) {
-        u_push(path, first);
-      } else {
-        double x = u_at_number(first, 0), y = u_at_number(first, 1),
-               r = u_at_number(first, 2), a = u_at_number(first, 3);
-        u_push(path, zxv_list(zxv_number(x + r * cos(a)), zxv_number(y + r * sin(a))));
-      }
-    }
-  } else {
-    u_push(path, args);
-  }
-  return shape;
-}
-
-zx_value three_shape(zx_value points) {
-  zx_value shape = zxv_object(), path = zxv_array();
-  for (size_t i = 0; i < u_length(points); i++) {
-    zx_value v = u_at(points, i);
-    u_push(path, zxv_list(u_get(v, "x"), u_get(v, "y")));
-  }
-  u_set(shape, "path", path);
-  u_set(shape, "moveTo", u_bind(command, shape, 0, 0));
-  u_set(shape, "lineTo", u_bind(command, shape, 1, 0));
-  u_set(shape, "absarc", u_bind(command, shape, 2, 0));
-  u_set(shape, "closePath", u_bind(command, shape, 3, 0));
-  return shape;
-}
-
 static double option(zx_value options, const char *name, double initial) {
   if (!u_is_object(options)) {
     return initial;
@@ -73,29 +35,14 @@ static void append_point(zx_value points, double x, double y) {
 }
 
 static zx_value flatten(zx_value shape, int segments) {
-  zx_value points = zxv_array(), path = u_get(shape, "path");
-  for (size_t i = 0; i < u_length(path); i++) {
-    zx_value op = u_at(path, i);
-    double x = u_at_number(op, 0), y = u_at_number(op, 1);
-    if (u_length(op) == 2) {
-      append_point(points, x, y);
-      continue;
-    }
-    double r = u_at_number(op, 2), start = u_at_number(op, 3),
-           sweep = u_at_number(op, 4) - start;
-    if (fabs(sweep) > 2 * PI) {
-      sweep = fmod(sweep, 2 * PI);
-    }
-    if (sweep < 0) {
-      sweep += 2 * PI;
-    }
-    if (u_int(op, 5) && sweep > 0) {
-      sweep = sweep == 2 * PI ? -2 * PI : sweep - 2 * PI;
-    }
-    for (int j = 0; j <= segments * 2; j++) {
-      double angle = start + sweep * j / (segments * 2);
-      append_point(points, x + r * cos(angle), y + r * sin(angle));
-    }
+  if (u_length(u_get(shape, "holes"))) {
+    zxv_throw(zxv_string("Shape geometry requires a single contour without holes"));
+  }
+  zx_value points = zxv_array();
+  zx_value contour = zxv_method1(shape, "getPoints", zxv_number(segments));
+  for (size_t i = 0; i < u_length(contour); i++) {
+    zx_value point = u_at(contour, i);
+    append_point(points, u_num(point, "x"), u_num(point, "y"));
   }
   return points;
 }

@@ -310,12 +310,7 @@ export const HemisphereLight = function (...args: any[]) {
 } as unknown as {
   new (sky?: string, ground?: string, intensity?: number): HemisphereLight;
 };
-import {
-  three_vector2,
-  three_shape,
-  three_shape_geometry,
-  three_extrude
-} from "./shapes.c";
+import { three_vector2, three_shape_geometry, three_extrude } from "./shapes.c";
 
 export interface Vector2 extends VectorArithmetic<Vector2> {
   width: number;
@@ -346,21 +341,7 @@ export interface Vector2 extends VectorArithmetic<Vector2> {
   fromArray(array: number[], offset?: number): Vector2;
   equals(other: Vector2): boolean;
   cross(other: Vector2): number;
-  applyMatrix3(matrix: Matrix3): Vector2;
-}
-
-export interface Shape {
-  moveTo(x: number, y: number): Shape;
-  lineTo(x: number, y: number): Shape;
-  absarc(
-    x: number,
-    y: number,
-    radius: number,
-    startAngle: number,
-    endAngle: number,
-    clockwise?: boolean
-  ): Shape;
-  closePath(): Shape;
+  applyMatrix3(matrix: Matrix3Elements): Vector2;
 }
 
 export interface ExtrudeOptions {
@@ -375,9 +356,6 @@ export interface ExtrudeOptions {
 export const Vector2 = function (...args: any[]) {
   return three_vector2(args[0], args[1]);
 } as unknown as { new (x?: number, y?: number): Vector2 };
-export const Shape = function (...args: any[]) {
-  return three_shape(args[0]);
-} as unknown as { new (points?: Vector2[]): Shape };
 export const ShapeGeometry = function (...args: any[]) {
   return three_shape_geometry(args[0], args[1]);
 } as unknown as { new (shape: Shape, curveSegments?: number): Element };
@@ -1488,8 +1466,8 @@ export interface CurvePath extends Curve {
 export const CurvePath = curves.CurvePath as { new (): CurvePath };
 
 export interface Path extends CurvePath {
-  setFromPoints(points: Vector2[]): Path;
-  splineThru(points: Vector2[]): Path;
+  setFromPoints(points: Vector2[]): this;
+  splineThru(points: Vector2[]): this;
   arc(
     x: number,
     y: number,
@@ -1497,7 +1475,7 @@ export interface Path extends CurvePath {
     start: number,
     end: number,
     clockwise?: boolean
-  ): Path;
+  ): this;
   absarc(
     x: number,
     y: number,
@@ -1505,7 +1483,7 @@ export interface Path extends CurvePath {
     start: number,
     end: number,
     clockwise?: boolean
-  ): Path;
+  ): this;
   ellipse(
     x: number,
     y: number,
@@ -1515,7 +1493,7 @@ export interface Path extends CurvePath {
     end: number,
     clockwise?: boolean,
     rotation?: number
-  ): Path;
+  ): this;
   absellipse(
     x: number,
     y: number,
@@ -1525,15 +1503,27 @@ export interface Path extends CurvePath {
     end: number,
     clockwise?: boolean,
     rotation?: number
-  ): Path;
+  ): this;
   currentPoint: Vector2;
-  moveTo(x: number, y: number): Path;
-  lineTo(x: number, y: number): Path;
-  quadraticCurveTo(a: number, b: number, x: number, y: number): Path;
-  bezierCurveTo(a: number, b: number, c: number, d: number, x: number, y: number): Path;
+  moveTo(x: number, y: number): this;
+  lineTo(x: number, y: number): this;
+  quadraticCurveTo(a: number, b: number, x: number, y: number): this;
+  bezierCurveTo(a: number, b: number, c: number, d: number, x: number, y: number): this;
 }
 
 export const Path = curves.Path as { new (points?: Vector2[]): Path };
+
+export interface Shape extends Path {
+  clone(): this;
+  copy(source: this): this;
+  fromJSON(data: Record<string, any>): this;
+  readonly uuid: string;
+  holes: Path[];
+  getPointsHoles(divisions?: number): Vector2[][];
+  extractPoints(divisions?: number): { shape: Vector2[]; holes: Vector2[][] };
+}
+
+export const Shape = curves.Shape as { new (points?: Vector2[]): Shape };
 
 export interface ShapePath {
   splineThru(points: Vector2[]): ShapePath;
