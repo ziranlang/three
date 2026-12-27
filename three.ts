@@ -2706,46 +2706,71 @@ export const ObjectLoader = loaders.ObjectLoader as {
 import { three_solids } from "./buffers.c";
 
 const solids: any = three_solids();
+solids.curves = curves;
+
+export interface SolidGeometry extends BufferGeometry {
+  name: string;
+  uuid: string;
+  userData: Record<string, any>;
+  parameters: Record<string, any>;
+  copy(source: SolidGeometry): this;
+}
+
+export interface TubeGeometry extends SolidGeometry {
+  tangents: Vector3[];
+  binormals: Vector3[];
+  normals: Vector3[];
+  toJSON(): Record<string, any>;
+}
+
 export const PolyhedronGeometry = solids.PolyhedronGeometry as {
+  fromJSON(data: Record<string, any>): SolidGeometry;
   new (
-    vertices: number[],
-    indices: number[],
+    vertices?: number[],
+    indices?: number[],
     radius?: number,
     detail?: number
-  ): BufferGeometry;
+  ): SolidGeometry;
 };
-type RegularPolyhedron = { new (radius?: number, detail?: number): BufferGeometry };
+type RegularPolyhedron = {
+  fromJSON(data: Record<string, any>): SolidGeometry;
+  new (radius?: number, detail?: number): SolidGeometry;
+};
 export const TetrahedronGeometry = solids.TetrahedronGeometry as RegularPolyhedron;
 export const OctahedronGeometry = solids.OctahedronGeometry as RegularPolyhedron;
 export const IcosahedronGeometry = solids.IcosahedronGeometry as RegularPolyhedron;
 export const DodecahedronGeometry = solids.DodecahedronGeometry as RegularPolyhedron;
 export const LatheGeometry = solids.LatheGeometry as {
+  fromJSON(data: Record<string, any>): SolidGeometry;
   new (
     points?: Vector2[],
     segments?: number,
     start?: number,
     length?: number
-  ): BufferGeometry;
+  ): SolidGeometry;
 };
 export const CapsuleGeometry = solids.CapsuleGeometry as {
+  fromJSON(data: Record<string, any>): SolidGeometry;
   new (
     radius?: number,
     height?: number,
     capSegments?: number,
     radialSegments?: number,
     heightSegments?: number
-  ): BufferGeometry;
+  ): SolidGeometry;
 };
 export const TorusGeometry = solids.TorusGeometry as {
+  fromJSON(data: Record<string, any>): SolidGeometry;
   new (
     radius?: number,
     tube?: number,
     radialSegments?: number,
     tubularSegments?: number,
     arc?: number
-  ): BufferGeometry;
+  ): SolidGeometry;
 };
 export const TorusKnotGeometry = solids.TorusKnotGeometry as {
+  fromJSON(data: Record<string, any>): SolidGeometry;
   new (
     radius?: number,
     tube?: number,
@@ -2753,22 +2778,23 @@ export const TorusKnotGeometry = solids.TorusKnotGeometry as {
     radialSegments?: number,
     p?: number,
     q?: number
-  ): BufferGeometry;
+  ): SolidGeometry;
 };
 export const TubeGeometry = solids.TubeGeometry as {
+  fromJSON(data: Record<string, any>): TubeGeometry;
   new (
-    path: Curve3,
+    path?: Curve3,
     tubularSegments?: number,
     radius?: number,
     radialSegments?: number,
     closed?: boolean
-  ): BufferGeometry;
+  ): TubeGeometry;
 };
 export const EdgesGeometry = solids.EdgesGeometry as {
-  new (geometry: BufferGeometry, thresholdAngle?: number): BufferGeometry;
+  new (geometry?: BufferGeometry, thresholdAngle?: number): SolidGeometry;
 };
 export const WireframeGeometry = solids.WireframeGeometry as {
-  new (geometry: BufferGeometry): BufferGeometry;
+  new (geometry?: BufferGeometry): SolidGeometry;
 };
 import { three_nodes } from "./objects.c";
 

@@ -366,9 +366,176 @@ static void surface_attribute(zx_value geo, const char *key, zx_value array, int
         make_attribute(zxv_number(F32), zxv_list(array, zxv_number(size))));
 }
 
-static zx_value build_solid(zx_value which, zx_value args) {
-  int kind = (int)zxv_as_number(which);
+/* Named arguments serve the constructor, JSON reader and parameters object.
+ * Keep the supplied values here, before tessellation rounds segment counts. */
+static zx_value solid_parameters(zx_value curves, int kind, zx_value args, int json) {
+  zx_value fields = zxv_object();
+  if (kind <= DODECA) {
+    if (kind == POLY) {
+      u_set(fields, "vertices", zxv_array());
+      u_set(fields, "indices", zxv_array());
+    }
+    u_number(fields, "radius", 1);
+    u_number(fields, "detail", 0);
+  } else if (kind == LATHE) {
+    u_set(fields, "points", zxv_list(vec2(0, -.5), vec2(.5, 0), vec2(0, .5)));
+    u_number(fields, "segments", 12);
+    u_number(fields, "phiStart", 0);
+    u_number(fields, "phiLength", TAU3);
+  } else if (kind == CAPSULE) {
+    fields = zxv_record("radius", zxv_number(1), "height", zxv_number(1), "capSegments",
+                        zxv_number(4), "radialSegments", zxv_number(8),
+                        "heightSegments", zxv_number(1));
+  } else if (kind == TORUS || kind == KNOT) {
+    u_number(fields, "radius", 1);
+    u_number(fields, "tube", .4);
+    if (kind == TORUS) {
+      u_number(fields, "radialSegments", 12);
+      u_number(fields, "tubularSegments", 48);
+      u_number(fields, "arc", TAU3);
+    } else {
+      u_number(fields, "tubularSegments", 64);
+      u_number(fields, "radialSegments", 8);
+      u_number(fields, "p", 2);
+      u_number(fields, "q", 3);
+    }
+  } else if (kind == TUBE) {
+    fields = zxv_record("path", zxv_null(), "tubularSegments", zxv_number(64), "radius",
+                        zxv_number(1), "radialSegments", zxv_number(8), "closed",
+                        zxv_boolean(0));
+  } else {
+    u_set(fields, "geometry", zxv_null());
+    if (kind == EDGES) {
+      u_number(fields, "thresholdAngle", 1);
+    }
+  }
+  zx_value keys = zxv_keys(fields), data = u_at(args, 0);
+  for (size_t i = 0; i < u_length(keys); i++) {
+    zx_value key = u_at(keys, i), value = json ? zxv_get(data, key) : u_at(args, i);
+    /* r180's generic polyhedron reader uses the plural JSON key. */
+    if (json && kind == POLY && u_is(key, "detail")) {
+      value = u_get(data, "details");
+    }
+    if (kind == TUBE && !i) {
+      if (json) {
+        zx_value ctor = zxv_get(curves, u_get(value, "type"));
+        if (!u_is_function(ctor)) {
+          zxv_throw(zxv_string("Unknown tube curve type"));
+        }
+        value = zxv_method1(zxv_call0(ctor), "fromJSON", value);
+      } else if (u_is_undefined(value)) {
+        value = zxv_call3(u_get(curves, "QuadraticBezierCurve3"), vec3(-1, -1, 0),
+                          vec3(-1, 1, 0), vec3(1, 1, 0));
+      }
+    }
+    if (!u_is_undefined(value)) {
+      zxv_set(fields, key, value);
+    }
+  }
+  return fields;
+}
+
+static zx_value copy_fields(zx_value src) {
+  zx_value keys = zxv_keys(src), out = zxv_object();
+  for (size_t i = 0; i < u_length(keys); ++i) {
+    zx_value key = u_at(keys, i);
+    zxv_set(out, key, zxv_get(src, key));
+  }
+  return out;
+}
+
+static zx_value solid_attribute(zx_value attr, zx_value buffers) {
+  zx_value size = u_get(attr, "itemSize"), norm = u_get(attr, "normalized");
+  zx_value format = u_get(attr, "_format");
+  if (zxv_truth(u_get(attr, "isInterleavedBufferAttribute"))) {
+    /* Retain sharing between views, but never with the original geometry. */
+    zx_value source = u_get(attr, "data"), clone = zxv_null();
+    for (size_t i = 0; i < u_length(buffers); i += 2) {
+      if (zxv_equal(source, u_at(buffers, i))) {
+        clone = u_at(buffers, i + 1);
+        break;
+      }
+    }
+    if (!u_is_object(clone)) {
+      zx_value array = zxv_method0(u_get(source, "array"), "slice");
+      clone = interleaved_buffer(
+          u_get(source, "isInstancedInterleavedBuffer"),
+          zxv_list(array, u_get(source, "stride"), u_get(source, "meshPerAttribute")));
+      u_set(clone, "usage", u_get(source, "usage"));
+      u_push(buffers, source);
+      u_push(buffers, clone);
+    }
+    return make_attribute(format, zxv_list(clone, size, u_get(attr, "offset"), norm));
+  }
+  zx_value data = u_get(attr, "array");
+  if (u_value_number(format) == RAW) {
+    data = zxv_method0(data, "slice");
+  }
+  zx_value copy =
+      zxv_truth(u_get(attr, "isInstancedBufferAttribute"))
+          ? instanced_attribute(
+                format, zxv_list(data, size, norm, u_get(attr, "meshPerAttribute")))
+          : make_attribute(format, zxv_list(data, size, norm));
+  u_set(copy, "name", u_get(attr, "name"));
+  u_set(copy, "usage", u_get(attr, "usage"));
+  return copy;
+}
+
+static zx_value solid_copy(zx_value geo, zx_value args) {
+  zx_value src = u_at(args, 0), attrs = u_get(src, "attributes"),
+           keys = zxv_keys(attrs);
+  zx_value next = zxv_object(), index = u_get(src, "index"), buffers = zxv_array();
+  for (size_t i = 0; i < u_length(keys); ++i) {
+    zx_value key = u_at(keys, i), attr = zxv_get(attrs, key);
+    if (u_is_object(attr)) {
+      zxv_set(next, key, solid_attribute(attr, buffers));
+    }
+  }
+  u_set(geo, "attributes", next);
+  u_set(geo, "index",
+        u_is_object(index) ? solid_attribute(index, buffers) : zxv_null());
+  u_set(geo, "parameters", copy_fields(u_get(src, "parameters")));
+  u_set(geo, "name", u_get(src, "name"));
+  u_set(geo, "userData", u_get(src, "userData"));
+  refresh_children(geo);
+  return geo;
+}
+
+static zx_value tube_json(zx_value geo, zx_value args) {
+  (void)args;
+  zx_value data = copy_fields(u_get(geo, "parameters"));
+  u_set(data, "metadata",
+        zxv_record("version", zxv_number(4.7), "type", zxv_string("BufferGeometry"),
+                   "generator", zxv_string("BufferGeometry.toJSON")));
+  u_set(data, "type", u_get(geo, "type"));
+  u_set(data, "uuid", u_get(geo, "uuid"));
+  if (u_length(u_get(geo, "name"))) {
+    u_set(data, "name", u_get(geo, "name"));
+  }
+  if (u_length(zxv_keys(u_get(geo, "userData")))) {
+    u_set(data, "userData", u_get(geo, "userData"));
+  }
+  u_set(data, "path", zxv_method0(u_get(data, "path"), "toJSON"));
+  return data;
+}
+
+static zx_value build_solid(zx_value cap, zx_value input) {
+  int kind = u_int(cap, 1);
   zx_value geo = three_buffer_geometry(zxv_boolean(0));
+  zx_value params =
+      solid_parameters(u_get(u_at(cap, 0), "curves"), kind, input, u_int(cap, 2));
+  zx_value keys = zxv_keys(params), args = zxv_array();
+  for (size_t i = 0; i < u_length(keys); ++i) {
+    u_push(args, zxv_get(params, u_at(keys, i)));
+  }
+  u_set(geo, "uuid", three_uuid());
+  u_set(geo, "name", zxv_string(""));
+  u_set(geo, "userData", zxv_object());
+  u_set(geo, "parameters", params);
+  u_set(geo, "copy", zxv_bind(solid_copy, geo));
+  if (kind == TUBE) {
+    u_set(geo, "toJSON", zxv_bind(tube_json, geo));
+  }
   SurfaceData s = {zxv_array(), zxv_array(), zxv_array(), zxv_array()};
   if (kind <= DODECA) {
     poly_faces(s, kind, args);
@@ -400,7 +567,11 @@ static zx_value build_solid(zx_value which, zx_value args) {
 zx_value three_solids(void) {
   zx_value api = zxv_object();
   for (int i = 0; i <= WIRE; i++) {
-    u_set(api, solid_name(i), zxv_bind(build_solid, zxv_number(i)));
+    zx_value ctor = u_bind(build_solid, api, i, 0);
+    if (i <= TUBE) {
+      u_set(ctor, "fromJSON", u_bind(build_solid, api, i, 1));
+    }
+    u_set(api, solid_name(i), ctor);
   }
   return api;
 }

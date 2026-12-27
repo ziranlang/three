@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Paths support arcs, ellipses and splines. Curves round-trip through JSON and expose the same moving frames used by tubes.
+- Paths support arcs, ellipses and splines. Curves and parametric solids round-trip through JSON. Geometry copies own their vertex and index buffers.
 - Loaders route URL handlers, wait for work added during progress callbacks, remove cache keys and restore animation and material references.
 - Skinned meshes expose posed vertices and bounds. Skeletons restore the bind pose and update and release bone textures.
 - Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
