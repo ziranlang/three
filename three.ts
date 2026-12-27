@@ -3069,6 +3069,9 @@ export interface KeyframeTrack {
   getValueSize(): number;
   getInterpolation(): number;
   setInterpolation(method: number): KeyframeTrack;
+  InterpolantFactoryMethodDiscrete(result?: any[]): Interpolant;
+  InterpolantFactoryMethodLinear?(result?: any[]): Interpolant;
+  InterpolantFactoryMethodSmooth?(result?: any[]): Interpolant;
   createInterpolant(result?: any[]): Interpolant;
   shift(seconds: number): KeyframeTrack;
   scale(factor: number): KeyframeTrack;

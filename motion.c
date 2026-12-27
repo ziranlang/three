@@ -199,41 +199,73 @@ static zx_value interpolant(int kind, zx_value times, zx_value values, zx_value 
   return obj;
 }
 
+enum {
+  TRACK_SIZE,
+  TRACK_METHOD,
+  TRACK_SELECT,
+  TRACK_SHIFT,
+  TRACK_SCALE,
+  TRACK_TRIM,
+  TRACK_VALIDATE,
+  TRACK_CLONE,
+  TRACK_OPTIMIZE
+};
+
+/* Factory identity is public. Resolve the active sampler from the track each
+ * time, so trims and value-buffer replacements affect new interpolants. */
+static zx_value track_factory(zx_value track, int method) {
+  switch (method) {
+  case 2300:
+    return u_get(track, "InterpolantFactoryMethodDiscrete");
+  case 2301:
+    return u_get(track, "InterpolantFactoryMethodLinear");
+  case 2302:
+    return u_get(track, "InterpolantFactoryMethodSmooth");
+  default:
+    return zxv_undefined();
+  }
+}
+
+static zx_value new_sampler(zx_value cap, zx_value args) {
+  zx_value track = u_at(cap, 0);
+  return interpolant(u_int(cap, 1), u_get(track, "times"), u_get(track, "values"),
+                     zxv_method0(track, "getValueSize"), u_at(args, 0));
+}
+
 static zx_value track_op(zx_value cap, zx_value args) {
   zx_value self = u_at(cap, 0), arg = u_at(args, 0), times = u_get(self, "times"),
            values = u_get(self, "values");
   int op = u_int(cap, 1), kind = u_int(cap, 2), n = (int)u_length(times),
       size = n ? (int)u_length(values) / n : 0;
-  if (op == 0) {
+  if (op == TRACK_SIZE) {
     return zxv_number(size);
   }
-  if (op == 1) {
-    return u_get(self, "_interpolation");
+  if (op == TRACK_METHOD) {
+    zx_value active = u_get(self, "createInterpolant");
+    for (int method = 2300; method <= 2302; method++) {
+      if (zxv_equal(active, track_factory(self, method))) {
+        return zxv_number(method);
+      }
+    }
+    return zxv_undefined();
   }
-  if (op == 2) {
-    int method = u_int(args, 0);
-    if (method < 2300 || method > 2302 || (kind >= BOOL_KEY && method != 2300) ||
-        (kind == QUAT_KEY && method == 2302)) {
+  if (op == TRACK_SELECT) {
+    zx_value factory = track_factory(self, u_int(args, 0));
+    if (!u_is_function(factory)) {
       zxv_throw(zxv_string("Unsupported interpolation for keyframe type"));
     }
-    u_set(self, "_interpolation", arg);
+    u_set(self, "createInterpolant", factory);
+    return self;
   }
-  if (op == 3) {
-    int method = (int)u_num(self, "_interpolation");
-    return interpolant(method == 2300     ? STEP
-                       : method == 2302   ? CUBIC
-                       : kind == QUAT_KEY ? SLERP
-                                          : LINEAR,
-                       times, values, zxv_number(size), arg);
-  }
-  if (op == 4 || op == 5) {
+  if (op == TRACK_SHIFT || op == TRACK_SCALE) {
     double a = u_value_number(arg);
     for (int i = 0; i < n; i++) {
       double t = u_at_number(times, i);
-      write_index(times, i, zxv_number(single_precision(op == 4 ? t + a : t * a)));
+      write_index(times, i,
+                  zxv_number(single_precision(op == TRACK_SHIFT ? t + a : t * a)));
     }
   }
-  if (op == 6) {
+  if (op == TRACK_TRIM) {
     int start = 0, end = n;
     while (start < n && u_at_number(times, start) < u_value_number(arg)) {
       start++;
@@ -253,7 +285,7 @@ static zx_value track_op(zx_value cap, zx_value args) {
         self, "values",
         zxv_method2(values, "slice", zxv_number(start * size), zxv_number(end * size)));
   }
-  if (op == 7) {
+  if (op == TRACK_VALIDATE) {
     if (!n || !size || u_length(values) != (size_t)(n * size)) {
       return zxv_boolean(0);
     }
@@ -272,14 +304,15 @@ static zx_value track_op(zx_value cap, zx_value args) {
     }
     return zxv_boolean(1);
   }
-  if (op == 8) {
+  if (op == TRACK_CLONE) {
     return motion_item(kind, zxv_list(u_get(self, "name"), times, values,
-                                      u_get(self, "_interpolation")));
+                                      zxv_method0(self, "getInterpolation")));
   }
-  if (op == 9) {
+  if (op == TRACK_OPTIMIZE) {
+    int smooth = u_value_number(zxv_method0(self, "getInterpolation")) == 2302;
     zx_value ts = zxv_array(), vs = zxv_array();
     for (int i = 0; i < n; i++) {
-      int keep = i == 0 || i == n - 1 || u_num(self, "_interpolation") == 2302;
+      int keep = i == 0 || i == n - 1 || smooth;
       if (!keep && u_at_number(times, i) != u_at_number(times, i + 1)) {
         for (int j = 0; j < size; j++) {
           zx_value value = u_at(values, i * size + j);
@@ -378,16 +411,13 @@ static zx_value motion_item(int kind, zx_value args) {
     }
     const char *types[] = {"",           "number", "vector", "color",
                            "quaternion", "bool",   "string"};
-    zx_value obj =
-        zxv_record("name", a, "times", floats(b), "values",
-                   kind >= BOOL_KEY ? zxv_method0(d, "slice") : floats(d),
-                   "ValueTypeName", zxv_string(types[kind - KEY]), "_interpolation",
-                   three_option(opt, kind >= BOOL_KEY ? 2300 : 2301));
+    zx_value obj = zxv_record("name", a, "times", floats(b), "values",
+                              kind >= BOOL_KEY ? zxv_method0(d, "slice") : floats(d),
+                              "ValueTypeName", zxv_string(types[kind - KEY]));
     u_number(obj, "DefaultInterpolation", kind >= BOOL_KEY ? 2300 : 2301);
     const char *names[] = {"getValueSize",
                            "getInterpolation",
                            "setInterpolation",
-                           "createInterpolant",
                            "shift",
                            "scale",
                            "trim",
@@ -395,6 +425,17 @@ static zx_value motion_item(int kind, zx_value args) {
                            "clone",
                            "optimize"};
     motion_methods(obj, names, u_count(names), kind, track_op);
+    u_set(obj, "InterpolantFactoryMethodDiscrete", u_bind(new_sampler, obj, STEP, 0));
+    if (kind < BOOL_KEY) {
+      u_set(obj, "InterpolantFactoryMethodLinear",
+            u_bind(new_sampler, obj, kind == QUAT_KEY ? SLERP : LINEAR, 0));
+      if (kind != QUAT_KEY) {
+        u_set(obj, "InterpolantFactoryMethodSmooth",
+              u_bind(new_sampler, obj, CUBIC, 0));
+      }
+    }
+    zxv_method1(obj, "setInterpolation",
+                u_is_undefined(opt) ? u_get(obj, "DefaultInterpolation") : opt);
     return obj;
   }
   if (kind == CLIP) {
