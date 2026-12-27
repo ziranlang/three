@@ -29,26 +29,6 @@ static const char *view_name(int k) {
   return names[k];
 }
 
-static void fill4(zx_value matrix4, const double *values) {
-  zx_value elements = u_get(matrix4, "elements");
-  for (int i = 0; i < 16; i++) {
-    zxv_set(elements, zxv_number(i), zxv_number(values[i]));
-  }
-}
-
-static void inverse4(zx_value target, zx_value source) {
-  zxv_call1(u_get(target, "copy"), source);
-  zxv_call0(u_get(target, "invert"));
-}
-
-static void camera_world(zx_value obj) {
-  double values[16];
-  world_matrix(obj, values);
-  zx_value world = u_get(obj, "matrixWorld");
-  fill4(world, values);
-  inverse4(u_get(obj, "matrixWorldInverse"), world);
-}
-
 static void projection(zx_value cam, int ortho) {
   double n = u_num(cam, "near"), f = u_num(cam, "far"), zoom = u_num(cam, "zoom"), w, h,
          l, t;
@@ -116,10 +96,11 @@ static zx_value camera_op(zx_value cap, zx_value args) {
   zx_value self = u_at(cap, 0), a = u_at(args, 0);
   int op = u_int(cap, 1), ortho = u_int(cap, 2) == CAM_ORTHO;
   if (op < 2) {
-    camera_world(self);
     if (op == 0) {
+      update_object_world(self, 1, zxv_truth(a), 0, 1);
       return zxv_undefined();
     }
+    update_object_world(self, 0, 0, 1, 0);
     zx_value e = u_get(u_get(self, "matrixWorld"), "elements");
     return put3(
         a, unit3(xyz(-u_at_number(e, 8), -u_at_number(e, 9), -u_at_number(e, 10))));
@@ -184,11 +165,10 @@ static zx_value camera(int k, zx_value args) {
   u_set(obj, "_reversedDepth", zxv_boolean(0));
   zxv_define_property(obj, zxv_string("reversedDepth"),
                       zxv_record("get", zxv_bind(reversed_depth, obj)));
-  u_set(obj, "up", vec3(0, 1, 0));
   u_number(obj, "coordinateSystem", 2000);
   const char *matrixKeys[] = {"projectionMatrix", "projectionMatrixInverse",
-                              "matrixWorld", "matrixWorldInverse"};
-  for (int i = 0; i < 4; i++) {
+                              "matrixWorldInverse"};
+  for (size_t i = 0; i < u_count(matrixKeys); i++) {
     u_set(obj, matrixKeys[i], matrix(4, zxv_array()));
   }
   const char *names[] = {
@@ -261,7 +241,7 @@ static zx_value orient_cube(zx_value obj, zx_value args) {
     put3(u_get(cam, "up"), i / 2 == 1 ? xyz(0, 0, -sign * up) : xyz(0, up, 0));
     zxv_call3(u_get(cam, "lookAt"), zxv_number(i < 2 ? sign * up : 0),
               zxv_number(i / 2 == 1 ? sign : 0), zxv_number(i >= 4 ? sign : 0));
-    camera_world(cam);
+    update_object_world(cam, 0, 0, 1, 0);
   }
   return zxv_undefined();
 }
@@ -383,14 +363,6 @@ static zx_value lod_op(zx_value cap, zx_value args) {
   return u_get(u_at(levels, i - 1), "object");
 }
 
-static zx_value lod_world(zx_value obj, zx_value args) {
-  (void)args;
-  double m[16];
-  world_matrix(obj, m);
-  fill4(u_get(obj, "matrixWorld"), m);
-  return zxv_undefined();
-}
-
 static zx_value probe_read(zx_value self, zx_value args) {
   zx_value json = u_at(args, 0);
   u_set(self, "intensity", u_get(json, "intensity"));
@@ -466,8 +438,6 @@ static zx_value make_view(zx_value context, zx_value args) {
     obj = object3d(zxv_string("group"), "LOD");
     u_set(obj, "isLOD", zxv_boolean(1));
     u_number(obj, "_currentLevel", 0);
-    u_set(obj, "matrixWorld", matrix(4, zxv_array()));
-    u_set(obj, "updateMatrixWorld", zxv_bind(lod_world, obj));
     u_set(obj, "levels", zxv_array());
     u_set(obj, "autoUpdate", zxv_boolean(1));
     const char *names[] = {"addLevel", "removeLevel", "getObjectForDistance",

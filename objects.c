@@ -1,6 +1,6 @@
 #include "core.h"
 
-#include "vectors.h"
+#include "transforms.h"
 
 zx_value three_vector3(zx_value x, zx_value y, zx_value z) {
   return vec3(u_value_number(x), u_value_number(y), u_value_number(z));
@@ -29,7 +29,8 @@ enum {
   BY_NAME,
   BY_PROPERTY,
   ALL_BY_PROPERTY,
-  LOOK_AT
+  LOOK_AT,
+  ATTACH_OBJECT
 };
 
 static void detach(zx_value child) {
@@ -116,9 +117,9 @@ static zx_value tree_action(zx_value captures, zx_value args) {
     return zxv_undefined();
   } else if (op == LOOK_AT) {
     zx_value p = u_at(args, 0);
-    u_attr(obj, "lookAt",
-           u_is_object(p) ? zxv_list(u_get(p, "x"), u_get(p, "y"), u_get(p, "z"))
-                          : args);
+    orient_object(obj, u_is_object(p) ? coord(p)
+                                      : xyz(u_at_number(args, 0), u_at_number(args, 1),
+                                            u_at_number(args, 2)));
     return zxv_undefined();
   } else {
     for (size_t i = 0; i < u_length(args); i++) {
@@ -137,9 +138,15 @@ static zx_value tree_action(zx_value captures, zx_value args) {
           zxv_throw(zxv_string("Object3D cannot contain an ancestor"));
         }
       }
+      if (op == ATTACH_OBJECT) {
+        preserve_world(obj, child);
+      }
       detach(child);
       u_set(child, "parent", obj);
       u_push(children, child);
+      if (op == ATTACH_OBJECT) {
+        zxv_method2(child, "updateWorldMatrix", zxv_boolean(0), zxv_boolean(1));
+      }
       zxv_method1(child, "dispatchEvent", zxv_record("type", zxv_string("added")));
       zxv_method1(obj, "dispatchEvent",
                   zxv_record("type", zxv_string("childadded"), "child", child));
@@ -148,7 +155,32 @@ static zx_value tree_action(zx_value captures, zx_value args) {
   return obj;
 }
 
+enum {
+  OBJECT_NODE,
+  BONE_NODE,
+  LIGHT_NODE,
+  POINT_LIGHT,
+  SPOT_LIGHT,
+  RING_SHAPE,
+  CYLINDER_SHAPE,
+  CONE_SHAPE
+};
+
 static unsigned next_object_id;
+static zx_value object_constructor;
+static zx_value make_scene_item(zx_value which, zx_value args);
+
+/* Constructors exported independently (Group, Scene, Mesh) share the same
+ * public defaults. Each new object still owns a separate up vector. */
+static zx_value object_class(void) {
+  if (!u_is_function(object_constructor)) {
+    object_constructor = zxv_bind(make_scene_item, zxv_number(OBJECT_NODE));
+    u_set(object_constructor, "DEFAULT_UP", vec3(0, 1, 0));
+    u_set(object_constructor, "DEFAULT_MATRIX_AUTO_UPDATE", zxv_boolean(1));
+    u_set(object_constructor, "DEFAULT_MATRIX_WORLD_AUTO_UPDATE", zxv_boolean(1));
+  }
+  return object_constructor;
+}
 
 static zx_value object3d(zx_value tag, const char *type) {
   zx_value node = u_element(tag, zxv_object(), zxv_array());
@@ -160,7 +192,8 @@ static zx_value object3d(zx_value tag, const char *type) {
   zxv_define_property(node, zxv_string("id"),
                       zxv_record("value", zxv_number(next_object_id++)));
   u_set(node, "userData", zxv_object());
-  u_set(node, "up", vec3(0, 1, 0));
+  zx_value defaults = object_class();
+  u_set(node, "up", zxv_method0(u_get(defaults, "DEFAULT_UP"), "clone"));
   u_set(node, "animations", zxv_array());
   u_set(node, "castShadow", zxv_boolean(0));
   u_set(node, "receiveShadow", zxv_boolean(0));
@@ -179,8 +212,9 @@ static zx_value object3d(zx_value tag, const char *type) {
                            "getObjectByName",
                            "getObjectByProperty",
                            "getObjectsByProperty",
-                           "lookAt"};
-  for (int i = 0; i <= LOOK_AT; i++) {
+                           "lookAt",
+                           "attach"};
+  for (int i = 0; i <= ATTACH_OBJECT; i++) {
     u_set(node, methods[i], u_bind(tree_action, node, i, 0));
   }
   u_set(node, "visible", zxv_boolean(1));
@@ -192,6 +226,7 @@ static zx_value object3d(zx_value tag, const char *type) {
     u_set(node, axes[i], v);
     u_attr(node, axes[i], u_bind(read_transform, v, 0, 0));
   }
+  bind_transforms(node, defaults);
   return node;
 }
 
@@ -304,17 +339,6 @@ static void scene_number(zx_value obj, const char *key, zx_value input,
   u_attr(obj, key, zxv_bind(read_property, zxv_list(obj, zxv_string(key))));
 }
 
-enum {
-  OBJECT_NODE,
-  BONE_NODE,
-  LIGHT_NODE,
-  POINT_LIGHT,
-  SPOT_LIGHT,
-  RING_SHAPE,
-  CYLINDER_SHAPE,
-  CONE_SHAPE
-};
-
 static zx_value radial_geometry(int kind, zx_value args) {
   const char *ring[] = {"innerRadius", "outerRadius", "thetaSegments",
                         "phiSegments", "thetaStart",  "thetaLength"};
@@ -349,8 +373,6 @@ static zx_value radial_geometry(int kind, zx_value args) {
   return node;
 }
 
-static zx_value update_bones(zx_value root, zx_value args);
-
 /* The area light uses its current emitting surface for both conversions. */
 static zx_value light_power(zx_value captures, zx_value args) {
   zx_value node = u_at(captures, 0);
@@ -379,7 +401,6 @@ static zx_value make_scene_item(zx_value which, zx_value args) {
         object3d(zxv_string("group"), kind == OBJECT_NODE ? "Object3D" : "Bone");
     if (kind == BONE_NODE) {
       u_set(obj, "isBone", zxv_boolean(1));
-      u_set(obj, "updateMatrixWorld", zxv_bind(update_bones, obj));
     }
     return obj;
   }
@@ -425,7 +446,8 @@ zx_value three_scene_items(void) {
                          "CylinderGeometry", "ConeGeometry"};
   zx_value api = zxv_object();
   for (int i = 0; i <= CONE_SHAPE; i++) {
-    u_set(api, names[i], zxv_bind(make_scene_item, zxv_number(i)));
+    u_set(api, names[i],
+          i == OBJECT_NODE ? object_class() : zxv_bind(make_scene_item, zxv_number(i)));
   }
   return api;
 }

@@ -1,5 +1,24 @@
 import { three_vector3 } from "./objects.c";
 
+// Values read by vector operations. These interfaces describe the underlying
+// storage without recursively expanding the methods of every input class.
+interface Matrix3Elements {
+  readonly isMatrix3: boolean;
+  readonly elements: number[];
+}
+
+interface Matrix4Elements {
+  readonly isMatrix4: boolean;
+  readonly elements: number[];
+}
+
+interface AttributeReader {
+  getX(index: number): number;
+  getY(index: number): number;
+  getZ(index: number): number;
+  getW(index: number): number;
+}
+
 interface VectorArithmetic<V> {
   setX(value: number): V;
   setY(value: number): V;
@@ -25,7 +44,7 @@ interface VectorArithmetic<V> {
   manhattanLength(): number;
   setLength(length: number): V;
   lerpVectors(a: V, b: V, alpha: number): V;
-  fromBufferAttribute(attribute: AttributeComponents, index: number): V;
+  fromBufferAttribute(attribute: AttributeReader, index: number): V;
   random(): V;
 }
 
@@ -39,18 +58,18 @@ export interface Vector3 extends VectorArithmetic<Vector3> {
   angleTo(v: Vector3): number;
   multiplyVectors(a: Vector3, b: Vector3): Vector3;
   crossVectors(a: Vector3, b: Vector3): Vector3;
-  setFromEuler(euler: Euler): Vector3;
-  setFromColor(color: Color): Vector3;
-  setFromMatrixPosition(m: Matrix4): Vector3;
-  setFromMatrixScale(m: Matrix4): Vector3;
-  setFromMatrixColumn(m: Matrix4, index: number): Vector3;
-  setFromMatrix3Column(m: Matrix3, index: number): Vector3;
-  applyMatrix3(m: Matrix3): Vector3;
-  applyNormalMatrix(m: Matrix3): Vector3;
-  transformDirection(m: Matrix4): Vector3;
+  setFromEuler(euler: { x: number; y: number; z: number; order: string }): Vector3;
+  setFromColor(color: { r: number; g: number; b: number }): Vector3;
+  setFromMatrixPosition(m: Matrix4Elements): Vector3;
+  setFromMatrixScale(m: Matrix4Elements): Vector3;
+  setFromMatrixColumn(m: Matrix4Elements, index: number): Vector3;
+  setFromMatrix3Column(m: Matrix3Elements, index: number): Vector3;
+  applyMatrix3(m: Matrix3Elements): Vector3;
+  applyNormalMatrix(m: Matrix3Elements): Vector3;
+  transformDirection(m: Matrix4Elements): Vector3;
   reflect(normal: Vector3): Vector3;
-  project(camera: Camera): Vector3;
-  unproject(camera: Camera): Vector3;
+  project(camera: CameraMatrices): Vector3;
+  unproject(camera: CameraMatrices): Vector3;
   randomDirection(): Vector3;
   set(x: number, y: number, z: number): Vector3;
   setScalar(value: number): Vector3;
@@ -71,7 +90,7 @@ export interface Vector3 extends VectorArithmetic<Vector3> {
   fromArray(array: number[], offset?: number): Vector3;
   equals(other: Vector3): boolean;
   cross(other: Vector3): Vector3;
-  applyMatrix4(matrix: Matrix4): Vector3;
+  applyMatrix4(matrix: Matrix4Elements): Vector3;
 }
 
 export const Vector3 = function (...args: any[]) {
@@ -97,6 +116,29 @@ import {
 export interface Object3D extends EventDispatcher {
   name: string;
   isObject3D: boolean;
+  matrix: Matrix4;
+  matrixWorld: Matrix4;
+  matrixAutoUpdate: boolean;
+  matrixWorldAutoUpdate: boolean;
+  matrixWorldNeedsUpdate: boolean;
+  updateMatrix(): void;
+  updateMatrixWorld(force?: boolean): void;
+  updateWorldMatrix(updateParents?: boolean, updateChildren?: boolean): void;
+  applyMatrix4(matrix: Matrix4): void;
+  setRotationFromMatrix(matrix: Matrix4): void;
+  getWorldPosition(target: Vector3): Vector3;
+  getWorldDirection(target: Vector3): Vector3;
+  getWorldScale(target: Vector3): Vector3;
+  localToWorld(point: Vector3): Vector3;
+  worldToLocal(point: Vector3): Vector3;
+  attach(child: Object3D): Object3D;
+  translateOnAxis(axis: Vector3, distance: number): Object3D;
+  translateX(distance: number): Object3D;
+  translateY(distance: number): Object3D;
+  translateZ(distance: number): Object3D;
+  rotateX(angle: number): Object3D;
+  rotateY(angle: number): Object3D;
+  rotateZ(angle: number): Object3D;
   readonly id: number;
   uuid: string;
   userData: Record<string, any>;
@@ -778,7 +820,12 @@ export interface Timer {
 }
 
 export const Timer = core.Timer as { new (): Timer };
-export const Object3D = sceneItems.Object3D as { new (): Object3D };
+export const Object3D = sceneItems.Object3D as {
+  new (): Object3D;
+  DEFAULT_UP: Vector3;
+  DEFAULT_MATRIX_AUTO_UPDATE: boolean;
+  DEFAULT_MATRIX_WORLD_AUTO_UPDATE: boolean;
+};
 
 export interface Bone extends Object3D {
   isBone: boolean;
@@ -2383,17 +2430,23 @@ import { three_views } from "./objects.c";
 
 const views: any = three_views(SphericalHarmonics3);
 
+// Vector projection consumes only matrices. Keep the matrix contract separate
+// from the recursive scene tree that also uses vectors for every transform.
+interface CameraMatrices {
+  readonly isCamera: true;
+  matrixWorld: Matrix4Elements;
+  matrixWorldInverse: Matrix4Elements;
+  projectionMatrix: Matrix4Elements;
+  projectionMatrixInverse: Matrix4Elements;
+}
+
 export interface Camera extends Object3D {
   readonly isCamera: true;
   readonly reversedDepth: boolean;
-  up: Vector3;
-  matrixWorld: Matrix4;
   matrixWorldInverse: Matrix4;
   projectionMatrix: Matrix4;
   projectionMatrixInverse: Matrix4;
   coordinateSystem: number;
-  getWorldDirection(target: Vector3): Vector3;
-  updateMatrixWorld(force?: boolean): void;
 }
 
 export interface ProjectionCamera extends Camera {

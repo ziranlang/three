@@ -8,7 +8,7 @@
 - Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
 - Mesh materials expose editable colors, maps and lighting settings. Copies preserve independent clipping planes and shader settings. Physical features update the program version when switched on or off.
 - Cameras honor parent transforms and off-axis bounds. LOD switches with zoom and hysteresis, area light power follows size, and XR spaces hide after disconnect events.
-- Scene objects support property lookup and ancestor traversal, lights expose power and animation groups track cached objects by UUID.
+- Scene objects support property lookup, local and world matrices, rotations and reparenting. Lights expose power and animation groups track cached objects by UUID.
 - Vectors support component edits, planar rotations, camera projection and buffer reads. Matrix3 inversion preserves r180 rounding and signed zeros.
 - Open 3D scenes with AVIF textures on older Android devices and report unreadable textures without aborting.
 - Use less graphics memory for 3D views by drawing into the compositor’s target and discarding spent depth data.

@@ -1,6 +1,25 @@
 #ifndef THREE_WORLD_H
 #define THREE_WORLD_H
 #include "space.h"
+#include "matrices.h"
+
+static void fill4(zx_value matrix4, const double *values) {
+  zx_value elements = u_get(matrix4, "elements");
+  for (int i = 0; i < 16; i++) {
+    zxv_set(elements, zxv_number(i), zxv_number(values[i]));
+  }
+}
+
+static void inverse4(zx_value target, zx_value source) {
+  zxv_call1(u_get(target, "copy"), source);
+  zxv_call0(u_get(target, "invert"));
+}
+
+static void read_matrix4(zx_value values, size_t offset, double *out) {
+  for (int i = 0; i < 16; i++) {
+    out[i] = u_at_number(values, offset + i);
+  }
+}
 
 /* World transforms resolved on demand from the retained scene tree. Matrices
  * are column-major, as in Matrix4.elements. */
@@ -78,31 +97,9 @@ static void world_look_axes(XYZ eye, XYZ target, XYZ up, XYZ *x, XYZ *y, XYZ *z)
   *y = cross3(*z, *x);
 }
 
-/* Object3D.lookAt orients a node in world space. Remove the parent's rotation
- * to get the local axes, as the native scene layout does. */
-static void world_local(zx_value node, const double *parent, double *m) {
+static void world_local(zx_value node, double *m) {
   XYZ p = field3(node, "position"), s = field3(node, "scale"), x, y, z;
-  zx_value target = u_get(u_get(node, "props"), "lookAt");
-  if (zxv_is_array(target)) {
-    XYZ to =
-        xyz(u_at_number(target, 0), u_at_number(target, 1), u_at_number(target, 2));
-    XYZ up = u_is_object(u_get(node, "up")) ? field3(node, "up") : xyz(0, 1, 0);
-    XYZ eye = world_point(parent, p), wx, wy, wz;
-    int looks_back =
-        zxv_truth(u_get(node, "isCamera")) || zxv_truth(u_get(node, "isLight"));
-    if (looks_back) {
-      world_look_axes(eye, to, up, &wx, &wy, &wz);
-    } else {
-      world_look_axes(to, eye, up, &wx, &wy, &wz);
-    }
-    XYZ px = unit3(world_column(parent, 0)), py = unit3(world_column(parent, 1)),
-        pz = unit3(world_column(parent, 2));
-    x = xyz(dot3(px, wx), dot3(py, wx), dot3(pz, wx));
-    y = xyz(dot3(px, wy), dot3(py, wy), dot3(pz, wy));
-    z = xyz(dot3(px, wz), dot3(py, wz), dot3(pz, wz));
-  } else {
-    world_euler_axes(field3(node, "rotation"), &x, &y, &z);
-  }
+  world_euler_axes(field3(node, "rotation"), &x, &y, &z);
   world_set_column(m, 0, scale3(x, s.x), 0);
   world_set_column(m, 1, scale3(y, s.y), 0);
   world_set_column(m, 2, scale3(z, s.z), 0);
@@ -111,13 +108,21 @@ static void world_local(zx_value node, const double *parent, double *m) {
 
 static void world_matrix(zx_value node, double *m) {
   double parent[16], local[16];
+  if (zxv_equal(u_get(node, "matrixWorldAutoUpdate"), zxv_boolean(0))) {
+    read_matrix4(u_get(u_get(node, "matrixWorld"), "elements"), 0, m);
+    return;
+  }
   zx_value owner = u_get(node, "parent");
   if (u_is_object(owner)) {
     world_matrix(owner, parent);
   } else {
     world_identity(parent);
   }
-  world_local(node, parent, local);
+  if (zxv_equal(u_get(node, "matrixAutoUpdate"), zxv_boolean(0))) {
+    read_matrix4(u_get(u_get(node, "matrix"), "elements"), 0, local);
+  } else {
+    world_local(node, local);
+  }
   world_multiply(m, parent, local);
 }
 
@@ -136,4 +141,32 @@ static void world_axes(const double *m, XYZ *x, XYZ *y, XYZ *z) {
   }
 }
 
+static XYZ world_scale(const double *m) {
+  XYZ scale =
+      xyz(len3(world_column(m, 0)), len3(world_column(m, 1)), len3(world_column(m, 2)));
+  if (world_determinant3(m) < 0) {
+    scale.x = -scale.x;
+  }
+  return scale;
+}
+
+static XYZ world_rotation(const double *m) {
+  XYZ x, y, z;
+  world_axes(m, &x, &y, &z);
+  /* Invert the XYZ Euler basis, fixing roll at the singularity. */
+  XYZ rotation = xyz(0, asin(limit3(z.x, -1, 1)), 0);
+  if (fabs(z.x) < .9999999) {
+    rotation.x = atan2(-z.y, z.z);
+    rotation.z = atan2(-y.x, x.x);
+  } else {
+    rotation.x = atan2(y.z, y.y);
+  }
+  return rotation;
+}
+
+static void world_decompose(zx_value node, const double *m) {
+  put3(u_get(node, "position"), world_column(m, 3));
+  put3(u_get(node, "scale"), world_scale(m));
+  put3(u_get(node, "rotation"), world_rotation(m));
+}
 #endif

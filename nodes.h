@@ -515,25 +515,14 @@ static zx_value normalize_weights(zx_value obj, zx_value args) {
 static void bone_world(zx_value bone) {
   if (!u_is_object(u_get(bone, "matrixWorld"))) {
     u_set(bone, "matrixWorld", matrix(4, zxv_array()));
+  }
+  if (!u_is_object(u_get(bone, "matrixWorldInverse"))) {
     u_set(bone, "matrixWorldInverse", matrix(4, zxv_array()));
-    u_set(bone, "up", vec3(0, 1, 0));
   }
   double world[16];
   world_matrix(bone, world);
   fill4(u_get(bone, "matrixWorld"), world);
   inverse4(u_get(bone, "matrixWorldInverse"), u_get(bone, "matrixWorld"));
-}
-
-static zx_value update_bones(zx_value root, zx_value args) {
-  bone_world(root);
-  zx_value children = u_get(root, "children");
-  for (size_t i = 0; i < u_length(children); i++) {
-    zx_value child = u_at(children, i);
-    if (zxv_truth(u_get(child, "isBone"))) {
-      update_bones(child, args);
-    }
-  }
-  return zxv_undefined();
 }
 
 static zx_value skeleton_init(zx_value obj, zx_value args) {
@@ -663,12 +652,6 @@ static zx_value bind_skin(zx_value mesh, zx_value args) {
   return zxv_undefined();
 }
 
-static void read_matrix4(zx_value values, size_t offset, double *out) {
-  for (int i = 0; i < 16; i++) {
-    out[i] = u_at_number(values, offset + i);
-  }
-}
-
 /* Restore every world matrix before deriving local transforms. A skeleton's
  * bone list need not place a parent before its children. */
 static zx_value skeleton_pose(zx_value obj, zx_value args) {
@@ -677,7 +660,7 @@ static zx_value skeleton_pose(zx_value obj, zx_value args) {
   for (size_t i = 0; i < u_length(bones); i++) {
     zx_value bone = u_at(bones, i);
     if (u_is_object(bone)) {
-      if (!u_is_object(u_get(bone, "matrixWorld"))) {
+      if (!u_is_object(u_get(bone, "matrixWorldInverse"))) {
         bone_world(bone);
       }
       inverse4(u_get(bone, "matrixWorld"), u_at(inv, i));
@@ -701,25 +684,7 @@ static zx_value skeleton_pose(zx_value obj, zx_value args) {
                    parent_inverse);
       world_multiply(m, parent_inverse, m);
     }
-    XYZ x, y, z;
-    world_axes(m, &x, &y, &z);
-    XYZ scale = xyz(len3(world_column(m, 0)), len3(world_column(m, 1)),
-                    len3(world_column(m, 2)));
-    if (world_determinant3(m) < 0) {
-      scale.x = -scale.x;
-    }
-    /* Invert the XYZ Euler basis, fixing roll at the singularity. */
-    XYZ rotation = xyz(0, asin(limit3(z.x, -1, 1)), 0);
-    if (fabs(z.x) < .9999999) {
-      rotation.x = atan2(-z.y, z.z);
-      rotation.z = atan2(-y.x, x.x);
-    } else {
-      rotation.x = atan2(y.z, y.y);
-    }
-    put3(u_get(bone, "position"), world_column(m, 3));
-    put3(u_get(bone, "scale"), scale);
-    put3(u_get(bone, "rotation"), rotation);
-    u_set(u_get(bone, "props"), "lookAt", zxv_undefined());
+    world_decompose(bone, m);
   }
   return zxv_undefined();
 }
@@ -730,22 +695,13 @@ static zx_value skin_pose(zx_value mesh, zx_value args) {
 }
 
 static zx_value skin_world(zx_value mesh, zx_value args) {
-  double world[16];
-  world_matrix(mesh, world);
-  fill4(u_get(mesh, "matrixWorld"), world);
+  update_object_world(mesh, 1, zxv_truth(u_at(args, 0)), 0, 1);
   if (u_is(u_get(mesh, "bindMode"), "attached")) {
     inverse4(u_get(mesh, "bindMatrixInverse"), u_get(mesh, "matrixWorld"));
   } else if (u_is(u_get(mesh, "bindMode"), "detached")) {
     inverse4(u_get(mesh, "bindMatrixInverse"), u_get(mesh, "bindMatrix"));
   } else {
     zxv_throw(zxv_string("Unknown SkinnedMesh bindMode"));
-  }
-  zx_value children = u_get(mesh, "children");
-  for (size_t i = 0; i < u_length(children); ++i) {
-    zx_value child = u_at(children, i);
-    if (zxv_truth(u_get(child, "isBone"))) {
-      update_bones(child, args);
-    }
   }
   return zxv_undefined();
 }
@@ -1446,7 +1402,6 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_set(obj, "bindMode", zxv_string("attached"));
     u_set(obj, "bindMatrix", matrix(4, zxv_array()));
     u_set(obj, "bindMatrixInverse", matrix(4, zxv_array()));
-    u_set(obj, "matrixWorld", matrix(4, zxv_array()));
     u_set(obj, "updateMatrixWorld", zxv_bind(skin_world, obj));
     u_set(obj, "boundingBox", zxv_null());
     u_set(obj, "boundingSphere", zxv_null());
