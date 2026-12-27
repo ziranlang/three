@@ -34,7 +34,7 @@ static zx_value cache_action(zx_value cap, zx_value args) {
   if (op == 3) {
     u_set(obj, "files", zxv_object());
   } else if (op == 2) {
-    zxv_set(files, key, zxv_undefined());
+    zxv_delete_property(files, key);
   } else if (zxv_truth(u_get(obj, "enabled"))) {
     if (op == 1) {
       return zxv_get(files, key);
@@ -60,14 +60,16 @@ static zx_value url_action(zx_value which, zx_value args) {
   zx_value lower = zxv_method0(url, "toLowerCase");
   const char *prefixes[] = {"https://", "http://", "//", "data:", "blob:"};
   for (int i = 0; i < 5; i++) {
-    if (zxv_truth(zxv_method1(lower, "startsWith", zxv_string(prefixes[i])))) {
+    if (zxv_truth(zxv_method1(lower, "startsWith", zxv_string(prefixes[i]))) &&
+        (i != 3 || zxv_truth(zxv_method1(url, "includes", zxv_string(","))))) {
       return url;
     }
   }
   if (zxv_truth(zxv_method1(url, "startsWith", zxv_string("/")))) {
     zx_value parts = zxv_method1(path, "split", zxv_string("/"));
-    if (u_length(parts) > 2 &&
-        (u_is(u_at(parts, 0), "https:") || u_is(u_at(parts, 0), "http:"))) {
+    zx_value scheme = zxv_method0(u_at(parts, 0), "toLowerCase");
+    if (u_length(parts) > 2 && !u_length(u_at(parts, 1)) && u_length(u_at(parts, 2)) &&
+        (u_is(scheme, "https:") || u_is(scheme, "http:"))) {
       path = zxv_concat(zxv_concat(u_at(parts, 0), zxv_string("//")), u_at(parts, 2));
     }
   }
@@ -80,17 +82,22 @@ static zx_value manage(zx_value cap, zx_value args) {
   double done = u_num(obj, "_done"), total = u_num(obj, "_total");
   if (op == 0) {
     u_number(obj, "_total", total + 1);
-    if (done == total && u_is_function(u_get(obj, "onStart"))) {
+    if (!zxv_truth(u_get(obj, "_loading")) && u_is_function(u_get(obj, "onStart"))) {
       zxv_call3(u_get(obj, "onStart"), url, zxv_number(done), zxv_number(total + 1));
     }
+    u_set(obj, "_loading", zxv_boolean(1));
   }
   if (op == 1) {
     u_number(obj, "_done", done + 1);
     if (u_is_function(u_get(obj, "onProgress"))) {
       zxv_call3(u_get(obj, "onProgress"), url, zxv_number(done + 1), zxv_number(total));
     }
-    if (done + 1 == total && u_is_function(u_get(obj, "onLoad"))) {
-      zxv_call0(u_get(obj, "onLoad"));
+    /* Progress handlers can enqueue more work before this batch completes. */
+    if (u_num(obj, "_done") == u_num(obj, "_total")) {
+      u_set(obj, "_loading", zxv_boolean(0));
+      if (u_is_function(u_get(obj, "onLoad"))) {
+        zxv_call0(u_get(obj, "onLoad"));
+      }
     }
   }
   if (op == 2 && u_is_function(u_get(obj, "onError"))) {
@@ -104,6 +111,31 @@ static zx_value manage(zx_value cap, zx_value args) {
     zx_value modifier = u_get(obj, "_modify");
     return u_is_function(modifier) ? zxv_call1(modifier, url) : url;
   }
+  if (op >= 5) {
+    zx_value handlers = u_get(obj, "_handlers");
+    if (op == 5) {
+      u_push(handlers, url);
+      u_push(handlers, u_at(args, 1));
+      return obj;
+    }
+    if (op == 6) {
+      int index = three_index(handlers, url);
+      if (index >= 0) {
+        zxv_method2(handlers, "splice", zxv_number(index), zxv_number(2));
+      }
+      return obj;
+    }
+    for (size_t i = 0; i < u_length(handlers); i += 2) {
+      zx_value pattern = u_at(handlers, i);
+      if (zxv_truth(u_get(pattern, "global"))) {
+        u_number(pattern, "lastIndex", 0);
+      }
+      if (zxv_truth(zxv_method1(pattern, "test", url))) {
+        return u_at(handlers, i + 1);
+      }
+    }
+    return zxv_null();
+  }
   return zxv_undefined();
 }
 
@@ -111,9 +143,11 @@ static zx_value manager(zx_value args) {
   zx_value obj =
       zxv_record("onLoad", u_at(args, 0), "onProgress", u_at(args, 1), "onError",
                  u_at(args, 2), "_done", zxv_number(0), "_total", zxv_number(0));
-  const char *names[] = {"itemStart", "itemEnd", "itemError", "setURLModifier",
-                         "resolveURL"};
-  for (int i = 0; i < 5; i++) {
+  u_set(obj, "_handlers", zxv_array());
+  u_set(obj, "_loading", zxv_boolean(0));
+  const char *names[] = {"itemStart",  "itemEnd",    "itemError",     "setURLModifier",
+                         "resolveURL", "addHandler", "removeHandler", "getHandler"};
+  for (size_t i = 0; i < u_count(names); i++) {
     u_set(obj, names[i], u_bind(manage, obj, i, 0));
   }
   return obj;
@@ -144,8 +178,10 @@ static zx_value clip_from_json(zx_value api, zx_value json) {
     }
     u_push(tracks, track);
   }
-  return zxv_invoke(u_get(motion, "AnimationClip"), u_get(json, "name"),
-                    u_get(json, "duration"), tracks, u_get(json, "blendMode"));
+  zx_value clip = zxv_invoke(u_get(motion, "AnimationClip"), u_get(json, "name"),
+                             u_get(json, "duration"), tracks, u_get(json, "blendMode"));
+  u_set(clip, "uuid", u_get(json, "uuid"));
+  return clip;
 }
 
 static zx_value read_geometry(zx_value api, zx_value json) {
@@ -172,7 +208,7 @@ static zx_value read_geometry(zx_value api, zx_value json) {
   return geo;
 }
 
-static zx_value read_node(zx_value api, zx_value json) {
+static zx_value read_node(zx_value api, zx_value json, zx_value clips) {
   zx_value ctor = zxv_get(u_get(api, "nodes"), u_get(json, "type"));
   if (!u_is_function(ctor)) {
     zxv_throw(zxv_string("Unsupported scene node type"));
@@ -191,11 +227,67 @@ static zx_value read_node(zx_value api, zx_value json) {
       u_set(obj, names[i], value);
     }
   }
+  zx_value animations = u_get(json, "animations");
+  for (size_t i = 0; i < u_length(animations); i++) {
+    u_push(u_get(obj, "animations"), zxv_get(clips, u_at(animations, i)));
+  }
   zx_value children = u_get(json, "children");
   for (size_t i = 0; i < u_length(children); i++) {
-    zxv_call1(u_get(obj, "add"), read_node(api, u_at(children, i)));
+    zxv_call1(u_get(obj, "add"), read_node(api, u_at(children, i), clips));
   }
   return obj;
+}
+
+static zx_value parse_animations(zx_value api, zx_value args) {
+  zx_value items = u_at(args, 0), clips = zxv_object();
+  for (size_t i = 0; i < u_length(items); i++) {
+    zx_value clip = clip_from_json(api, u_at(items, i));
+    zxv_set(clips, u_get(clip, "uuid"), clip);
+  }
+  return clips;
+}
+
+static zx_value parse_object(zx_value api, zx_value args) {
+  return read_node(api, u_at(args, 0), u_at(args, 4));
+}
+
+static zx_value set_textures(zx_value loader, zx_value args) {
+  u_set(loader, "textures", u_at(args, 0));
+  return loader;
+}
+
+static zx_value create_material(zx_value api, zx_value args) {
+  zx_value ctor = zxv_get(u_get(api, "materials"), u_at(args, 0));
+  if (!u_is_function(ctor)) {
+    zxv_throw(zxv_string("Unknown material type"));
+  }
+  return zxv_call0(ctor);
+}
+
+static zx_value read_material(zx_value api, zx_value data, zx_value textures) {
+  zx_value material = create_material(api, zxv_list(u_get(data, "type")));
+  zx_value values = zxv_object(), keys = zxv_keys(data);
+  for (size_t i = 0; i < u_length(keys); ++i) {
+    zx_value key = u_at(keys, i), value = zxv_get(data, key);
+    if (u_is(key, "map") ||
+        zxv_truth(zxv_method1(key, "endsWith", zxv_string("Map")))) {
+      value = zxv_get(textures, value);
+    }
+    zxv_set(values, key, value);
+  }
+  zxv_method1(material, "setValues", values);
+  return material;
+}
+
+static zx_value parse_materials(zx_value api, zx_value args) {
+  zx_value items = u_at(args, 0), materials = zxv_object();
+  for (size_t i = 0; i < u_length(items); ++i) {
+    zx_value item = u_at(items, i), key = u_get(item, "uuid");
+    if (u_is_undefined(zxv_get(materials, key))) {
+      zxv_set(materials, key, read_material(api, item, u_at(args, 1)));
+    }
+  }
+  return materials;
 }
 
 /* The portable API consumes preloaded assets from Cache. A miss is reported
@@ -240,14 +332,11 @@ static zx_value loader_op(zx_value cap, zx_value args) {
       return read_geometry(api, data);
     }
     if (kind == MATERIAL_DATA) {
-      zx_value ctor = zxv_get(u_get(api, "materials"), u_get(data, "type"));
-      if (!u_is_function(ctor)) {
-        zxv_throw(zxv_string("Unknown material type"));
-      }
-      return zxv_call1(ctor, data);
+      return read_material(api, data, u_get(self, "textures"));
     }
     if (kind == OBJECT_DATA) {
-      zx_value node = read_node(api, u_get(data, "object"));
+      zx_value clips = parse_animations(api, zxv_list(u_get(data, "animations")));
+      zx_value node = read_node(api, u_get(data, "object"), clips);
       if (u_is_function(u_at(args, 1))) {
         zxv_call1(u_at(args, 1), node);
       }
@@ -326,7 +415,18 @@ static zx_value make_loader(zx_value cap, zx_value args) {
     u_set(obj, "responseType", zxv_string(""));
   }
   if (kind == BITMAP_DATA) {
+    u_set(obj, "isImageBitmapLoader", zxv_boolean(1));
     u_set(obj, "options", zxv_record("premultiplyAlpha", zxv_string("none")));
+  }
+  if (kind == MATERIAL_DATA) {
+    u_set(obj, "textures", zxv_object());
+    u_set(obj, "setTextures", zxv_bind(set_textures, obj));
+    u_set(obj, "createMaterialFromType", zxv_bind(create_material, api));
+  }
+  if (kind == OBJECT_DATA) {
+    u_set(obj, "parseAnimations", zxv_bind(parse_animations, api));
+    u_set(obj, "parseMaterials", zxv_bind(parse_materials, api));
+    u_set(obj, "parseObject", zxv_bind(parse_object, api));
   }
   const char *names[] = {"setPath",
                          "setResourcePath",
@@ -362,5 +462,8 @@ zx_value three_loaders(zx_value api) {
   for (int i = 0; i <= OBJECT_DATA; i++) {
     u_set(api, loader_name(i), u_bind(make_loader, api, i, 0));
   }
+  u_set(u_get(api, "Loader"), "DEFAULT_MATERIAL_NAME", zxv_string("__DEFAULT"));
+  u_set(u_get(api, "MaterialLoader"), "createMaterialFromType",
+        zxv_bind(create_material, api));
   return api;
 }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Loaders route URL handlers, wait for work added during progress callbacks, remove cache keys and restore animation and material references.
 - Skinned meshes expose posed vertices and bounds. Skeletons restore the bind pose and update and release bone textures.
 - Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
 - Material copies preserve independent clipping planes and shader settings. Physical features update the program version when switched on or off.
@@ -20,8 +21,7 @@
 - Pin `ui b7a9c34d`, `math 4039659b`.
 
 - Cache embedded glTF image handles in a runtime-owned array indexed by validated resource IDs, without runtime Lua table helpers.
-- Draw Android 3D views in the GPU presenter's GLES 3 context from shared,
-  refcounted frame snapshots, with no offscreen context or pixel readback.
+- Draw Android 3D views in the GPU presenter's GLES 3 context from shared, refcounted frame snapshots, with no offscreen context or pixel readback.
 
 - Draw X11 3D views into the shared GPU renderer's framebuffer on its render
   thread, reusing recent frame snapshots, instead of reading pixels back into

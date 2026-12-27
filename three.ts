@@ -2515,6 +2515,9 @@ export const LoaderUtils = loaders.LoaderUtils as {
 };
 
 export interface LoadingManager {
+  addHandler(regex: RegExp, loader: Loader): LoadingManager;
+  removeHandler(regex: RegExp): LoadingManager;
+  getHandler(file: string): Loader | null;
   onStart?: (url: string, loaded: number, total: number) => void;
   onLoad?: () => void;
   onProgress?: (url: string, loaded: number, total: number) => void;
@@ -2523,7 +2526,7 @@ export interface LoadingManager {
   itemEnd(url: string): void;
   itemError(url: string): void;
   resolveURL(url: string): string;
-  setURLModifier(fn: (url: string) => string): LoadingManager;
+  setURLModifier(fn?: (url: string) => string): LoadingManager;
 }
 
 export const LoadingManager = loaders.LoadingManager as {
@@ -2566,6 +2569,7 @@ export interface FileLoader extends AssetLoader {
 }
 
 export interface ImageBitmapLoader extends AssetLoader {
+  readonly isImageBitmapLoader: true;
   setOptions(options: Record<string, any>): ImageBitmapLoader;
   options: Record<string, any>;
 }
@@ -2579,10 +2583,25 @@ export interface BufferGeometryLoader extends AssetLoader {
 }
 
 export interface MaterialLoader extends AssetLoader {
+  textures: Record<string, Texture>;
+  setTextures(textures: Record<string, Texture>): MaterialLoader;
+  createMaterialFromType(type: string): Material;
   parse(data: any): any;
 }
 
 export interface ObjectLoader extends AssetLoader {
+  parseAnimations(json?: any[]): Record<string, AnimationClip>;
+  parseMaterials(
+    json: any[],
+    textures: Record<string, Texture>
+  ): Record<string, Material>;
+  parseObject(
+    data: any,
+    geometries: any,
+    materials: any,
+    textures: any,
+    animations: Record<string, AnimationClip>
+  ): Object3D;
   parse(data: any, onLoad?: (object: Object3D) => void): Object3D;
 }
 
@@ -2590,7 +2609,10 @@ export interface TextureDataLoader extends AssetLoader {
   parse: (input: any) => any;
 }
 
-export const Loader = loaders.Loader as { new (manager?: LoadingManager): Loader };
+export const Loader = loaders.Loader as {
+  new (manager?: LoadingManager): Loader;
+  DEFAULT_MATERIAL_NAME: string;
+};
 export const FileLoader = loaders.FileLoader as {
   new (manager?: LoadingManager): FileLoader;
 };
@@ -2622,6 +2644,7 @@ export const BufferGeometryLoader = loaders.BufferGeometryLoader as {
   new (manager?: LoadingManager): BufferGeometryLoader;
 };
 export const MaterialLoader = loaders.MaterialLoader as {
+  createMaterialFromType(type: string): Material;
   new (manager?: LoadingManager): MaterialLoader;
 };
 export const ObjectLoader = loaders.ObjectLoader as {
