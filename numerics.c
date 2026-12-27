@@ -101,10 +101,31 @@ enum {
   COORD_PRE,
   COORD_EULER,
   COORD_CONJUGATE,
-  COORD_IDENTITY
+  COORD_IDENTITY,
+  COORD_EQUALS,
+  COORD_SET_VECTOR,
+  COORD_JSON,
+  COORD_PAIR
 };
 
 static zx_value make_numeric(zx_value type, zx_value args);
+
+/* Read both inputs before writing. Flat products may overlap either source. */
+static zx_value flat_product(zx_value unused, zx_value args) {
+  (void)unused;
+  zx_value dst = u_at(args, 0), left = u_at(args, 2), right = u_at(args, 4);
+  int start = u_int(args, 1), a = u_int(args, 3), b = u_int(args, 5);
+  double first[4], second[4], out[4];
+  for (int i = 0; i < 4; i++) {
+    first[i] = u_at_number(left, a + i);
+    second[i] = u_at_number(right, b + i);
+  }
+  zx_quat_product(out, first, second);
+  for (int i = 0; i < 4; i++) {
+    zxv_set(dst, zxv_number(start + i), zxv_number(out[i]));
+  }
+  return dst;
+}
 
 static zx_value coordinates(zx_value capture, zx_value args) {
   zx_value self = u_at(capture, 0), arg = u_at(args, 0);
@@ -119,6 +140,24 @@ static zx_value coordinates(zx_value capture, zx_value args) {
   if (op == COORD_CLONE) {
     zx_value copy = make_numeric(zxv_number(kind), zxv_array());
     return zxv_call1(u_get(copy, "copy"), self);
+  }
+  if (op == COORD_EQUALS) {
+    for (int i = 0; i < count; i++) {
+      if (!zxv_equal(u_get(self, keys[i]), u_get(arg, keys[i]))) {
+        return zxv_boolean(0);
+      }
+    }
+    return zxv_boolean(1);
+  }
+  if (op == COORD_SET_VECTOR) {
+    vector_assign3(self, vector_xyz(arg));
+    if (!u_is_undefined(u_at(args, 1))) {
+      u_set(self, "order", u_at(args, 1));
+    }
+    return self;
+  }
+  if (op == COORD_JSON) {
+    return zxv_method0(self, "toArray");
   }
   if (op == COORD_ARRAY) {
     if (u_is_undefined(arg)) {
@@ -163,10 +202,12 @@ static zx_value coordinates(zx_value capture, zx_value args) {
         q[i] = (i == 3 ? 1 : -1) * u_num(self, keys[i]);
       }
     } else if (op != COORD_IDENTITY) {
+      zx_value left = op == COORD_PAIR ? arg : self;
+      zx_value right = op == COORD_PAIR ? u_at(args, 1) : arg;
       double a[4], b[4];
       for (int i = 0; i < 4; i++) {
-        a[i] = u_num(self, keys[i]);
-        b[i] = u_num(arg, keys[i]);
+        a[i] = u_num(left, keys[i]);
+        b[i] = u_num(right, keys[i]);
       }
       if (op == COORD_PRE) {
         zx_quat_product(q, b, a);
@@ -182,7 +223,7 @@ static zx_value coordinates(zx_value capture, zx_value args) {
 }
 
 static zx_value make_numeric(zx_value type, zx_value args) {
-  int kind = (int)zxv_as_number(type);
+  int kind = u_is_object(type) ? EULER : (int)zxv_as_number(type);
   if (kind <= MATRIX_FOUR) {
     return matrix(kind, args);
   }
@@ -196,8 +237,11 @@ static zx_value make_numeric(zx_value type, zx_value args) {
     u_number(obj, "theta", 0);
     u_number(obj, kind == SPHERICAL ? "phi" : "y", 0);
   } else if (kind == EULER) {
+    zx_value order = u_is_object(type) ? u_get(u_get(type, "Euler"), "DEFAULT_ORDER")
+                                       : zxv_string("XYZ");
     obj = zxv_record("x", zxv_number(0), "y", zxv_number(0), "z", zxv_number(0),
-                     "order", zxv_string("XYZ"), "isEuler", zxv_boolean(1));
+                     "order", order, "isEuler", zxv_boolean(1));
+    u_set(obj, "setFromVector3", u_bind(coordinates, obj, COORD_SET_VECTOR, kind));
   } else {
     obj = zxv_record("x", zxv_number(0), "y", zxv_number(0), "z", zxv_number(0), "w",
                      zxv_number(1), "isQuaternion", zxv_boolean(1));
@@ -206,6 +250,13 @@ static zx_value make_numeric(zx_value type, zx_value args) {
     u_set(obj, "lengthSq", u_bind(vector_op, obj, V_NORM2, 4));
     u_set(obj, "normalize", u_bind(vector_op, obj, V_UNIT, 4));
     u_set(obj, "invert", u_bind(coordinates, obj, COORD_CONJUGATE, kind));
+    u_set(obj, "fromBufferAttribute",
+          u_bind(vector_op, obj, V_FROM_BUFFER_ATTRIBUTE, 4));
+    u_set(obj, "multiplyQuaternions", u_bind(coordinates, obj, COORD_PAIR, kind));
+    u_set(obj, "toJSON", u_bind(coordinates, obj, COORD_JSON, kind));
+  }
+  if (kind >= EULER) {
+    u_set(obj, "equals", u_bind(coordinates, obj, COORD_EQUALS, kind));
   }
   const char *methods[] = {"set",
                            "copy",
@@ -246,7 +297,14 @@ zx_value three_numerics(void) {
                          "Spherical", "Cylindrical", "Euler",   "Quaternion"};
   zx_value api = zxv_record("MathUtils", math);
   for (int i = MATRIX_TWO; i <= QUATERNION; i++) {
-    u_set(api, types[i - MATRIX_TWO], zxv_bind(make_numeric, zxv_number(i)));
+    zx_value constructor = zxv_bind(make_numeric, i == EULER ? api : zxv_number(i));
+    if (i == EULER) {
+      u_set(constructor, "DEFAULT_ORDER", zxv_string("XYZ"));
+    } else if (i == QUATERNION) {
+      u_set(constructor, "multiplyQuaternionsFlat",
+            zxv_bind(flat_product, zxv_undefined()));
+    }
+    u_set(api, types[i - MATRIX_TWO], constructor);
   }
   return api;
 }

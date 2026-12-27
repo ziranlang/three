@@ -1234,6 +1234,9 @@ export const Cylindrical = numerics.Cylindrical as {
 };
 
 export interface Euler {
+  readonly isEuler: true;
+  setFromVector3(vector: Vector3, order?: string): Euler;
+  equals(other: Euler): boolean;
   x: number;
   y: number;
   z: number;
@@ -1246,12 +1249,18 @@ export interface Euler {
 }
 
 export const Euler = numerics.Euler as {
+  DEFAULT_ORDER: string;
   new (x?: number, y?: number, z?: number, order?: string): Euler;
 };
 
 export const Scene = three_scene(Euler) as { new (): Scene };
 
 export interface Quaternion {
+  readonly isQuaternion: true;
+  equals(other: Quaternion): boolean;
+  fromBufferAttribute(attribute: AttributeReader, index: number): Quaternion;
+  multiplyQuaternions(left: Quaternion, right: Quaternion): Quaternion;
+  toJSON(): number[];
   x: number;
   y: number;
   z: number;
@@ -1275,6 +1284,14 @@ export interface Quaternion {
 }
 
 export const Quaternion = numerics.Quaternion as {
+  multiplyQuaternionsFlat(
+    dst: number[],
+    dstOffset: number,
+    left: number[],
+    leftOffset: number,
+    right: number[],
+    rightOffset: number
+  ): number[];
   new (x?: number, y?: number, z?: number, w?: number): Quaternion;
 };
 
