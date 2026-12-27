@@ -1,7 +1,7 @@
 #ifndef THREE_VECTORS_H
 #define THREE_VECTORS_H
 #include "../ui/components.h"
-#include "../math/ziran_vector3.h"
+#include "../math/ziran_rotation3.h"
 #include "../math/ziran_vector.h"
 
 /* The same mutable coordinates back scene transforms, curve samples and math. */
@@ -71,10 +71,21 @@ enum {
   V_APPLY_MATRIX3,
   V_APPLY_NORMAL_MATRIX,
   V_TRANSFORM_DIRECTION,
+  V_PROJECT_ON_VECTOR,
+  V_PROJECT_ON_PLANE,
+  V_SET_FROM_SPHERICAL,
+  V_SET_FROM_SPHERICAL_COORDS,
+  V_SET_FROM_CYLINDRICAL,
+  V_SET_FROM_CYLINDRICAL_COORDS,
+  V_APPLY_EULER,
+  V_APPLY_AXIS_ANGLE,
+  V_APPLY_QUATERNION,
   V_REFLECT,
   V_PROJECT,
   V_UNPROJECT,
-  V_RANDOM_DIRECTION
+  V_RANDOM_DIRECTION,
+  V_SET_AXIS_ANGLE_FROM_QUATERNION,
+  V_SET_AXIS_ANGLE_FROM_ROTATION_MATRIX
 };
 
 static ZxMathVec3 vector_xyz(zx_value value) {
@@ -86,6 +97,23 @@ static zx_value vector_assign3(zx_value self, ZxMathVec3 value) {
   u_number(self, "y", value.y);
   u_number(self, "z", value.z);
   return self;
+}
+
+static void rotation_from_euler(double *q, zx_value euler) {
+  const char *keys[] = {"x", "y", "z"};
+  zx_value order = u_get(euler, "order");
+  for (int i = 0; i < 3; i++) {
+    int axis = (int)u_code(order, i) - 'X';
+    if (axis < 0 || axis >= 3) {
+      zxv_throw(zxv_string("Invalid Euler order"));
+      return;
+    }
+    double half = 0.5 * u_num(euler, keys[axis]);
+    double rotation[4] = {0, 0, 0, 0};
+    rotation[axis] = sin(half);
+    rotation[3] = cos(half);
+    zx_quat_product(q, q, rotation);
+  }
 }
 
 static zx_value vector_dimension(zx_value capture, zx_value args) {
@@ -179,6 +207,63 @@ static zx_value vector_op(zx_value bindings, zx_value args) {
                           zx_vec3(u_num(arg, "r"), u_num(arg, "g"), u_num(arg, "b")));
   case V_SET_FROM_EULER:
     return vector_assign3(self, vector_xyz(arg));
+  case V_SET_FROM_SPHERICAL:
+    return vector_assign3(self,
+                          zx_vec3_spherical(u_num(arg, "radius"), u_num(arg, "phi"),
+                                            u_num(arg, "theta")));
+  case V_SET_FROM_SPHERICAL_COORDS:
+    return vector_assign3(self,
+                          zx_vec3_spherical(u_at_number(args, 0), u_at_number(args, 1),
+                                            u_at_number(args, 2)));
+  case V_SET_FROM_CYLINDRICAL:
+    return vector_assign3(self,
+                          zx_vec3_cylindrical(u_num(arg, "radius"), u_num(arg, "theta"),
+                                              u_num(arg, "y")));
+  case V_SET_FROM_CYLINDRICAL_COORDS:
+    return vector_assign3(self, zx_vec3_cylindrical(u_at_number(args, 0),
+                                                    u_at_number(args, 1),
+                                                    u_at_number(args, 2)));
+  case V_PROJECT_ON_VECTOR:
+    return vector_assign3(self, zx_vec3_project(vector_xyz(self), vector_xyz(arg)));
+  case V_PROJECT_ON_PLANE:
+    return vector_assign3(
+        self, zx_vec3_sub(vector_xyz(self),
+                          zx_vec3_project(vector_xyz(self), vector_xyz(arg))));
+  case V_APPLY_EULER:
+  case V_APPLY_AXIS_ANGLE:
+  case V_APPLY_QUATERNION: {
+    double q[4] = {0, 0, 0, 1};
+    if (action == V_APPLY_EULER) {
+      rotation_from_euler(q, arg);
+    } else if (action == V_APPLY_AXIS_ANGLE) {
+      zx_quat_axis_angle(q, vector_xyz(arg), u_at_number(args, 1));
+    } else {
+      q[0] = u_num(arg, "x");
+      q[1] = u_num(arg, "y");
+      q[2] = u_num(arg, "z");
+      q[3] = u_num(arg, "w");
+    }
+    return vector_assign3(self, zx_vec3_rotate(vector_xyz(self), q));
+  }
+  case V_SET_AXIS_ANGLE_FROM_QUATERNION: {
+    double w = u_num(arg, "w"), sine = sqrt(1 - w * w);
+    u_number(self, "w", 2 * acos(w));
+    if (sine < 0.0001) {
+      return vector_assign3(self, zx_vec3(1, 0, 0));
+    }
+    return vector_assign3(self, zx_vec3(u_num(arg, "x") / sine, u_num(arg, "y") / sine,
+                                        u_num(arg, "z") / sine));
+  }
+  case V_SET_AXIS_ANGLE_FROM_ROTATION_MATRIX: {
+    double m[9], out[4];
+    zx_value elements = u_get(arg, "elements");
+    for (int i = 0; i < 9; i++) {
+      m[i] = u_at_number(elements, i + i / 3);
+    }
+    zx_rotation_axis_angle(out, m, 0.01, 0.1);
+    u_number(self, "w", out[3]);
+    return vector_assign3(self, zx_vec3(out[0], out[1], out[2]));
+  }
   case V_REFLECT: {
     ZxMathVec3 v = vector_xyz(self), normal = vector_xyz(arg);
     return vector_assign3(
@@ -515,6 +600,15 @@ static zx_value vector(int n, double x, double y, double z, double w) {
                              "applyMatrix3",
                              "applyNormalMatrix",
                              "transformDirection",
+                             "projectOnVector",
+                             "projectOnPlane",
+                             "setFromSpherical",
+                             "setFromSphericalCoords",
+                             "setFromCylindrical",
+                             "setFromCylindricalCoords",
+                             "applyEuler",
+                             "applyAxisAngle",
+                             "applyQuaternion",
                              "reflect",
                              "project",
                              "unproject",
@@ -523,6 +617,10 @@ static zx_value vector(int n, double x, double y, double z, double w) {
       u_set(obj, spatial[i], u_bind(vector_op, obj, V_MULTIPLY_VECTORS + i, n));
     }
   } else {
+    u_set(obj, "setAxisAngleFromQuaternion",
+          u_bind(vector_op, obj, V_SET_AXIS_ANGLE_FROM_QUATERNION, n));
+    u_set(obj, "setAxisAngleFromRotationMatrix",
+          u_bind(vector_op, obj, V_SET_AXIS_ANGLE_FROM_ROTATION_MATRIX, n));
     u_set(obj, "setW", u_bind(vector_op, obj, V_SET_W, n));
     u_set(obj, "setFromMatrixPosition",
           u_bind(vector_op, obj, V_SET_FROM_MATRIX_POSITION, n));

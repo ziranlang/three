@@ -106,18 +106,6 @@ enum {
 
 static zx_value make_numeric(zx_value type, zx_value args);
 
-static void quaternion_product(double *out, const double *a, const double *b) {
-  double tmp[4];
-  for (int i = 0; i < 3; i++) {
-    int j = (i + 1) % 3, k = (i + 2) % 3;
-    tmp[i] = a[3] * b[i] + a[i] * b[3] + a[j] * b[k] - a[k] * b[j];
-  }
-  tmp[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
-  for (int i = 0; i < 4; i++) {
-    out[i] = tmp[i];
-  }
-}
-
 static zx_value coordinates(zx_value capture, zx_value args) {
   zx_value self = u_at(capture, 0), arg = u_at(args, 0);
   int op = u_int(capture, 1), kind = u_int(capture, 2);
@@ -167,24 +155,9 @@ static zx_value coordinates(zx_value capture, zx_value args) {
   } else {
     double q[4] = {0, 0, 0, 1};
     if (op == COORD_AXIS_ANGLE) {
-      double half = .5 * u_at_number(args, 1);
-      for (int i = 0; i < 3; i++) {
-        q[i] = u_num(arg, keys[i]) * sin(half);
-      }
-      q[3] = cos(half);
+      zx_quat_axis_angle(q, vector_xyz(arg), u_at_number(args, 1));
     } else if (op == COORD_EULER) {
-      zx_value order = u_get(arg, "order");
-      for (int i = 0; i < 3; i++) {
-        int axis = (int)u_code(order, i) - 'X';
-        if (axis < 0 || axis >= 3) {
-          zxv_throw(zxv_string("Invalid Euler order"));
-        }
-        double half = .5 * u_num(arg, keys[axis]);
-        double rotation_axis[4] = {0, 0, 0, 0};
-        rotation_axis[axis] = sin(half);
-        rotation_axis[3] = cos(half);
-        quaternion_product(q, q, rotation_axis);
-      }
+      rotation_from_euler(q, arg);
     } else if (op == COORD_CONJUGATE) {
       for (int i = 0; i < 4; i++) {
         q[i] = (i == 3 ? 1 : -1) * u_num(self, keys[i]);
@@ -196,9 +169,9 @@ static zx_value coordinates(zx_value capture, zx_value args) {
         b[i] = u_num(arg, keys[i]);
       }
       if (op == COORD_PRE) {
-        quaternion_product(q, b, a);
+        zx_quat_product(q, b, a);
       } else {
-        quaternion_product(q, a, b);
+        zx_quat_product(q, a, b);
       }
     }
     for (int i = 0; i < 4; i++) {

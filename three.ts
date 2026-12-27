@@ -67,6 +67,15 @@ export interface Vector3 extends VectorArithmetic<Vector3> {
   applyMatrix3(m: Matrix3Elements): Vector3;
   applyNormalMatrix(m: Matrix3Elements): Vector3;
   transformDirection(m: Matrix4Elements): Vector3;
+  projectOnVector(v: Vector3): Vector3;
+  projectOnPlane(normal: Vector3): Vector3;
+  setFromSpherical(s: { radius: number; phi: number; theta: number }): Vector3;
+  setFromSphericalCoords(radius: number, phi: number, theta: number): Vector3;
+  setFromCylindrical(c: { radius: number; theta: number; y: number }): Vector3;
+  setFromCylindricalCoords(radius: number, theta: number, y: number): Vector3;
+  applyEuler(euler: { x: number; y: number; z: number; order: string }): Vector3;
+  applyAxisAngle(axis: Vector3, angle: number): Vector3;
+  applyQuaternion(q: { x: number; y: number; z: number; w: number }): Vector3;
   reflect(normal: Vector3): Vector3;
   project(camera: CameraMatrices): Vector3;
   unproject(camera: CameraMatrices): Vector3;
@@ -1035,6 +1044,13 @@ export interface Vector4 extends VectorArithmetic<Vector4> {
   height: number;
   setZ(value: number): Vector4;
   setW(value: number): Vector4;
+  setAxisAngleFromQuaternion(q: {
+    x: number;
+    y: number;
+    z: number;
+    w: number;
+  }): Vector4;
+  setAxisAngleFromRotationMatrix(m: Matrix4Elements): Vector4;
   setFromMatrixPosition(matrix: Matrix4): Vector4;
   x: number;
   y: number;
