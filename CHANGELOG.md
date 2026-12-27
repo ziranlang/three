@@ -2,14 +2,14 @@
 
 ## Unreleased
 
-- Paths support arcs, ellipses and splines. Curves and parametric solids round-trip through JSON. Geometry supports indexed expansion and independent buffer copies. Attribute views track storage replacements and version changes.
+- Paths support arcs, ellipses and splines. Curves and parametric solids round-trip through JSON. Geometry supports indexed expansion, independent buffer copies, morph bounds and transforms that update normals, tangents and cached bounds. Attribute views track storage replacements and version changes.
 - Loaders route URL handlers, wait for work added during progress callbacks, remove cache keys and restore animation and material references.
 - Instanced meshes share editable matrix and color buffers with the renderer. Batches track reserved geometry ranges. Skinned meshes expose posed vertices and bounds. Skeletons restore the bind pose and update and release bone textures.
 - Drawing buffer size and pixel ratio can change together without resizing the CSS box. Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
 - All 18 shader programs expose their sources and editable uniform defaults. Colors support CSS notation, HSL adjustments and custom color spaces. Mesh materials expose editable colors, maps and lighting settings. Copies preserve independent clipping planes and shader settings. Physical features update the program version when switched on or off.
 - Cameras honor parent transforms and off-axis bounds. LOD switches with zoom and hysteresis, area light power follows size, and XR spaces hide after disconnect events.
 - Scene objects support property lookup, local and world matrices, rotations and reparenting. Lights expose power and animation groups track cached objects by UUID.
-- Spatial queries include transformed bounds, intersections with planes and rays, and triangle interpolation. Vectors support component edits, rotations, axis-angle conversion, projection and buffer reads. Matrices support basis changes, normal and UV transforms, shear and axis scaling. Matrix3 inversion preserves r180 rounding and signed zeros.
+- Spatial queries include transformed segments, bounds, ray and plane intersections, triangle interpolation and per-camera visibility. Lighting coefficients support blending and independent copies. Vectors support component edits, rotations, axis-angle conversion, projection and buffer reads. Matrices support basis changes, normal and UV transforms, shear and axis scaling. Matrix3 inversion preserves r180 rounding and signed zeros.
 - Open 3D scenes with AVIF textures on older Android devices and report unreadable textures without aborting.
 - Use less graphics memory for 3D views by drawing into the compositor’s target and discarding spent depth data.
 - Android prepares built-in shaders in the background and uploads textures in small steps so the page stays responsive while a 3D figure loads.

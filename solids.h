@@ -468,7 +468,8 @@ static zx_value tube_json(zx_value geo, zx_value args) {
 
 static zx_value build_solid(zx_value cap, zx_value input) {
   int kind = u_int(cap, 1);
-  zx_value geo = three_buffer_geometry(zxv_boolean(0));
+  zx_value geo =
+      three_buffer_geometry(zxv_boolean(0), u_get(u_at(cap, 0), "attachGeometry"));
   zx_value params =
       solid_parameters(u_get(u_at(cap, 0), "curves"), kind, input, u_int(cap, 2));
   zx_value keys = zxv_keys(params), args = zxv_array();

@@ -803,20 +803,29 @@ export interface BufferGeometry extends EventDispatcher {
   setIndex(index: number[] | BufferAttribute | null): BufferGeometry;
   getIndex(): BufferAttribute | null;
   setFromPoints(points: (Vector2 | Vector3)[]): BufferGeometry;
+  computeBoundingBox(): void;
+  computeBoundingSphere(): void;
+  applyMatrix4(matrix: Matrix4): BufferGeometry;
+  center(): BufferGeometry;
+  rotateX(angle: number): BufferGeometry;
+  rotateY(angle: number): BufferGeometry;
+  rotateZ(angle: number): BufferGeometry;
   translate(x: number, y: number, z: number): BufferGeometry;
   scale(x: number, y: number, z: number): BufferGeometry;
 }
 
 export interface InstancedBufferGeometry extends BufferGeometry {
+  readonly isInstancedBufferGeometry: true;
+  copy(source: InstancedBufferGeometry): InstancedBufferGeometry;
   clone(): InstancedBufferGeometry;
   instanceCount: number;
 }
 
 export const BufferGeometry = function () {
-  return three_buffer_geometry(false);
+  return three_buffer_geometry(false, spatial.attachGeometry);
 } as unknown as { new (): BufferGeometry };
 export const InstancedBufferGeometry = function () {
-  return three_buffer_geometry(true);
+  return three_buffer_geometry(true, spatial.attachGeometry);
 } as unknown as { new (): InstancedBufferGeometry };
 
 import { three_core } from "./core.c";
@@ -2506,6 +2515,11 @@ export interface Box3 {
 export const Box3 = spatial.Box3 as { new (min?: Vector3, max?: Vector3): Box3 };
 
 export interface Line3 {
+  set(start: Vector3, end: Vector3): Line3;
+  copy(line: Line3): Line3;
+  clone(): Line3;
+  equals(line: Line3): boolean;
+  applyMatrix4(matrix: Matrix4): Line3;
   start: Vector3;
   end: Vector3;
   distance(): number;
@@ -2675,6 +2689,11 @@ export const Triangle = spatial.Triangle as {
 };
 
 export interface Frustum {
+  set(a: Plane, b: Plane, c: Plane, d: Plane, e: Plane, f: Plane): Frustum;
+  copy(frustum: Frustum): Frustum;
+  clone(): Frustum;
+  intersectsObject(object: Object3D): boolean;
+  intersectsSprite(sprite: Sprite): boolean;
   planes: Plane[];
   setFromProjectionMatrix(
     matrix: Matrix4,
@@ -2691,6 +2710,10 @@ export const Frustum = spatial.Frustum as {
 };
 
 export interface FrustumArray {
+  coordinateSystem: number;
+  clone(): FrustumArray;
+  intersectsObject(object: Object3D, cameras: ArrayCamera): boolean;
+  intersectsSprite(sprite: Sprite, cameras: ArrayCamera): boolean;
   containsPoint(
     point: Vector3,
     cameras: { cameras: { projectionMatrix: Matrix4; matrixWorldInverse: Matrix4 }[] }
@@ -2722,6 +2745,14 @@ export const Raycaster = spatial.Raycaster as {
 };
 
 export interface SphericalHarmonics3 {
+  readonly isSphericalHarmonics3: true;
+  set(coefficients: Vector3[]): SphericalHarmonics3;
+  copy(sh: SphericalHarmonics3): SphericalHarmonics3;
+  clone(): SphericalHarmonics3;
+  equals(sh: SphericalHarmonics3): boolean;
+  add(sh: SphericalHarmonics3): SphericalHarmonics3;
+  addScaledSH(sh: SphericalHarmonics3, scale: number): SphericalHarmonics3;
+  lerp(sh: SphericalHarmonics3, alpha: number): SphericalHarmonics3;
   coefficients: Vector3[];
   scale(s: number): SphericalHarmonics3;
   zero(): SphericalHarmonics3;
@@ -2733,6 +2764,7 @@ export interface SphericalHarmonics3 {
 
 export const SphericalHarmonics3 = spatial.SphericalHarmonics3 as {
   new (): SphericalHarmonics3;
+  getBasisAt(normal: Vector3, basis: number[]): void;
 };
 import { three_views } from "./objects.c";
 
@@ -3248,6 +3280,7 @@ import { three_solids } from "./buffers.c";
 
 const solids: any = three_solids();
 solids.curves = curves;
+solids.attachGeometry = spatial.attachGeometry;
 
 export interface SolidGeometry extends BufferGeometry {
   clone(): SolidGeometry;

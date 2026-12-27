@@ -506,8 +506,6 @@ enum GeometryMethod {
   INDEX_SET,
   INDEX_GET,
   POINTS,
-  TRANSLATE,
-  SCALE,
   INDIRECT_SET,
   INDIRECT_GET,
   ADD_GROUP,
@@ -519,7 +517,7 @@ enum GeometryMethod {
   GEOMETRY_DISPOSE
 };
 
-zx_value three_buffer_geometry(zx_value instanced);
+zx_value three_buffer_geometry(zx_value instanced, zx_value attach);
 
 static zx_value geometry_method(zx_value captures, zx_value args) {
   zx_value node = u_at(captures, 0), attrs = u_get(node, "attributes"),
@@ -548,14 +546,16 @@ static zx_value geometry_method(zx_value captures, zx_value args) {
   case GEOMETRY_COPY:
     return copy_geometry(node, arg, 0);
   case GEOMETRY_CLONE: {
-    zx_value dest = three_buffer_geometry(u_get(node, "isInstancedBufferGeometry"));
+    zx_value dest = three_buffer_geometry(u_get(node, "isInstancedBufferGeometry"),
+                                          u_at(captures, 2));
     return copy_geometry(dest, node, 0);
   }
   case NON_INDEXED:
     if (u_is_null(u_get(node, "index"))) {
       return node;
     }
-    return copy_geometry(three_buffer_geometry(zxv_boolean(0)), node, 1);
+    return copy_geometry(three_buffer_geometry(zxv_boolean(0), u_at(captures, 2)), node,
+                         1);
   case GEOMETRY_DISPOSE:
     return zxv_call1(u_get(node, "dispatchEvent"),
                      zxv_record("type", zxv_string("dispose")));
@@ -590,20 +590,6 @@ static zx_value geometry_method(zx_value captures, zx_value args) {
     }
     u_set(attrs, "position",
           make_attribute(zxv_number(F32), zxv_list(positions, zxv_number(3))));
-  } else if (op == SCALE || op == TRANSLATE) {
-    zx_value pos = u_get(attrs, "position");
-    if (!u_is_undefined(pos)) {
-      for (int i = 0; i < (int)u_num(pos, "count"); i++) {
-        int start = element_index(pos, i);
-        for (int j = 0; j < 3; j++) {
-          double value = read_component(pos, start + j), operand = u_at_number(args, j);
-          write_component(pos, start + j,
-                          op == SCALE ? value * operand : value + operand);
-        }
-      }
-      u_number(pos, "version", u_num(pos, "version") + 1);
-    }
-    return node;
   } else {
     zxv_set(attrs, arg, op == ATTRIBUTE_SET ? u_at(args, 1) : zxv_undefined());
   }
@@ -613,7 +599,7 @@ static zx_value geometry_method(zx_value captures, zx_value args) {
 
 static int next_geometry_id;
 
-zx_value three_buffer_geometry(zx_value instanced) {
+zx_value three_buffer_geometry(zx_value instanced, zx_value attach) {
   zx_value node = u_element(zxv_string("bufferGeometry"), zxv_object(), zxv_array());
   u_set(node, "type",
         zxv_truth(instanced) ? zxv_string("InstancedBufferGeometry")
@@ -640,14 +626,15 @@ zx_value three_buffer_geometry(zx_value instanced) {
     u_number(node, "instanceCount", INFINITY);
   }
   const char *methods[] = {
-      "setAttribute", "getAttribute",  "hasAttribute", "deleteAttribute", "setIndex",
-      "getIndex",     "setFromPoints", "translate",    "scale",           "setIndirect",
-      "getIndirect",  "addGroup",      "clearGroups",  "setDrawRange",    "copy",
-      "clone",        "toNonIndexed",  "dispose"};
+      "setAttribute", "getAttribute", "hasAttribute",  "deleteAttribute",
+      "setIndex",     "getIndex",     "setFromPoints", "setIndirect",
+      "getIndirect",  "addGroup",     "clearGroups",   "setDrawRange",
+      "copy",         "clone",        "toNonIndexed",  "dispose"};
   for (int i = ATTRIBUTE_SET; i <= GEOMETRY_DISPOSE; i++) {
-    u_set(node, methods[i], u_bind(geometry_method, node, i, 0));
+    u_set(node, methods[i],
+          zxv_bind(geometry_method, zxv_list(node, zxv_number(i), attach)));
   }
-  return node;
+  return zxv_call1(attach, node);
 }
 
 #include "solids.h"

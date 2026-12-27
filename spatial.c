@@ -111,6 +111,30 @@ static zx_value box_op(zx_value c, zx_value args) {
   return zxv_number(len3(minus3(p, nearest)));
 }
 
+enum { SEG_SET, SEG_COPY, SEG_CLONE, SEG_EQUAL, SEG_TRANSFORM };
+
+static zx_value line_edit(zx_value capture, zx_value args) {
+  zx_value self = u_at(capture, 0), arg = u_at(args, 0);
+  int op = u_int(capture, 1);
+  if (op == SEG_CLONE) {
+    return zxv_method1(spatial_item(SEGMENT, zxv_array()), "copy", self);
+  }
+  const char *fields[] = {"start", "end"};
+  for (int i = 0; i < 2; i++) {
+    zx_value v = u_get(self, fields[i]);
+    if (op == SEG_TRANSFORM) {
+      zxv_method1(v, "applyMatrix4", arg);
+    } else if (op == SEG_EQUAL) {
+      if (!zxv_truth(zxv_method1(v, "equals", u_get(arg, fields[i])))) {
+        return zxv_boolean(0);
+      }
+    } else {
+      zxv_method1(v, "copy", op == SEG_SET ? u_at(args, i) : u_get(arg, fields[i]));
+    }
+  }
+  return op == SEG_EQUAL ? zxv_boolean(1) : self;
+}
+
 static zx_value line_op(zx_value c, zx_value args) {
   int op = u_int(c, 1);
   zx_value self = u_at(c, 0), arg = u_at(args, 0);
@@ -441,80 +465,30 @@ static zx_value ray_op(zx_value c, zx_value args) {
 
 #include "triangle.h"
 
-/* Extract inward-facing half spaces from column-major clip matrices. */
-static void projection_planes(zx_value planes, zx_value m, int system, int reverse) {
-  for (int i = 0; i < 6; i++) {
-    double a[4], sign = (i == 0 || i == 3 || i == 4) ? -1 : 1;
-    int depthOnly = (i == 4 && reverse) || (i == 5 && !reverse && system == 2001);
-    if (i == 5 && reverse) {
-      sign = -1;
-    }
-    for (int j = 0; j < 4; j++) {
-      double v = u_at_number(m, 4 * j + i / 2);
-      a[j] = depthOnly ? v : u_at_number(m, 4 * j + 3) + sign * v;
-    }
-    XYZ n = xyz(a[0], a[1], a[2]);
-    double size = len3(n);
-    zx_value p = u_at(planes, i);
-    put3(u_get(p, "normal"), unit3(n));
-    u_number(p, "constant", a[3] / size);
-  }
-}
+#include "frustum.h"
+#include "geometry_bounds.h"
 
-static int visible_in(zx_value planes, int op, zx_value item) {
-  for (int i = 0; i < 6; i++) {
-    zx_value p = u_at(planes, i);
-    XYZ v;
-    if (op == 1) {
-      v = coord(item);
-    } else if (op == 2) {
-      v = field3(item, "center");
-    } else {
-      XYZ low = field3(item, "min"), high = field3(item, "max"),
-          n = field3(p, "normal");
-      v = xyz(n.x > 0 ? high.x : low.x, n.y > 0 ? high.y : low.y,
-              n.z > 0 ? high.z : low.z);
-    }
-    if (plane_distance(p, v) < (op == 2 ? -u_num(item, "radius") : 0)) {
-      return 0;
-    }
-  }
-  return 1;
-}
-
-static zx_value frustum_op(zx_value c, zx_value args) {
-  zx_value self = u_at(c, 0), arg = u_at(args, 0), planes = u_get(self, "planes");
-  int op = u_int(c, 1);
-  if (!op) {
-    projection_planes(planes, u_get(arg, "elements"), u_int(args, 1),
-                      zxv_truth(u_at(args, 2)));
-    return self;
-  }
-  if (u_int(c, 2) == FRUSTUM) {
-    return zxv_boolean(visible_in(planes, op, arg));
-  }
-  zx_value array = u_at(args, 1);
-  if (!u_is_object(array)) {
-    return zxv_boolean(0);
-  }
-  zx_value cameras = u_get(array, "cameras"), elements = zxv_array();
-  for (size_t i = 0; i < u_length(cameras); i++) {
-    zx_value cam = u_at(cameras, i);
-    matrix_product(elements, u_get(u_get(cam, "projectionMatrix"), "elements"),
-                   u_get(u_get(cam, "matrixWorldInverse"), "elements"), 4);
-    projection_planes(planes, elements, (int)u_num(cam, "coordinateSystem"),
-                      zxv_truth(u_get(cam, "reversedDepth")));
-    if (visible_in(planes, op, arg)) {
-      return zxv_boolean(1);
-    }
-  }
-  return zxv_boolean(0);
-}
+enum {
+  SH_READ,
+  SH_WRITE,
+  SH_SCALE,
+  SH_ZERO,
+  SH_LIGHT,
+  SH_IRRADIANCE,
+  SH_SET,
+  SH_COPY,
+  SH_CLONE,
+  SH_EQUAL,
+  SH_ADD,
+  SH_SCALED,
+  SH_LERP,
+  SH_BASIS
+};
 
 static zx_value harmonics_op(zx_value c, zx_value args) {
   zx_value self = u_at(c, 0), arg = u_at(args, 0), coeff = u_get(self, "coefficients");
   int op = u_int(c, 1);
-  if (op == 0 || op == 1) {
+  if (op == SH_READ || op == SH_WRITE) {
     zx_value out = u_is_undefined(arg) ? zxv_array() : arg;
     int offset = u_int(args, 1);
     for (int i = 0; i < 9; i++) {
@@ -523,24 +497,51 @@ static zx_value harmonics_op(zx_value c, zx_value args) {
     }
     return op ? out : self;
   }
-  if (op == 2 || op == 3) {
+  if (op == SH_CLONE) {
+    return zxv_method1(spatial_item(HARMONICS, zxv_array()), "copy", self);
+  }
+  if (op == SH_SCALE || op == SH_ZERO || (op >= SH_SET && op <= SH_LERP)) {
+    zx_value source = op == SH_SET    ? arg
+                      : op >= SH_COPY ? u_get(arg, "coefficients")
+                                      : zxv_undefined();
     for (int i = 0; i < 9; i++) {
-      zxv_call1(u_get(u_at(coeff, i), "multiplyScalar"), op == 2 ? arg : zxv_number(0));
+      zx_value v = u_at(coeff, i);
+      if (op == SH_SCALE || op == SH_ZERO) {
+        zxv_call1(u_get(v, op == SH_SCALE ? "multiplyScalar" : "setScalar"),
+                  op == SH_SCALE ? arg : zxv_number(0));
+      } else if (op == SH_EQUAL) {
+        if (!zxv_truth(zxv_method1(v, "equals", u_at(source, i)))) {
+          return zxv_boolean(0);
+        }
+      } else if (op == SH_SCALED || op == SH_LERP) {
+        zxv_call2(u_get(v, op == SH_LERP ? "lerp" : "addScaledVector"), u_at(source, i),
+                  u_at(args, 1));
+      } else {
+        zxv_call1(u_get(v, op == SH_ADD ? "add" : "copy"), u_at(source, i));
+      }
     }
-    return self;
+    return op == SH_EQUAL ? zxv_boolean(1) : self;
   }
   XYZ n = coord(arg), sum = xyz(0, 0, 0);
   double x = n.x, y = n.y, z = n.z;
-  double l = op == 4 ? .488603 : 1.023328, q = op == 4 ? 1.092548 : .858086;
-  double basis[] = {op == 4 ? .282095 : .886227,
+  double l = op != SH_IRRADIANCE ? .488603 : 1.023328,
+         q = op != SH_IRRADIANCE ? 1.092548 : .858086;
+  double basis[] = {op != SH_IRRADIANCE ? .282095 : .886227,
                     l * y,
                     l * z,
                     l * x,
                     q * x * y,
                     q * y * z,
-                    op == 4 ? .315392 * (3 * z * z - 1) : .743125 * z * z - .247708,
+                    op != SH_IRRADIANCE ? .315392 * (3 * z * z - 1)
+                                        : .743125 * z * z - .247708,
                     q * x * z,
                     .5 * q * (x * x - y * y)};
+  if (op == SH_BASIS) {
+    for (int i = 0; i < 9; i++) {
+      zxv_set(u_at(args, 1), zxv_number(i), zxv_number(basis[i]));
+    }
+    return zxv_undefined();
+  }
   for (int i = 0; i < 9; i++) {
     sum = plus3(sum, scale3(coord(u_at(coeff, i)), basis[i]));
   }
@@ -615,6 +616,8 @@ static zx_value spatial_item(int kind, zx_value args) {
         "getCenter",          "at",         "closestPointToPointParameter",
         "closestPointToPoint"};
     bind_ops(obj, names, u_count(names), kind, line_op);
+    const char *edit[] = {"set", "copy", "clone", "equals", "applyMatrix4"};
+    bind_ops(obj, edit, u_count(edit), kind, line_edit);
   } else if (kind == PLANE3) {
     u_set(obj, "normal", given(args, 0, vec3(1, 0, 0)));
     u_set(obj, "constant", three_option(u_at(args, 1), 0));
@@ -671,9 +674,22 @@ static zx_value spatial_item(int kind, zx_value args) {
       u_push(planes, given(args, i, spatial_item(PLANE3, zxv_array())));
     }
     u_set(obj, "planes", planes);
-    const char *names[] = {"setFromProjectionMatrix", "containsPoint",
-                           "intersectsSphere", "intersectsBox"};
-    bind_ops(obj, names, u_count(names), kind, frustum_op);
+    const char *names[] = {"setFromProjectionMatrix",
+                           "containsPoint",
+                           "intersectsSphere",
+                           "intersectsBox",
+                           "intersectsObject",
+                           "intersectsSprite",
+                           "clone",
+                           "set",
+                           "copy"};
+    if (kind == FRUSTUMS) {
+      u_number(obj, "coordinateSystem", 2000);
+    }
+    for (int i = kind == FRUSTUMS ? FR_POINT : FR_PROJECTION;
+         i <= (kind == FRUSTUMS ? FR_CLONE : FR_COPY); i++) {
+      u_set(obj, names[i], u_bind(frustum_op, obj, i, kind));
+    }
   } else if (kind == CASTER) {
     u_set(obj, "ray", spatial_item(RAY3, args));
     u_set(obj, "layers", make_layers());
@@ -688,8 +704,10 @@ static zx_value spatial_item(int kind, zx_value args) {
       u_push(coeff, vec3(0, 0, 0));
     }
     u_set(obj, "coefficients", coeff);
-    const char *names[] = {"fromArray", "toArray", "scale",
-                           "zero",      "getAt",   "getIrradianceAt"};
+    const char *names[] = {"fromArray", "toArray",         "scale", "zero",
+                           "getAt",     "getIrradianceAt", "set",   "copy",
+                           "clone",     "equals",          "add",   "addScaledSH",
+                           "lerp"};
     bind_ops(obj, names, u_count(names), kind, harmonics_op);
   }
   return obj;
@@ -704,6 +722,9 @@ zx_value three_spatial(void) {
   for (int i = 0; i <= HARMONICS; i++) {
     u_set(api, spatial_name(i), zxv_bind(constructor, zxv_number(i)));
   }
+  u_set(api, "attachGeometry", zxv_bind(attach_geometry, zxv_undefined()));
   triangle_methods(u_get(api, "Triangle"), 1);
+  zx_value harmonics = u_get(api, "SphericalHarmonics3");
+  u_set(harmonics, "getBasisAt", u_bind(harmonics_op, harmonics, SH_BASIS, HARMONICS));
   return api;
 }
