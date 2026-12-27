@@ -1,10 +1,57 @@
 import { three_vector3 } from "./objects.c";
 
-export interface Vector3 {
+interface VectorArithmetic<V> {
+  setX(value: number): V;
+  setY(value: number): V;
+  getComponent(index: number): number;
+  setComponent(index: number, value: number): V;
+  addScalar(value: number): V;
+  subScalar(value: number): V;
+  addVectors(a: V, b: V): V;
+  subVectors(a: V, b: V): V;
+  addScaledVector(v: V, scale: number): V;
+  multiply(v: V): V;
+  divide(v: V): V;
+  min(v: V): V;
+  max(v: V): V;
+  clamp(min: V, max: V): V;
+  clampScalar(min: number, max: number): V;
+  clampLength(min: number, max: number): V;
+  floor(): V;
+  ceil(): V;
+  round(): V;
+  roundToZero(): V;
+  negate(): V;
+  manhattanLength(): number;
+  setLength(length: number): V;
+  lerpVectors(a: V, b: V, alpha: number): V;
+  fromBufferAttribute(attribute: AttributeComponents, index: number): V;
+  random(): V;
+}
+
+export interface Vector3 extends VectorArithmetic<Vector3> {
   x: number;
   y: number;
   z: number;
   isVector3: boolean;
+  setZ(value: number): Vector3;
+  manhattanDistanceTo(v: Vector3): number;
+  angleTo(v: Vector3): number;
+  multiplyVectors(a: Vector3, b: Vector3): Vector3;
+  crossVectors(a: Vector3, b: Vector3): Vector3;
+  setFromEuler(euler: Euler): Vector3;
+  setFromColor(color: Color): Vector3;
+  setFromMatrixPosition(m: Matrix4): Vector3;
+  setFromMatrixScale(m: Matrix4): Vector3;
+  setFromMatrixColumn(m: Matrix4, index: number): Vector3;
+  setFromMatrix3Column(m: Matrix3, index: number): Vector3;
+  applyMatrix3(m: Matrix3): Vector3;
+  applyNormalMatrix(m: Matrix3): Vector3;
+  transformDirection(m: Matrix4): Vector3;
+  reflect(normal: Vector3): Vector3;
+  project(camera: Camera): Vector3;
+  unproject(camera: Camera): Vector3;
+  randomDirection(): Vector3;
   set(x: number, y: number, z: number): Vector3;
   setScalar(value: number): Vector3;
   copy(other: Vector3): Vector3;
@@ -173,7 +220,13 @@ import {
   three_extrude
 } from "./shapes.c";
 
-export interface Vector2 {
+export interface Vector2 extends VectorArithmetic<Vector2> {
+  width: number;
+  height: number;
+  manhattanDistanceTo(v: Vector2): number;
+  angleTo(v: Vector2): number;
+  angle(): number;
+  rotateAround(center: Vector2, angle: number): Vector2;
   x: number;
   y: number;
   isVector2: boolean;
@@ -640,10 +693,10 @@ export interface BufferGeometry extends EventDispatcher {
   addGroup(start: number, count: number, materialIndex?: number): void;
   clearGroups(): void;
   setDrawRange(start: number, count: number): void;
-  setIndirect(attribute: BufferAttribute | null): this;
+  setIndirect(attribute: BufferAttribute | null): BufferGeometry;
   getIndirect(): BufferAttribute | null;
   clone(): BufferGeometry;
-  copy(source: BufferGeometry): this;
+  copy(source: BufferGeometry): BufferGeometry;
   toNonIndexed(): BufferGeometry;
   dispose(): void;
   type: string;
@@ -887,7 +940,12 @@ export interface Matrix3 {
 
 export const Matrix3 = numerics.Matrix3 as { new (...values: number[]): Matrix3 };
 
-export interface Vector4 {
+export interface Vector4 extends VectorArithmetic<Vector4> {
+  width: number;
+  height: number;
+  setZ(value: number): Vector4;
+  setW(value: number): Vector4;
+  setFromMatrixPosition(matrix: Matrix4): Vector4;
   x: number;
   y: number;
   z: number;
@@ -2833,7 +2891,7 @@ solids.curves = curves;
 export interface SolidGeometry extends BufferGeometry {
   clone(): SolidGeometry;
   parameters: Record<string, any>;
-  copy(source: SolidGeometry): this;
+  copy(source: SolidGeometry): SolidGeometry;
 }
 
 export interface TubeGeometry extends SolidGeometry {
