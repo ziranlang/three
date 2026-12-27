@@ -979,6 +979,11 @@ export const ShapeUtils = curves.ShapeUtils as {
 };
 
 export interface Curve {
+  getTangentAt(u: number, target?: Vector2): Vector2;
+  copy(source: this): this;
+  clone(): this;
+  toJSON(): Record<string, any>;
+  fromJSON(data: Record<string, any>): this;
   type: string;
   arcLengthDivisions: number;
   getPoint(t: number, target?: Vector2): Vector2;
@@ -1023,6 +1028,15 @@ export const CubicBezierCurve = curves.CubicBezierCurve as {
 };
 
 export interface Curve3 {
+  computeFrenetFrames(
+    segments: number,
+    closed?: boolean
+  ): { tangents: Vector3[]; normals: Vector3[]; binormals: Vector3[] };
+  getTangentAt(u: number, target?: Vector3): Vector3;
+  copy(source: this): this;
+  clone(): this;
+  toJSON(): Record<string, any>;
+  fromJSON(data: Record<string, any>): this;
   type: string;
   arcLengthDivisions: number;
   getPoint(t: number, target?: Vector3): Vector3;
@@ -1136,6 +1150,44 @@ export interface CurvePath extends Curve {
 export const CurvePath = curves.CurvePath as { new (): CurvePath };
 
 export interface Path extends CurvePath {
+  setFromPoints(points: Vector2[]): Path;
+  splineThru(points: Vector2[]): Path;
+  arc(
+    x: number,
+    y: number,
+    radius: number,
+    start: number,
+    end: number,
+    clockwise?: boolean
+  ): Path;
+  absarc(
+    x: number,
+    y: number,
+    radius: number,
+    start: number,
+    end: number,
+    clockwise?: boolean
+  ): Path;
+  ellipse(
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    start: number,
+    end: number,
+    clockwise?: boolean,
+    rotation?: number
+  ): Path;
+  absellipse(
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    start: number,
+    end: number,
+    clockwise?: boolean,
+    rotation?: number
+  ): Path;
   currentPoint: Vector2;
   moveTo(x: number, y: number): Path;
   lineTo(x: number, y: number): Path;
@@ -1146,6 +1198,7 @@ export interface Path extends CurvePath {
 export const Path = curves.Path as { new (points?: Vector2[]): Path };
 
 export interface ShapePath {
+  splineThru(points: Vector2[]): ShapePath;
   subPaths: Path[];
   currentPath: Path | null;
   moveTo(x: number, y: number): ShapePath;

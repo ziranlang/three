@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Paths support arcs, ellipses and splines. Curves round-trip through JSON and expose the same moving frames used by tubes.
 - Loaders route URL handlers, wait for work added during progress callbacks, remove cache keys and restore animation and material references.
 - Skinned meshes expose posed vertices and bounds. Skeletons restore the bind pose and update and release bone textures.
 - Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
@@ -24,8 +25,7 @@
 - Draw Android 3D views in the GPU presenter's GLES 3 context from shared, refcounted frame snapshots, with no offscreen context or pixel readback.
 
 - Draw X11 3D views into the shared GPU renderer's framebuffer on its render
-  thread, reusing recent frame snapshots, instead of reading pixels back into
-  an XRender picture.
+  thread, reusing recent frame snapshots, instead of reading pixels back into an XRender picture.
 
 - Resolve a 3D frame straight into another framebuffer of the same GLES 3 or
   WebGL 2 context, sampled at twice its size, so GPU presenters composite it

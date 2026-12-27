@@ -256,71 +256,36 @@ static XYZ knot_point(double a, double p, double q, double r) {
              .5 * r * sin(b));
 }
 
-static XYZ turn3(XYZ n, XYZ axis, double t) {
-  return plus3(plus3(scale3(n, cos(t)), scale3(cross3(axis, n), sin(t))),
-               scale3(axis, dot3(axis, n) * (1 - cos(t))));
-}
-
-static void sweep_faces(SurfaceData s, zx_value args, int knot) {
+static void sweep_faces(zx_value geo, SurfaceData s, zx_value args, int knot) {
   int rows = (int)fmax(1, argument(args, knot ? 2 : 1, 64)),
       cols = (int)fmax(3, argument(args, 3, 8));
   double radius = argument(args, knot ? 1 : 2, knot ? .4 : 1), p = argument(args, 4, 2),
          q = argument(args, 5, 3), major = argument(args, 0, 1);
   int closed = !knot && zxv_truth(u_at(args, 4));
-  zx_value path = u_at(args, 0), positions = zxv_array(), tangents = zxv_array(),
-           normals = zxv_array();
-  XYZ normal = xyz(0, 0, 0), last = normal;
-  if (!knot && !u_is_object(path)) {
-    zxv_throw(zxv_string("TubeGeometry requires a path"));
+  zx_value path = u_at(args, 0);
+  if (!knot) {
+    zx_value frames =
+        zxv_method2(path, "computeFrenetFrames", zxv_number(rows), zxv_boolean(closed));
+    u_set(geo, "tangents", u_get(frames, "tangents"));
+    u_set(geo, "normals", u_get(frames, "normals"));
+    u_set(geo, "binormals", u_get(frames, "binormals"));
   }
   for (int i = 0; i <= rows; i++) {
-    double u = (double)i / rows;
-    XYZ center, t;
+    int k = closed && i == rows ? 0 : i;
+    double u = (double)k / rows;
+    XYZ center, n, b;
     if (knot) {
       double a = u * p * TAU3;
       center = knot_point(a, p, q, major);
       XYZ second = knot_point(a + .01, p, q, major);
-      t = unit3(minus3(second, center));
-      XYZ b = unit3(cross3(t, plus3(second, center)));
-      normal = unit3(cross3(b, t));
+      XYZ t = unit3(minus3(second, center));
+      b = unit3(cross3(t, plus3(second, center)));
+      n = unit3(cross3(b, t));
     } else {
-      zx_value fraction = zxv_number(u);
-      center = coord(zxv_call1(u_get(path, "getPointAt"), fraction));
-      t = unit3(coord(zxv_call1(u_get(path, "getTangent"),
-                                zxv_call1(u_get(path, "getUtoTmapping"), fraction))));
-      if (!i) {
-        XYZ axis = xyz(1, 0, 0);
-        if (fabs(t.y) <= fabs(t.x)) {
-          axis = xyz(0, 1, 0);
-        }
-        if (fabs(t.z) <= fmin(fabs(t.x), fabs(t.y))) {
-          axis = xyz(0, 0, 1);
-        }
-        normal = cross3(t, unit3(cross3(t, axis)));
-      } else {
-        XYZ axis = cross3(last, t);
-        if (len3(axis) > 1e-15) {
-          normal = turn3(normal, unit3(axis), acos(limit3(dot3(last, t), -1, 1)));
-        }
-      }
+      center = coord(zxv_method1(path, "getPointAt", zxv_number(u)));
+      n = coord(u_at(u_get(geo, "normals"), k));
+      b = coord(u_at(u_get(geo, "binormals"), k));
     }
-    push_xyz(positions, center);
-    push_xyz(tangents, t);
-    push_xyz(normals, normal);
-    last = t;
-  }
-  double correction = 0;
-  if (closed) {
-    XYZ first = array_xyz(normals, 0);
-    correction = acos(limit3(dot3(first, normal), -1, 1));
-    if (dot3(array_xyz(tangents, 0), cross3(first, normal)) > 0) {
-      correction = -correction;
-    }
-  }
-  for (int i = 0; i <= rows; i++) {
-    int k = closed && i == rows ? 0 : i;
-    XYZ center = array_xyz(positions, k), t = array_xyz(tangents, k),
-        n = turn3(array_xyz(normals, k), t, correction * k / rows), b = cross3(t, n);
     for (int j = 0; j <= cols; j++) {
       double v = (double)j / cols;
       XYZ direction = unit3(plus3(scale3(n, -cos(v * TAU3)), scale3(b, sin(v * TAU3))));
@@ -403,6 +368,7 @@ static void surface_attribute(zx_value geo, const char *key, zx_value array, int
 
 static zx_value build_solid(zx_value which, zx_value args) {
   int kind = (int)zxv_as_number(which);
+  zx_value geo = three_buffer_geometry(zxv_boolean(0));
   SurfaceData s = {zxv_array(), zxv_array(), zxv_array(), zxv_array()};
   if (kind <= DODECA) {
     poly_faces(s, kind, args);
@@ -413,11 +379,10 @@ static zx_value build_solid(zx_value which, zx_value args) {
   } else if (kind == TORUS) {
     torus_faces(s, args);
   } else if (kind == TUBE || kind == KNOT) {
-    sweep_faces(s, args, kind == KNOT);
+    sweep_faces(geo, s, args, kind == KNOT);
   } else {
     outline(s, args, kind == WIRE);
   }
-  zx_value geo = three_buffer_geometry(zxv_boolean(0));
   u_set(geo, "type", zxv_string(solid_name(kind)));
   surface_attribute(geo, "position", s.points, 3);
   if (u_length(s.normals)) {

@@ -1,5 +1,5 @@
 #include "core.h"
-#include "vectors.h"
+#include "space.h"
 #include <float.h>
 
 enum CurveKind {
@@ -35,7 +35,13 @@ enum CurveMethod {
   MOVE_TO,
   LINE_TO,
   QUAD_TO,
-  CUBIC_TO
+  CUBIC_TO,
+  SPLINE_THRU,
+  PATH_POINTS,
+  REL_ARC,
+  ABS_ARC,
+  REL_ELLIPSE,
+  ABS_ELLIPSE
 };
 
 static zx_value make_curve(int kind, zx_value args);
@@ -238,6 +244,43 @@ static zx_value path_action(zx_value self, int op, zx_value args) {
     }
     return zxv_undefined();
   }
+  if (op == PATH_POINTS) {
+    for (size_t i = 0; i < u_length(arg); ++i) {
+      zx_value p = u_at(arg, i);
+      path_action(self, i ? LINE_TO : MOVE_TO, zxv_list(u_get(p, "x"), u_get(p, "y")));
+    }
+    return self;
+  }
+  if (op == SPLINE_THRU) {
+    zx_value current = u_get(self, "currentPoint"),
+             points = zxv_list(zxv_method0(current, "clone"));
+    for (size_t i = 0; i < u_length(arg); ++i) {
+      u_push(points, u_at(arg, i));
+    }
+    u_push(curves, make_curve(SPLINE, zxv_list(points)));
+    zxv_method1(current, "copy", u_at(arg, u_length(arg) - 1));
+    return self;
+  }
+  if (op >= REL_ARC) {
+    zx_value current = u_get(self, "currentPoint");
+    int relative = op == REL_ARC || op == REL_ELLIPSE, start = op <= ABS_ARC ? 3 : 4;
+    double x = u_at_number(args, 0) + (relative ? u_num(current, "x") : 0);
+    double y = u_at_number(args, 1) + (relative ? u_num(current, "y") : 0);
+    zx_value curve = make_curve(
+        ELLIPSE,
+        zxv_list(zxv_number(x), zxv_number(y), u_at(args, 2), u_at(args, start - 1),
+                 u_at(args, start), u_at(args, start + 1), u_at(args, start + 2),
+                 start == 3 ? zxv_number(0) : three_option(u_at(args, 7), 0)));
+    if (n) {
+      zx_value first = sample(curve, 0, zxv_undefined());
+      if (separation(first, current) > 0) {
+        path_action(self, LINE_TO, zxv_list(u_get(first, "x"), u_get(first, "y")));
+      }
+    }
+    u_push(curves, curve);
+    sample(curve, 1, current);
+    return self;
+  }
   if (op >= MOVE_TO) {
     zx_value current = u_get(self, "currentPoint"),
              controls = zxv_list(zxv_call0(u_get(current, "clone")));
@@ -334,6 +377,12 @@ static zx_value curve_action(zx_value captured, zx_value args) {
     return points;
   }
   if (op == TANGENT) {
+    if (kind == LINE || kind == LINE3) {
+      zx_value v = zxv_method0(u_get(self, "v2"), "clone");
+      zxv_method1(v, "sub", u_get(self, "v1"));
+      zxv_method0(v, "normalize");
+      return u_is_undefined(target) ? v : zxv_method1(target, "copy", v);
+    }
     zx_value a = sample(self, u_max(t - .0001, 0), zxv_undefined());
     zx_value b = sample(self, u_min(t + .0001, 1), target);
     zxv_call1(u_get(b, "sub"), a);
@@ -378,22 +427,180 @@ static const char *curve_name(int which) {
   return names[which];
 }
 
+static XYZ turn3(XYZ n, XYZ axis, double t) {
+  return plus3(plus3(scale3(n, cos(t)), scale3(cross3(axis, n), sin(t))),
+               scale3(axis, dot3(axis, n) * (1 - cos(t))));
+}
+
+/* Transport a perpendicular basis along the curve, distributing the final
+ * angular mismatch across closed paths so the tube seam stays continuous. */
+static zx_value curve_frames(zx_value curve, zx_value args) {
+  int segments = u_int(args, 0);
+  zx_value tangents = zxv_array(), normals = zxv_array(), binormals = zxv_array();
+  XYZ normal = xyz(0, 0, 0), previous = normal;
+  for (int i = 0; i <= segments; ++i) {
+    zx_value tangent = zxv_method2(curve, "getTangentAt",
+                                   zxv_number((double)i / segments), vec3(0, 0, 0));
+    XYZ t = coord(tangent);
+    if (!i) {
+      XYZ axis = fabs(t.y) <= fabs(t.x) ? xyz(0, 1, 0) : xyz(1, 0, 0);
+      if (fabs(t.z) <= fmin(fabs(t.x), fabs(t.y))) {
+        axis = xyz(0, 0, 1);
+      }
+      normal = cross3(t, unit3(cross3(t, axis)));
+    } else {
+      XYZ axis = cross3(previous, t);
+      if (len3(axis) > DBL_EPSILON) {
+        normal = turn3(normal, unit3(axis), acos(limit3(dot3(previous, t), -1, 1)));
+      }
+    }
+    u_push(tangents, tangent);
+    u_push(normals, vec3(normal.x, normal.y, normal.z));
+    previous = t;
+  }
+  double correction = 0;
+  if (zxv_truth(u_at(args, 1)) && segments > 0) {
+    XYZ first = coord(u_at(normals, 0));
+    correction = acos(limit3(dot3(first, normal), -1, 1)) / segments;
+    if (dot3(coord(u_at(tangents, 0)), cross3(first, normal)) > 0) {
+      correction = -correction;
+    }
+  }
+  for (int i = 0; i <= segments; ++i) {
+    XYZ t = coord(u_at(tangents, i)), n = coord(u_at(normals, i));
+    if (i && correction) {
+      n = turn3(n, t, correction * i);
+      put3(u_at(normals, i), n);
+    }
+    XYZ b = cross3(t, n);
+    u_push(binormals, vec3(b.x, b.y, b.z));
+  }
+  return zxv_record("tangents", tangents, "normals", normals, "binormals", binormals);
+}
+
+enum CurveTransfer { CURVE_COPY, CURVE_CLONE, CURVE_WRITE, CURVE_READ };
+
+/* Copy and JSON conversion visit the same public controls. Preserve existing
+ * vector references when reading controls, and allocate independent spline points. */
+static zx_value transfer_curve(zx_value cap, zx_value args) {
+  int kind = u_int(cap, 1), op = u_int(cap, 2);
+  zx_value self = u_at(cap, 0);
+  zx_value src = op == CURVE_WRITE || op == CURVE_CLONE ? self : u_at(args, 0);
+  zx_value out = op == CURVE_CLONE ? make_curve(kind, zxv_array()) : self;
+  if (op == CURVE_WRITE) {
+    zx_value metadata =
+        zxv_record("version", zxv_number(4.7), "type", zxv_string("Curve"), "generator",
+                   zxv_string("Curve.toJSON"));
+    out = zxv_record("metadata", metadata, "type", u_get(src, "type"));
+  } else {
+    u_set(out, "cacheArcLengths", zxv_null());
+  }
+  u_set(out, "arcLengthDivisions", u_get(src, "arcLengthDivisions"));
+  if (kind == CURVE_PATH || kind == PATH) {
+    zx_value children = u_get(src, "curves"), list = zxv_array();
+    for (size_t i = 0; i < u_length(children); i++) {
+      zx_value child = u_at(children, i);
+      if (op == CURVE_READ) {
+        int k = LINE;
+        while (k <= CATMULL && !u_is(u_get(child, "type"), curve_name(k))) {
+          ++k;
+        }
+        if (k > CATMULL) {
+          zxv_throw(zxv_string("Unsupported curve type in path"));
+        }
+        u_push(list, zxv_method1(make_curve(k, zxv_array()), "fromJSON", child));
+      } else {
+        u_push(list, op == CURVE_WRITE ? zxv_method0(child, "toJSON")
+                                       : zxv_method0(child, "clone"));
+      }
+    }
+    u_set(out, "autoClose", u_get(src, "autoClose"));
+    u_set(out, "curves", list);
+    if (kind == PATH) {
+      zx_value current = u_get(src, "currentPoint");
+      if (op == CURVE_WRITE) {
+        u_set(out, "currentPoint", zxv_method0(current, "toArray"));
+      } else if (op == CURVE_READ) {
+        zxv_method1(u_get(out, "currentPoint"), "fromArray", current);
+      } else {
+        zxv_method1(u_get(out, "currentPoint"), "copy", current);
+      }
+    }
+  } else if (kind == ELLIPSE || kind == ARC) {
+    const char *keys[] = {"aX",          "aY",        "xRadius",    "yRadius",
+                          "aStartAngle", "aEndAngle", "aClockwise", "aRotation"};
+    for (size_t i = 0; i < u_count(keys); i++) {
+      u_set(out, keys[i], u_get(src, keys[i]));
+    }
+  } else if (kind == CATMULL || kind == SPLINE) {
+    zx_value points = u_get(src, "points"), list = zxv_array();
+    for (size_t i = 0; i < u_length(points); i++) {
+      zx_value point = u_at(points, i);
+      if (op == CURVE_READ) {
+        zx_value v = kind == CATMULL ? vec3(0, 0, 0) : vec2(0, 0);
+        u_push(list, zxv_method1(v, "fromArray", point));
+      } else {
+        u_push(list, op == CURVE_WRITE ? zxv_method0(point, "toArray")
+                                       : zxv_method0(point, "clone"));
+      }
+    }
+    u_set(out, "points", list);
+    if (kind == CATMULL) {
+      u_set(out, "closed", u_get(src, "closed"));
+      u_set(out, "curveType", u_get(src, "curveType"));
+      u_set(out, "tension", u_get(src, "tension"));
+    }
+  } else if (kind >= LINE && kind <= CUBIC3) {
+    const char *names[] = {"v0", "v1", "v2", "v3"};
+    for (int i = kind <= LINE3 ? 1 : 0; i <= (kind <= QUADRATIC3 ? 2 : 3); i++) {
+      zx_value value = u_get(src, names[i]);
+      if (op == CURVE_WRITE) {
+        u_set(out, names[i], zxv_method0(value, "toArray"));
+      } else if (op == CURVE_READ) {
+        zxv_method1(u_get(out, names[i]), "fromArray", value);
+      } else {
+        zxv_method1(u_get(out, names[i]), "copy", value);
+      }
+    }
+  }
+  return out;
+}
+
+static zx_value curve_tangent_at(zx_value cap, zx_value args) {
+  zx_value self = u_at(cap, 0), unit = u_at(args, 0);
+  int kind = u_int(cap, 1);
+  zx_value t =
+      kind == LINE || kind == LINE3 ? unit : zxv_method1(self, "getUtoTmapping", unit);
+  return zxv_method2(self, "getTangent", t, u_at(args, 1));
+}
+
 static zx_value make_curve(int kind, zx_value args) {
   zx_value name = zxv_string(curve_name(kind));
   zx_value obj = zxv_record("type", name, "arcLengthDivisions", zxv_number(200),
                             "cacheArcLengths", zxv_null());
   zxv_set(obj, zxv_concat(zxv_string("is"), name), zxv_boolean(1));
-  const char *methods[] = {"getPoint",     "getPoints",      "getLength",
-                           "getLengths",   "getPointAt",     "getSpacedPoints",
-                           "getTangent",   "getUtoTmapping", "updateArcLengths",
-                           "add",          "closePath",      "getCurveLengths",
-                           "moveTo",       "lineTo",         "quadraticCurveTo",
-                           "bezierCurveTo"};
+  const char *methods[] = {"getPoint",      "getPoints",      "getLength",
+                           "getLengths",    "getPointAt",     "getSpacedPoints",
+                           "getTangent",    "getUtoTmapping", "updateArcLengths",
+                           "add",           "closePath",      "getCurveLengths",
+                           "moveTo",        "lineTo",         "quadraticCurveTo",
+                           "bezierCurveTo", "splineThru",     "setFromPoints",
+                           "arc",           "absarc",         "ellipse",
+                           "absellipse"};
   int last = kind < CURVE_PATH    ? UPDATE_LENGTHS
              : kind == CURVE_PATH ? CURVE_LENGTHS
-                                  : CUBIC_TO;
+             : kind == PATH       ? ABS_ELLIPSE
+                                  : SPLINE_THRU;
   for (int i = kind == SHAPE_PATH ? MOVE_TO : 0; i <= last; i++) {
     u_set(obj, methods[i], u_bind(curve_action, obj, kind, i));
+  }
+  if (kind != SHAPE_PATH) {
+    const char *operations[] = {"copy", "clone", "toJSON", "fromJSON"};
+    for (int i = CURVE_COPY; i <= CURVE_READ; i++) {
+      u_set(obj, operations[i], u_bind(transfer_curve, obj, kind, i));
+    }
+    u_set(obj, "computeFrenetFrames", zxv_bind(curve_frames, obj));
+    u_set(obj, "getTangentAt", u_bind(curve_tangent_at, obj, kind, 0));
   }
   if (kind == SHAPE_PATH) {
     u_set(obj, "subPaths", zxv_array());
@@ -403,11 +610,8 @@ static zx_value make_curve(int kind, zx_value args) {
     u_set(obj, "autoClose", zxv_boolean(0));
     if (kind == PATH) {
       u_set(obj, "currentPoint", vec2(0, 0));
-      zx_value points = u_at(args, 0);
-      for (size_t i = 0; i < u_length(points); i++) {
-        zx_value point = u_at(points, i);
-        path_action(obj, i ? LINE_TO : MOVE_TO,
-                    zxv_list(u_get(point, "x"), u_get(point, "y")));
+      if (!u_is_undefined(u_at(args, 0))) {
+        path_action(obj, PATH_POINTS, args);
       }
     }
   } else if (kind == ARC || kind == ELLIPSE) {
