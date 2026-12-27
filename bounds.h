@@ -1,6 +1,56 @@
 #ifndef THREE_BOUNDS_H
 #define THREE_BOUNDS_H
 
+/* Object bounds are accumulated in world space. The exact path evaluates
+ * mesh vertices (including morphs and skinning) instead of rotating a box. */
+static void expand_object(zx_value box, zx_value obj, int precise, zx_value local,
+                          zx_value point) {
+  zxv_method2(obj, "updateWorldMatrix", zxv_boolean(0), zxv_boolean(0));
+  zx_value geometry = u_get(obj, "geometry"), world = u_get(obj, "matrixWorld");
+  if (u_is_object(geometry)) {
+    zx_value pos = u_get(u_get(geometry, "attributes"), "position");
+    if (precise && u_is_object(pos) && !zxv_truth(u_get(obj, "isInstancedMesh"))) {
+      for (int i = 0; i < (int)u_num(pos, "count"); i++) {
+        if (zxv_truth(u_get(obj, "isMesh"))) {
+          zxv_method2(obj, "getVertexPosition", zxv_number(i), point);
+        } else {
+          zxv_method2(point, "fromBufferAttribute", pos, zxv_number(i));
+        }
+        zxv_method1(point, "applyMatrix4", world);
+        expand_bounds(box, point, 3);
+      }
+    } else {
+      zx_value owner = u_is_undefined(u_get(obj, "boundingBox")) ? geometry : obj;
+      if (u_is_null(u_get(owner, "boundingBox"))) {
+        zxv_method0(owner, "computeBoundingBox");
+      }
+      if (!u_is_object(u_get(owner, "boundingBox"))) {
+        zxv_throw(zxv_string("Geometry has no bounding box"));
+      }
+      zxv_method1(local, "copy", u_get(owner, "boundingBox"));
+      zxv_method1(local, "applyMatrix4", world);
+      zxv_method1(box, "union", local);
+    }
+  }
+  zx_value children = u_get(obj, "children");
+  for (size_t i = 0; i < u_length(children); i++) {
+    zx_value child = u_at(children, i);
+    if (zxv_truth(u_get(child, "isObject3D"))) {
+      expand_object(box, child, precise, local, point);
+    }
+  }
+}
+
+static zx_value object_bounds(zx_value cap, zx_value args) {
+  zx_value box = u_at(cap, 0);
+  if (u_int(cap, 1)) {
+    zxv_method0(box, "makeEmpty");
+  }
+  expand_object(box, u_at(args, 0), zxv_truth(u_at(args, 1)),
+                spatial_item(BOX3, zxv_array()), vec3(0, 0, 0));
+  return box;
+}
+
 /* Box2 and Box3 have the same mutating operations. Keep min/max references
  * intact, including when clearing a disjoint intersection. */
 enum {

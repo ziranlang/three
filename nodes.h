@@ -880,36 +880,38 @@ static zx_value axes_colors(zx_value obj, zx_value args) {
   return obj;
 }
 
-static void box_points(zx_value obj, zx_value root) {
-  zx_value points = zxv_array(), geo = u_get(root, "geometry");
-  if (!u_is_object(geo)) {
+static void box_points(zx_value obj) {
+  zx_value box = zxv_call0(u_get(u_get(obj, "_api"), "Box3"));
+  zx_value root = u_get(obj, "object");
+  if (!u_is_object(root)) {
     return;
   }
-  zx_value pos = node_attr(geo, "position");
-  if (!u_is_object(pos) || !u_num(pos, "count")) {
+  zxv_method1(box, "setFromObject", root);
+  if (zxv_truth(zxv_method0(box, "isEmpty"))) {
     return;
   }
-  XYZ center = field3(root, "position"), scale = field3(root, "scale"),
-      low = xyz(INFINITY, INFINITY, INFINITY),
-      high = xyz(-INFINITY, -INFINITY, -INFINITY);
-  for (int i = 0; i < (int)u_num(pos, "count"); i++) {
-    XYZ p = read_point(pos, i);
-    p = plus3(center, xyz(scale.x * p.x, scale.y * p.y, scale.z * p.z));
-    low = xyz(fmin(low.x, p.x), fmin(low.y, p.y), fmin(low.z, p.z));
-    high = xyz(fmax(high.x, p.x), fmax(high.y, p.y), fmax(high.z, p.z));
-  }
+  zx_value geo = u_get(obj, "geometry"), pos = node_attr(geo, "position");
+  XYZ low = field3(box, "min"), high = field3(box, "max");
   for (int i = 0; i < 8; i++) {
-    append_point(points, xyz(i % 4 == 1 || i % 4 == 2 ? low.x : high.x,
-                             i % 4 < 2 ? high.y : low.y, i < 4 ? high.z : low.z));
+    zxv_invoke(u_get(pos, "setXYZ"), zxv_number(i),
+               zxv_number(i % 4 == 1 || i % 4 == 2 ? low.x : high.x),
+               zxv_number(i % 4 < 2 ? high.y : low.y),
+               zxv_number(i < 4 ? high.z : low.z));
   }
-  node_buffer(obj, "position", points, 3);
-  const int pairs[] = {0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6,
-                       6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7};
-  zx_value indices = zxv_array();
-  for (size_t i = 0; i < u_count(pairs); i++) {
-    u_push(indices, zxv_number(pairs[i]));
-  }
-  zxv_call1(u_get(u_get(obj, "geometry"), "setIndex"), indices);
+  u_set(pos, "needsUpdate", zxv_boolean(1));
+  zxv_method0(geo, "computeBoundingSphere");
+}
+
+static zx_value box_source(zx_value obj, zx_value args) {
+  u_set(obj, "object", u_at(args, 0));
+  box_points(obj);
+  return obj;
+}
+
+static zx_value copy_box_helper(zx_value obj, zx_value args) {
+  drawable_copy(obj, args);
+  u_set(obj, "object", u_get(u_at(args, 0), "object"));
+  return obj;
 }
 
 /* Twelve edges of an octahedron: four from each pole and the ring between. */
@@ -974,7 +976,7 @@ static zx_value helper_update(zx_value obj, zx_value args) {
     }
   }
   if (kind == BOX_OBJECT) {
-    box_points(obj, src);
+    box_points(obj);
   }
   if (kind == PLANE_GUIDE) {
     src = u_get(obj, "plane");
@@ -1262,7 +1264,9 @@ static void unit_box(zx_value obj) {
                             1, 1, -1, -1, 1, -1, -1, -1, -1, 1, -1, -1};
   const double edges[] = {0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6,
                           6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7};
-  node_buffer(obj, "position", number_list(corners, 24), 3);
+  const double empty[24] = {0};
+  node_buffer(obj, "position",
+              number_list(u_num(obj, "_kind") == BOX_OBJECT ? empty : corners, 24), 3);
   zxv_call1(u_get(u_get(obj, "geometry"), "setIndex"), number_list(edges, 24));
 }
 
@@ -1471,7 +1475,12 @@ static zx_value node_construct(zx_value cap, zx_value args) {
       u_set(mat, "toneMapped", zxv_boolean(0));
     }
     if (k == BOX_OBJECT) {
+      unit_box(obj);
       u_set(obj, "object", a);
+      u_set(obj, "setFromObject", zxv_bind(box_source, obj));
+      u_set(obj, "copy", zxv_bind(copy_box_helper, obj));
+      zxv_method1(u_get(mat, "color"), "set", three_option(b, 0xffff00));
+      u_set(mat, "toneMapped", zxv_boolean(0));
     }
     if (k == PLANE_GUIDE) {
       const double outline[] = {1,  -1, 0, -1, 1,  0, -1, -1, 0, 1, 1, 0,

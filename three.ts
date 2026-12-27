@@ -2531,7 +2531,15 @@ interface BoxTarget {
   expandByScalar(scalar: number): BoxTarget;
 }
 
+interface ObjectBoundsSource {
+  readonly isObject3D: boolean;
+  readonly matrixWorld: Matrix4Elements;
+  updateWorldMatrix(updateParents: boolean, updateChildren: boolean): void;
+}
+
 export interface Box3 {
+  setFromObject(object: ObjectBoundsSource, precise?: boolean): Box3;
+  expandByObject(object: ObjectBoundsSource, precise?: boolean): Box3;
   setFromArray(values: ArrayLike<number>): Box3;
   setFromBufferAttribute(attribute: AttributeReader & { count: number }): Box3;
   applyMatrix4(matrix: Matrix4Elements): Box3;
@@ -3775,8 +3783,15 @@ export interface SpotLightHelper extends LightHelper {
 export const Box3Helper = nodes.Box3Helper as {
   new (box: Box3, color?: ColorRepresentation): Box3Helper;
 };
+
+export interface BoxHelper extends SceneHelper {
+  object: Object3D;
+  setFromObject(object: Object3D): this;
+  copy(source: BoxHelper, recursive?: boolean): this;
+}
+
 export const BoxHelper = nodes.BoxHelper as {
-  new (object: Object3D, color?: ColorRepresentation): SceneHelper;
+  new (object: Object3D, color?: ColorRepresentation): BoxHelper;
 };
 export const PlaneHelper = nodes.PlaneHelper as {
   new (plane: Plane, size?: number, color?: ColorRepresentation): PlaneHelper;

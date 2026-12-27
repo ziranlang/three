@@ -602,6 +602,8 @@ static zx_value spatial_item(int kind, zx_value args) {
                             "intersect"};
     bind_ops(obj, shared, u_count(shared), kind, bounds_op);
     if (kind == BOX3) {
+      u_set(obj, "setFromObject", u_bind(object_bounds, obj, 1, 0));
+      u_set(obj, "expandByObject", u_bind(object_bounds, obj, 0, 0));
       const char *volume[] = {"setFromArray",     "setFromBufferAttribute",
                               "applyMatrix4",     "getBoundingSphere",
                               "intersectsSphere", "intersectsPlane",
