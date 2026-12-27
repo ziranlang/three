@@ -14,6 +14,7 @@
     }
   },
   "dependencies": {
+    "ziran/color": "81b2e49a0b96c761a0f6c72f8b55bca27c954efd",
     "ziran/gltf": "f84b1d514ddf5ecf47f3693112fdcb7d11b32cb3",
     "ziran/ui": "339b0d537fbe3599188bc6230e88da50705d8945",
     "ziran/math": "247c4f7af3f640ff2a81acbaa1b2e7a7eb4e6d4a"

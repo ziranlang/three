@@ -1472,7 +1472,36 @@ materials.elements = {
 };
 export type ColorRepresentation = number | string | Color;
 
+interface ColorHSL {
+  h: number;
+  s: number;
+  l: number;
+}
+
+interface ColorRGB {
+  r: number;
+  g: number;
+  b: number;
+}
+
 export interface Color {
+  setStyle(style: string, space?: string): Color;
+  setColorName(name: string, space?: string): Color;
+  getStyle(space?: string): string;
+  setHSL(h: number, s: number, l: number, space?: string): Color;
+  getHSL<T extends ColorHSL>(target: T, space?: string): T;
+  getRGB<T extends ColorRGB>(target: T, space?: string): T;
+  offsetHSL(h: number, s: number, l: number): Color;
+  lerpHSL(other: Color, t: number): Color;
+  addColors(a: ColorRGB, b: ColorRGB): Color;
+  addScalar(s: number): Color;
+  lerpColors(a: ColorRGB, b: ColorRGB, t: number): Color;
+  copySRGBToLinear(other: ColorRGB): Color;
+  copyLinearToSRGB(other: ColorRGB): Color;
+  applyMatrix3(matrix: Matrix3Elements): Color;
+  fromBufferAttribute(attribute: AttributeReader, index: number): Color;
+  setFromVector3(v: Point3): Color;
+  toJSON(): number;
   r: number;
   g: number;
   b: number;
@@ -1498,9 +1527,33 @@ export interface Color {
 }
 
 export const Color = materials.Color as {
+  NAMES: Record<string, number>;
   new (value?: ColorRepresentation, g?: number, b?: number): Color;
 };
+
+export interface ColorSpaceDefinition {
+  primaries: number[];
+  whitePoint: number[];
+  transfer: string;
+  toXYZ: Matrix3;
+  fromXYZ: Matrix3;
+  luminanceCoefficients: number[];
+  workingColorSpaceConfig?: { unpackColorSpace: string };
+  outputColorSpaceConfig?: {
+    drawingBufferColorSpace: string;
+    toneMappingMode?: string;
+  };
+}
+
 export const ColorManagement = materials.ColorManagement as {
+  spaces: Record<string, ColorSpaceDefinition>;
+  define(spaces: Record<string, ColorSpaceDefinition>): void;
+  getPrimaries(space: string): number[];
+  getTransfer(space: string): string;
+  getToneMappingMode(space: string): string;
+  getLuminanceCoefficients(target: Vector3, space?: string): Vector3;
+  toWorkingColorSpace(value: Color, space: string): Color;
+  fromWorkingColorSpace(value: Color, space: string): Color;
   enabled: boolean;
   workingColorSpace: string;
   convert(c: Color, source: string, target: string): Color;

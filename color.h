@@ -2,6 +2,8 @@
 #define THREE_COLOR_H
 #include "core.h"
 #include "color_names.h"
+#include "matrices.h"
+#include "../color/ziran_color.h"
 
 /* Three r180 works in linear sRGB. The coefficients and rounding match
  * the r180 transfer functions, including their approximation of 1/2.4. */
@@ -74,10 +76,28 @@ enum {
   COLOR_ARRAY,
   COLOR_FROM,
   COLOR_EQUAL,
-  COLOR_SCALAR
+  COLOR_SCALAR,
+  COLOR_ADD_SCALAR,
+  COLOR_ADD_TWO,
+  COLOR_INTERPOLATE,
+  COLOR_FROM_VECTOR,
+  COLOR_ATTRIBUTE,
+  COLOR_DECODE,
+  COLOR_ENCODE,
+  COLOR_RGB_OUT,
+  COLOR_MATRIX,
+  COLOR_NAME,
+  COLOR_STYLE,
+  COLOR_STYLE_OUT,
+  COLOR_HSL,
+  COLOR_HSL_OUT,
+  COLOR_HSL_ADD,
+  COLOR_HSL_MIX
 };
 
 static zx_value color(zx_value manager, zx_value args);
+
+#include "color_style.h"
 
 static zx_value color_op(zx_value captured, zx_value args) {
   zx_value obj = u_at(captured, 0), manager = u_at(captured, 1), arg = u_at(args, 0);
@@ -91,9 +111,14 @@ static zx_value color_op(zx_value captured, zx_value args) {
       op = COLOR_RGB;
     } else if (u_is_object(arg) && zxv_truth(u_get(arg, "isColor"))) {
       op = COLOR_COPY;
+    } else if (zxv_is_string(arg)) {
+      op = COLOR_STYLE;
     } else {
       op = COLOR_HEX;
     }
+  }
+  if (op >= COLOR_RGB_OUT) {
+    return color_style(obj, manager, op, args);
   }
   int packed = 0;
   if (op == COLOR_HEX) {
@@ -105,39 +130,62 @@ static zx_value color_op(zx_value captured, zx_value args) {
   if (op == COLOR_ARRAY && u_is_undefined(arg)) {
     arg = zxv_array();
   }
+  zx_value source = obj;
+  if (op == COLOR_GET || op == COLOR_STRING) {
+    zx_value to = u_is_undefined(arg) ? zxv_string("srgb") : arg;
+    if (enabled && !zxv_equal(to, u_get(manager, "workingColorSpace"))) {
+      source =
+          zxv_method2(manager, "workingToColorSpace",
+                      zxv_method1(u_get(manager, "_conversionColor"), "copy", obj), to);
+    }
+  }
   for (int i = 0; i < 3; i++) {
-    double v = u_num(obj, keys[i]);
+    double v = u_num(source, keys[i]);
     double input = u_is_object(arg) ? u_num(arg, keys[i]) : u_value_number(arg);
     if (op == COLOR_GET || op == COLOR_STRING) {
-      if (enabled && !u_is(arg, "srgb-linear")) {
-        v = encode_srgb(v);
-      }
       packed = packed * 256 + (int)floor(u_max(0, u_min(1, v)) * 255 + .5);
       continue;
     }
     switch (op) {
     case COLOR_RGB:
       v = u_at_number(args, i);
-      if (enabled && u_is(u_at(args, 3), "srgb")) {
-        v = decode_srgb(v);
-      }
       break;
     case COLOR_HEX:
       v = ((packed >> (16 - i * 8)) & 255) / 255.;
-      if (enabled && !u_is(u_at(args, 1), "srgb-linear")) {
-        v = decode_srgb(v);
-      }
       break;
     case COLOR_SCALAR:
     case COLOR_COPY:
       v = input;
       break;
+    case COLOR_DECODE:
+      v = decode_srgb(input);
+      break;
+    case COLOR_ENCODE:
+      v = encode_srgb(input);
+      break;
+    case COLOR_ADD_TWO:
+      v = input + u_num(u_at(args, 1), keys[i]);
+      break;
+    case COLOR_INTERPOLATE:
+      v = input + (u_num(u_at(args, 1), keys[i]) - input) * u_at_number(args, 2);
+      break;
+    case COLOR_FROM_VECTOR: {
+      const char *axis[] = {"x", "y", "z"};
+      v = u_num(arg, axis[i]);
+      break;
+    }
+    case COLOR_ATTRIBUTE: {
+      const char *getter[] = {"getX", "getY", "getZ"};
+      v = u_value_number(zxv_call1(u_get(arg, getter[i]), u_at(args, 1)));
+      break;
+    }
     case COLOR_LINEAR:
       v = decode_srgb(v);
       break;
     case COLOR_SRGB:
       v = encode_srgb(v);
       break;
+    case COLOR_ADD_SCALAR:
     case COLOR_ADD:
       v += input;
       break;
@@ -168,6 +216,14 @@ static zx_value color_op(zx_value captured, zx_value args) {
   if (op == COLOR_EQUAL) {
     return zxv_boolean(1);
   }
+  if (enabled && (op == COLOR_HEX || op == COLOR_RGB)) {
+    zx_value space = u_at(args, op == COLOR_HEX ? 1 : 3);
+    if (u_is_undefined(space)) {
+      space =
+          op == COLOR_HEX ? zxv_string("srgb") : u_get(manager, "workingColorSpace");
+    }
+    return zxv_method2(manager, "colorSpaceToWorking", obj, space);
+  }
   if (op == COLOR_GET) {
     return zxv_number(packed);
   }
@@ -197,42 +253,32 @@ static zx_value color(zx_value manager, zx_value args) {
                          "toArray",
                          "fromArray",
                          "equals",
-                         "setScalar"};
-  for (int i = 0; i <= COLOR_SCALAR; i++) {
+                         "setScalar",
+                         "addScalar",
+                         "addColors",
+                         "lerpColors",
+                         "setFromVector3",
+                         "fromBufferAttribute",
+                         "copySRGBToLinear",
+                         "copyLinearToSRGB",
+                         "getRGB",
+                         "applyMatrix3",
+                         "setColorName",
+                         "setStyle",
+                         "getStyle",
+                         "setHSL",
+                         "getHSL",
+                         "offsetHSL",
+                         "lerpHSL"};
+  for (int i = 0; i <= COLOR_HSL_MIX; i++) {
     u_set(obj, names[i], zxv_bind(color_op, zxv_list(obj, manager, zxv_number(i))));
   }
+  u_set(obj, "toJSON", zxv_bind(color_json, obj));
   if (u_length(args)) {
     zxv_call(u_get(obj, "set"), args);
   }
   return obj;
 }
 
-static zx_value manage_color(zx_value captured, zx_value args) {
-  zx_value manager = u_at(captured, 0), obj = u_at(args, 0);
-  int op = u_int(captured, 1);
-  zx_value working = u_get(manager, "workingColorSpace");
-  zx_value from = op == 2 ? working : u_at(args, 1), to = op == 1   ? working
-                                                          : op == 2 ? u_at(args, 1)
-                                                                    : u_at(args, 2);
-  if (zxv_truth(u_get(manager, "enabled")) && zxv_truth(from) && zxv_truth(to) &&
-      !zxv_equal(from, to)) {
-    if (u_is(from, "srgb") && u_is(to, "srgb-linear")) {
-      zxv_call0(u_get(obj, "convertSRGBToLinear"));
-    } else if (u_is(to, "srgb") && u_is(from, "srgb-linear")) {
-      zxv_call0(u_get(obj, "convertLinearToSRGB"));
-    } else {
-      zxv_throw(zxv_string("Unsupported color space"));
-    }
-  }
-  return obj;
-}
-
-static zx_value color_manager(void) {
-  zx_value manager = zxv_record("enabled", zxv_boolean(1), "workingColorSpace",
-                                zxv_string("srgb-linear"), "names", color_names());
-  u_set(manager, "convert", u_bind(manage_color, manager, 0, 0));
-  u_set(manager, "colorSpaceToWorking", u_bind(manage_color, manager, 1, 0));
-  u_set(manager, "workingToColorSpace", u_bind(manage_color, manager, 2, 0));
-  return manager;
-}
+#include "color_spaces.h"
 #endif

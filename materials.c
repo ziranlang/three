@@ -543,6 +543,7 @@ zx_value three_materials(void) {
   zx_value api = zxv_record(
       "ColorManagement", manager, "Color", zxv_bind(color, manager), "Fog",
       u_bind(make_fog, manager, 0, 0), "FogExp2", u_bind(make_fog, manager, 1, 0));
+  u_set(u_get(api, "Color"), "NAMES", u_get(manager, "names"));
   register_uniforms(api, manager);
   for (int i = 0; i <= RAW_SHADER; i++) {
     u_set(api, material_type(i),
