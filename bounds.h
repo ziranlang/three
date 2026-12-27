@@ -203,14 +203,7 @@ static zx_value ball_bounds(zx_value captured, zx_value args) {
   }
   if (op == BALL_TRANSFORM) {
     zxv_method1(center, "applyMatrix4", arg);
-    zx_value elements = u_get(arg, "elements");
-    double max_sq = 0;
-    for (int i = 0; i < 12; i += 4) {
-      XYZ axis = xyz(u_at_number(elements, i), u_at_number(elements, i + 1),
-                     u_at_number(elements, i + 2));
-      max_sq = fmax(max_sq, dot3(axis, axis));
-    }
-    u_number(ball, "radius", r * sqrt(max_sq));
+    u_number(ball, "radius", r * matrix_max_scale(u_get(arg, "elements")));
     return ball;
   }
   double other = u_num(arg, "radius");

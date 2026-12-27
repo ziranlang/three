@@ -196,6 +196,142 @@ static zx_value matrix_op(zx_value captured, zx_value args) {
   return op == MATRIX_TO ? arg : self;
 }
 
+/* Basis vectors occupy the first three rows of each storage column. */
+static ZxMathVec3 basis_column(zx_value e, int index) {
+  return zx_vec3(u_at_number(e, index), u_at_number(e, index + 1),
+                 u_at_number(e, index + 2));
+}
+
+static double matrix_max_scale(zx_value e) {
+  double max_sq = 0;
+  for (int i = 0; i < 12; i += 4) {
+    ZxMathVec3 column = basis_column(e, i);
+    double square = zx_vec3_dot(column, column);
+    if (isnan(square)) {
+      return square;
+    }
+    max_sq = fmax(max_sq, square);
+  }
+  return sqrt(max_sq);
+}
+
+enum {
+  MAT_EQUAL,
+  MAT_BASIS,
+  MAT_FROM4,
+  MAT_NORMAL,
+  MAT_TRANSPOSE_TO,
+  MAT_UV,
+  MAT_PRESCALE,
+  MAT_PREROTATE,
+  MAT_PRETRANSLATE,
+  MAT_FROM3,
+  MAT_COPY_POSITION,
+  MAT_POSITION,
+  MAT_MAKE_BASIS,
+  MAT_AXIS_SCALE,
+  MAT_MAX_SCALE,
+  MAT_SHEAR,
+  MAT_ROTATION
+};
+
+static zx_value matrix_extra(zx_value capture, zx_value args) {
+  zx_value self = u_at(capture, 0), e = u_get(self, "elements"), first = u_at(args, 0);
+  int op = u_int(capture, 1), n = u_int(capture, 2);
+  const char *axis[] = {"x", "y", "z"};
+  if (op == MAT_EQUAL) {
+    zx_value other = u_get(first, "elements");
+    for (int i = 0; i < n * n; i++) {
+      if (u_at_number(e, i) != u_at_number(other, i)) {
+        return zxv_boolean(0);
+      }
+    }
+    return zxv_boolean(1);
+  }
+  if (op == MAT_BASIS) {
+    for (int i = 0; i < 3; i++) {
+      const char *method = n == 3 ? "setFromMatrix3Column" : "setFromMatrixColumn";
+      zxv_call2(u_get(u_at(args, i), method), self, zxv_number(i));
+    }
+  } else if (op == MAT_FROM4 || op == MAT_NORMAL || op == MAT_FROM3) {
+    zx_value other = u_get(first, "elements");
+    if (n == 4) {
+      zxv_method0(self, "identity");
+    }
+    for (int i = 0; i < 9; i++) {
+      zxv_set(e, zxv_number(i + (n == 4 ? i / 3 : 0)),
+              u_at(other, i + (n == 3 ? i / 3 : 0)));
+    }
+    if (op == MAT_NORMAL) {
+      matrix3_invert(e);
+      zxv_method0(self, "transpose");
+    }
+  } else if (op == MAT_TRANSPOSE_TO) {
+    for (int i = 0; i < 9; i++) {
+      zxv_set(first, zxv_number(i), u_at(e, (i % 3) * 3 + i / 3));
+    }
+  } else if (op == MAT_UV) {
+    double tx = u_at_number(args, 0), ty = u_at_number(args, 1),
+           sx = u_at_number(args, 2), sy = u_at_number(args, 3),
+           angle = u_at_number(args, 4), cx = u_at_number(args, 5),
+           cy = u_at_number(args, 6);
+    double c = cos(angle), s = sin(angle);
+    zxv_invoke(u_get(self, "set"), zxv_number(sx * c), zxv_number(sx * s),
+               zxv_number(-sx * (c * cx + s * cy) + cx + tx), zxv_number(-sy * s),
+               zxv_number(sy * c), zxv_number(-sy * (-s * cx + c * cy) + cy + ty),
+               zxv_number(0), zxv_number(0), zxv_number(1));
+  } else if (op == MAT_PRESCALE || op == MAT_PREROTATE || op == MAT_PRETRANSLATE) {
+    zx_value operation = matrix(3, zxv_array());
+    if (op == MAT_PREROTATE) {
+      zxv_method1(operation, "makeRotation", zxv_number(-u_value_number(first)));
+    } else {
+      zxv_call(u_get(operation, op == MAT_PRESCALE ? "makeScale" : "makeTranslation"),
+               args);
+    }
+    zxv_method1(self, "premultiply", operation);
+  } else if (op == MAT_COPY_POSITION || op == MAT_POSITION) {
+    for (int i = 0; i < 3; i++) {
+      zx_value value = op == MAT_COPY_POSITION ? u_at(u_get(first, "elements"), 12 + i)
+                       : zxv_truth(u_get(first, "isVector3")) ? u_get(first, axis[i])
+                                                              : u_at(args, i);
+      zxv_set(e, zxv_number(12 + i), value);
+    }
+  } else if (op == MAT_MAKE_BASIS) {
+    zxv_method0(self, "identity");
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        zxv_set(e, zxv_number(4 * i + j), u_get(u_at(args, i), axis[j]));
+      }
+    }
+  } else if (op == MAT_AXIS_SCALE) {
+    for (int i = 0; i < 12; i++) {
+      zxv_set(e, zxv_number(i),
+              zxv_number(u_num(first, axis[i / 4]) * u_at_number(e, i)));
+    }
+  } else if (op == MAT_MAX_SCALE) {
+    return zxv_number(matrix_max_scale(e));
+  } else if (op == MAT_SHEAR) {
+    zxv_method0(self, "identity");
+    int indices[] = {1, 2, 4, 6, 8, 9};
+    for (int i = 0; i < 6; i++) {
+      zxv_set(e, zxv_number(indices[i]), u_at(args, i));
+    }
+  } else if (op == MAT_ROTATION) {
+    zx_value other = u_get(first, "elements");
+    for (int i = 0; i < 12; i += 4) {
+      double inv = 1 / zx_vec3_length(basis_column(other, i));
+      for (int j = 0; j < 3; j++) {
+        zxv_set(e, zxv_number(i + j), zxv_number(u_at_number(other, i + j) * inv));
+      }
+      zxv_set(e, zxv_number(i + 3), zxv_number(0));
+    }
+    for (int i = 12; i < 16; i++) {
+      zxv_set(e, zxv_number(i), zxv_number(i == 15));
+    }
+  }
+  return self;
+}
+
 static zx_value matrix(int n, zx_value args) {
   zx_value obj = zxv_record("elements", zxv_array());
   u_set(obj, n == 2 ? "isMatrix2" : n == 3 ? "isMatrix3" : "isMatrix4", zxv_boolean(1));
@@ -222,6 +358,30 @@ static zx_value matrix(int n, zx_value args) {
   }
   if (n == 3) {
     u_set(obj, "makeRotation", u_get(obj, "makeRotationZ"));
+  }
+  if (n >= 3) {
+    const char *extra[] = {"equals",
+                           "extractBasis",
+                           "setFromMatrix4",
+                           "getNormalMatrix",
+                           "transposeIntoArray",
+                           "setUvTransform",
+                           "scale",
+                           "rotate",
+                           "translate",
+                           "setFromMatrix3",
+                           "copyPosition",
+                           "setPosition",
+                           "makeBasis",
+                           "scale",
+                           "getMaxScaleOnAxis",
+                           "makeShear",
+                           "extractRotation"};
+    for (int i = 0; i <= MAT_ROTATION; i++) {
+      if (i <= MAT_BASIS || (n == 3 ? i < MAT_FROM3 : i >= MAT_FROM3)) {
+        u_set(obj, extra[i], u_bind(matrix_extra, obj, i, n));
+      }
+    }
   }
   return zxv_call(u_get(obj, u_length(args) ? "set" : "identity"), args);
 }

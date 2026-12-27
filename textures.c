@@ -191,14 +191,9 @@ static double wrap_uv(double u, int mode) {
 static void update_uv(zx_value self) {
   zx_value repeat = u_get(self, "repeat"), center = u_get(self, "center"),
            offset = u_get(self, "offset");
-  double x = u_num(center, "x"), y = u_num(center, "y"), sx = u_num(repeat, "x"),
-         sy = u_num(repeat, "y"), angle = u_num(self, "rotation");
-  double a = sx * cos(angle), b = sx * sin(angle), c = -sy * sin(angle),
-         d = sy * cos(angle);
-  zxv_invoke(u_get(u_get(self, "matrix"), "set"), zxv_number(a), zxv_number(b),
-             zxv_number(x + u_num(offset, "x") - a * x - b * y), zxv_number(c),
-             zxv_number(d), zxv_number(y + u_num(offset, "y") - c * x - d * y),
-             zxv_number(0), zxv_number(0), zxv_number(1));
+  zxv_invoke(u_get(u_get(self, "matrix"), "setUvTransform"), u_get(offset, "x"),
+             u_get(offset, "y"), u_get(repeat, "x"), u_get(repeat, "y"),
+             u_get(self, "rotation"), u_get(center, "x"), u_get(center, "y"));
 }
 
 static zx_value layer_contains(zx_value self, zx_value args) {

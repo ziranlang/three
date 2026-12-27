@@ -1017,6 +1017,23 @@ export interface Matrix2 {
 export const Matrix2 = numerics.Matrix2 as { new (...values: number[]): Matrix2 };
 
 export interface Matrix3 {
+  equals(other: Matrix3Elements): boolean;
+  extractBasis(x: Vector3, y: Vector3, z: Vector3): Matrix3;
+  setFromMatrix4(source: Matrix4Elements): Matrix3;
+  getNormalMatrix(source: Matrix4Elements): Matrix3;
+  transposeIntoArray(array: number[]): Matrix3;
+  setUvTransform(
+    tx: number,
+    ty: number,
+    sx: number,
+    sy: number,
+    angle: number,
+    cx: number,
+    cy: number
+  ): Matrix3;
+  scale(sx: number, sy: number): Matrix3;
+  rotate(angle: number): Matrix3;
+  translate(tx: number, ty: number): Matrix3;
   isMatrix3: boolean;
   elements: number[];
   identity(): Matrix3;
@@ -1083,6 +1100,23 @@ export const Vector4 = numerics.Vector4 as {
 };
 
 export interface Matrix4 {
+  equals(other: Matrix4Elements): boolean;
+  extractBasis(x: Vector3, y: Vector3, z: Vector3): Matrix4;
+  setFromMatrix3(source: Matrix3Elements): Matrix4;
+  copyPosition(source: Matrix4Elements): Matrix4;
+  setPosition(x: Vector3 | number, y?: number, z?: number): Matrix4;
+  makeBasis(x: Point3, y: Point3, z: Point3): Matrix4;
+  scale(v: Point3): Matrix4;
+  getMaxScaleOnAxis(): number;
+  makeShear(
+    xy: number,
+    xz: number,
+    yx: number,
+    yz: number,
+    zx: number,
+    zy: number
+  ): Matrix4;
+  extractRotation(source: Matrix4Elements): Matrix4;
   isMatrix4: boolean;
   elements: number[];
   identity(): Matrix4;
