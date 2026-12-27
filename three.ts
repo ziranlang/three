@@ -3520,7 +3520,16 @@ export interface Sprite extends Object3D {
 
 export const Sprite = nodes.Sprite as { new (material?: SpriteMaterial): Sprite };
 
-export interface InstancedMesh extends Object3D {
+interface InstanceBounds {
+  boundingBox: Box3 | null;
+  boundingSphere: Sphere | null;
+  computeBoundingBox(): void;
+  computeBoundingSphere(): void;
+}
+
+export interface InstancedMesh extends Object3D, InstanceBounds {
+  copy(source: InstancedMesh, recursive?: boolean): this;
+  clone(recursive?: boolean): this;
   readonly isInstancedMesh: boolean;
   instanceMatrix: InstancedBufferAttribute;
   instanceColor: InstancedBufferAttribute | null;
@@ -3555,7 +3564,9 @@ export interface BatchedMeshGeometryRange {
   count: number;
 }
 
-export interface BatchedMesh extends Object3D {
+export interface BatchedMesh extends Object3D, InstanceBounds {
+  getBoundingBoxAt(geometryId: number, target: Box3): Box3 | null;
+  getBoundingSphereAt(geometryId: number, target: Sphere): Sphere | null;
   readonly isBatchedMesh: boolean;
   deleteInstance(id: number): this;
   deleteGeometry(id: number): this;

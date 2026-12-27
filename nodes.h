@@ -114,6 +114,7 @@ static zx_value line_distance(zx_value obj, zx_value args) {
 
 static zx_value number_list(const double *values, int count);
 #include "drawable.h"
+#include "instance_bounds.h"
 
 static zx_value clone_node(zx_value obj, zx_value args) {
   int k = (int)u_num(obj, "_kind");
@@ -344,7 +345,7 @@ static zx_value batch_geometry(zx_value obj, zx_value args) {
   u_set(obj, "_indexed", zxv_boolean(indexed));
   zx_value id = zxv_number(vacant_slot(geos, u_length(u_get(obj, "_order"))));
   zxv_set(u_get(obj, "_ranges"), id, range);
-  zxv_set(geos, id, geo);
+  zxv_set(geos, id, batch_snapshot(obj, geo));
   u_push(u_get(obj, "_order"), id);
   return id;
 }
@@ -409,7 +410,7 @@ static zx_value batch_op(zx_value cap, zx_value args) {
       u_set(range, "indexCount", u_get(indices, "count"));
     }
     u_set(range, "count", u_get(indexed ? indices : pos, "count"));
-    zxv_set(u_get(obj, "_geometries"), index, value);
+    zxv_set(u_get(obj, "_geometries"), index, batch_snapshot(obj, value));
     u_set(obj, "_parts", zxv_array());
     return index;
   }
@@ -741,19 +742,8 @@ static zx_value skin_vertex(zx_value mesh, zx_value args) {
 
 static zx_value skin_bounds(zx_value cap, zx_value args) {
   (void)args;
-  zx_value mesh = u_at(cap, 0), api = u_get(mesh, "_api"), point = vec3(0, 0, 0);
-  int sphere = u_int(cap, 1);
-  const char *key = sphere ? "boundingSphere" : "boundingBox";
-  zx_value bounds = u_get(mesh, key);
-  if (!u_is_object(bounds)) {
-    bounds = zxv_call0(u_get(api, sphere ? "Sphere" : "Box3"));
-    u_set(mesh, key, bounds);
-  } else if (sphere) {
-    put3(u_get(bounds, "center"), xyz(0, 0, 0));
-    u_number(bounds, "radius", -1);
-  } else {
-    zxv_method0(bounds, "makeEmpty");
-  }
+  zx_value mesh = u_at(cap, 0), point = vec3(0, 0, 0);
+  zx_value bounds = reset_mesh_bounds(mesh, u_int(cap, 1));
   zx_value pos = node_attr(u_get(mesh, "geometry"), "position");
   for (int i = 0; i < (int)u_num(pos, "count"); i++) {
     zxv_method2(mesh, "getVertexPosition", zxv_number(i), point);
@@ -1416,7 +1406,16 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_number(obj, "count", 1);
     u_set(obj, "center", vec2(.5, .5));
   }
+  if (k == INSTANCES || k == BATCH) {
+    u_set(obj, "isMesh", zxv_boolean(1));
+    u_set(obj, "boundingBox", zxv_null());
+    u_set(obj, "boundingSphere", zxv_null());
+    u_set(obj, "computeBoundingBox", u_bind(instance_bounds, obj, 0, 0));
+    u_set(obj, "computeBoundingSphere", u_bind(instance_bounds, obj, 1, 0));
+  }
   if (k == INSTANCES) {
+    u_set(obj, "copy", zxv_bind(copy_instances, obj));
+    u_set(obj, "clone", zxv_bind(clone_node, obj));
     if (u_int(args, 2) < 0) {
       zxv_throw(zxv_string("Invalid instance count"));
     }
@@ -1429,6 +1428,8 @@ static zx_value node_construct(zx_value cap, zx_value args) {
                            "getColorAt",  "setMorphAt",  "getMorphAt"};
     set_node_ops(obj, names, u_count(names), instance_op);
   } else if (k == BATCH) {
+    u_set(obj, "getBoundingBoxAt", u_bind(batch_bounds_at, obj, 0, 0));
+    u_set(obj, "getBoundingSphereAt", u_bind(batch_bounds_at, obj, 1, 0));
     const char *lists[] = {"_matrices",    "_colors", "_visible", "_geometries",
                            "_geometryIds", "_parts",  "_ranges",  "_order"};
     for (size_t i = 0; i < u_count(lists); i++) {
