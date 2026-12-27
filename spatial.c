@@ -55,6 +55,8 @@ static void expand_bounds(zx_value box, zx_value p, int n) {
   }
 }
 
+#include "bounds.h"
+
 static zx_value box_op(zx_value c, zx_value args) {
   int op = u_int(c, 1), n = u_int(c, 2) == BOX2 ? 2 : 3;
   zx_value self = u_at(c, 0), arg = u_at(args, 0), lo = u_get(self, "min"),
@@ -492,6 +494,24 @@ static zx_value spatial_item(int kind, zx_value args) {
                            "intersectsBox", "translate",     "clone",
                            "containsPoint", "clampPoint",    "distanceToPoint"};
     bind_ops(obj, names, u_count(names), kind, box_op);
+    const char *shared[] = {"set",
+                            "copy",
+                            "equals",
+                            "containsBox",
+                            "setFromCenterAndSize",
+                            "expandByVector",
+                            "expandByScalar",
+                            "getParameter",
+                            "union",
+                            "intersect"};
+    bind_ops(obj, shared, u_count(shared), kind, bounds_op);
+    if (kind == BOX3) {
+      const char *volume[] = {"setFromArray",     "setFromBufferAttribute",
+                              "applyMatrix4",     "getBoundingSphere",
+                              "intersectsSphere", "intersectsPlane",
+                              "toJSON",           "fromJSON"};
+      bind_ops(obj, volume, u_count(volume), kind, volume_op);
+    }
   } else if (kind == SEGMENT) {
     u_set(obj, "start", given(args, 0, vec3(0, 0, 0)));
     u_set(obj, "end", given(args, 1, vec3(0, 0, 0)));
@@ -516,6 +536,11 @@ static zx_value spatial_item(int kind, zx_value args) {
                            "setFromPoints", "containsPoint",    "distanceToPoint",
                            "clampPoint",    "expandByPoint"};
     bind_ops(obj, names, u_count(names), kind, sphere_op);
+    const char *bounds[] = {
+        "set",    "copy",           "equals",        "clone",           "makeEmpty",
+        "union",  "getBoundingBox", "intersectsBox", "intersectsPlane", "applyMatrix4",
+        "toJSON", "fromJSON"};
+    bind_ops(obj, bounds, u_count(bounds), kind, ball_bounds);
   } else if (kind == RAY3) {
     u_set(obj, "origin", given(args, 0, vec3(0, 0, 0)));
     u_set(obj, "direction", given(args, 1, vec3(0, 0, -1)));

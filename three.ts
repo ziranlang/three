@@ -2268,6 +2268,16 @@ import { three_spatial } from "./spatial.c";
 const spatial: any = three_spatial();
 
 export interface Box2 {
+  set(min: Vector2, max: Vector2): Box2;
+  copy(box: Box2): Box2;
+  equals(box: Box2): boolean;
+  containsBox(box: Box2): boolean;
+  setFromCenterAndSize(center: Vector2, size: Vector2): Box2;
+  expandByVector(vector: Vector2): Box2;
+  expandByScalar(scalar: number): Box2;
+  getParameter(point: Vector2, target: Vector2): Vector2;
+  union(box: Box2): Box2;
+  intersect(box: Box2): Box2;
   min: Vector2;
   max: Vector2;
   makeEmpty(): Box2;
@@ -2286,7 +2296,51 @@ export interface Box2 {
 
 export const Box2 = spatial.Box2 as { new (min?: Vector2, max?: Vector2): Box2 };
 
+interface Point3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+interface SphereBounds {
+  center: Point3;
+  radius: number;
+}
+
+interface PlaneBounds {
+  normal: Point3;
+  constant: number;
+}
+
+interface SphereTarget extends SphereBounds {
+  makeEmpty(): SphereTarget;
+}
+
+interface BoxTarget {
+  makeEmpty(): BoxTarget;
+  set(min: Vector3, max: Vector3): BoxTarget;
+  expandByScalar(scalar: number): BoxTarget;
+}
+
 export interface Box3 {
+  setFromArray(values: ArrayLike<number>): Box3;
+  setFromBufferAttribute(attribute: AttributeReader & { count: number }): Box3;
+  applyMatrix4(matrix: Matrix4Elements): Box3;
+  getBoundingSphere<T extends SphereTarget>(target: T): T;
+  intersectsSphere(sphere: SphereBounds): boolean;
+  intersectsPlane(plane: PlaneBounds): boolean;
+  toJSON(): { min: number[]; max: number[] };
+  fromJSON(data: { min: number[]; max: number[] }): Box3;
+  set(min: Vector3, max: Vector3): Box3;
+  copy(box: Box3): Box3;
+  equals(box: Box3): boolean;
+  containsBox(box: Box3): boolean;
+  setFromCenterAndSize(center: Vector3, size: Vector3): Box3;
+  expandByVector(vector: Vector3): Box3;
+  expandByScalar(scalar: number): Box3;
+  getParameter(point: Vector3, target: Vector3): Vector3;
+  union(box: Box3): Box3;
+  intersect(box: Box3): Box3;
   min: Vector3;
   max: Vector3;
   makeEmpty(): Box3;
@@ -2339,6 +2393,18 @@ export const Plane = spatial.Plane as {
 };
 
 export interface Sphere {
+  set(center: Vector3, radius: number): Sphere;
+  copy(sphere: Sphere): Sphere;
+  equals(sphere: Sphere): boolean;
+  clone(): Sphere;
+  makeEmpty(): Sphere;
+  union(sphere: Sphere): Sphere;
+  getBoundingBox<T extends BoxTarget>(target: T): T;
+  intersectsBox(box: { intersectsSphere(sphere: SphereBounds): boolean }): boolean;
+  intersectsPlane(plane: { distanceToPoint(point: Vector3): number }): boolean;
+  applyMatrix4(matrix: Matrix4Elements): Sphere;
+  toJSON(): { center: number[]; radius: number };
+  fromJSON(data: { center: number[]; radius: number }): Sphere;
   center: Vector3;
   radius: number;
   isEmpty(): boolean;

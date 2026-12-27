@@ -9,7 +9,7 @@
 - All 18 shader programs expose their sources and editable uniform defaults. Mesh materials expose editable colors, maps and lighting settings. Copies preserve independent clipping planes and shader settings. Physical features update the program version when switched on or off.
 - Cameras honor parent transforms and off-axis bounds. LOD switches with zoom and hysteresis, area light power follows size, and XR spaces hide after disconnect events.
 - Scene objects support property lookup, local and world matrices, rotations and reparenting. Lights expose power and animation groups track cached objects by UUID.
-- Vectors support component edits, planar rotations, camera projection and buffer reads. Matrix3 inversion preserves r180 rounding and signed zeros.
+- Boxes and spheres support union, containment, transformed bounds and plane tests. Vectors support component edits, planar rotations, camera projection and buffer reads. Matrix3 inversion preserves r180 rounding and signed zeros.
 - Open 3D scenes with AVIF textures on older Android devices and report unreadable textures without aborting.
 - Use less graphics memory for 3D views by drawing into the compositor’s target and discarding spent depth data.
 - Android prepares built-in shaders in the background and uploads textures in small steps so the page stays responsive while a 3D figure loads.
