@@ -142,6 +142,69 @@ static double plane_distance(zx_value plane, XYZ point) {
   return dot3(field3(plane, "normal"), point) + u_num(plane, "constant");
 }
 
+/* Preserve the orientation used by Three for both planes and triangles. */
+static XYZ face_cross(XYZ a, XYZ b, XYZ c) {
+  return cross3(minus3(c, b), minus3(a, b));
+}
+
+enum {
+  PL_SET,
+  PL_COMPONENTS,
+  PL_POINTS,
+  PL_EQUAL,
+  PL_DISTANCE,
+  PL_LINE,
+  PL_BOX,
+  PL_SPHERE,
+  PL_MATRIX
+};
+
+static zx_value plane_query(zx_value capture, zx_value args) {
+  zx_value self = u_at(capture, 0), arg = u_at(args, 0), second = u_at(args, 1),
+           normal = u_get(self, "normal");
+  switch (u_int(capture, 1)) {
+  case PL_SET:
+    put3(normal, coord(arg));
+    u_set(self, "constant", second);
+    break;
+  case PL_COMPONENTS:
+    zxv_method3(normal, "set", arg, second, u_at(args, 2));
+    u_set(self, "constant", u_at(args, 3));
+    break;
+  case PL_POINTS: {
+    XYZ a = coord(arg), n = unit3(face_cross(a, coord(second), coord(u_at(args, 2))));
+    put3(normal, n);
+    u_number(self, "constant", -dot3(a, n));
+    break;
+  }
+  case PL_EQUAL:
+    return zxv_boolean(u_num(self, "constant") == u_num(arg, "constant") &&
+                       zxv_truth(zxv_method1(normal, "equals", u_get(arg, "normal"))));
+  case PL_DISTANCE:
+    return zxv_number(plane_distance(self, field3(arg, "center")) -
+                      u_num(arg, "radius"));
+  case PL_LINE: {
+    double a = plane_distance(self, field3(arg, "start")),
+           b = plane_distance(self, field3(arg, "end"));
+    return zxv_boolean((a < 0 && b > 0) || (a > 0 && b < 0));
+  }
+  case PL_BOX:
+  case PL_SPHERE:
+    return zxv_method1(arg, "intersectsPlane", self);
+  case PL_MATRIX: {
+    if (!zxv_truth(second)) {
+      second = zxv_method1(matrix(3, zxv_array()), "getNormalMatrix", arg);
+    }
+    zx_value point = zxv_method1(self, "coplanarPoint", vec3(0, 0, 0));
+    zxv_method1(point, "applyMatrix4", arg);
+    zxv_method1(normal, "applyNormalMatrix", second);
+    u_number(self, "constant", -dot3(coord(point), coord(normal)));
+    break;
+  }
+  }
+  return self;
+}
+
 static zx_value plane_op(zx_value c, zx_value args) {
   int op = u_int(c, 1);
   zx_value self = u_at(c, 0), arg = u_at(args, 0), normal = u_get(self, "normal");
@@ -243,6 +306,61 @@ static zx_value sphere_op(zx_value c, zx_value args) {
   return self;
 }
 
+enum {
+  RAY_CLONE,
+  RAY_COPY,
+  RAY_EQUAL,
+  RAY_RECAST,
+  RAY_MATRIX,
+  RAY_SQUARE,
+  RAY_BOX,
+  RAY_PLANE,
+  RAY_SPHERE
+};
+
+static zx_value ray_query(zx_value capture, zx_value args) {
+  zx_value self = u_at(capture, 0), arg = u_at(args, 0), origin = u_get(self, "origin"),
+           direction = u_get(self, "direction");
+  switch (u_int(capture, 1)) {
+  case RAY_CLONE:
+    return zxv_method1(spatial_item(RAY3, zxv_array()), "copy", self);
+  case RAY_COPY:
+    return zxv_method2(self, "set", u_get(arg, "origin"), u_get(arg, "direction"));
+  case RAY_EQUAL:
+    return zxv_boolean(
+        zxv_truth(zxv_method1(origin, "equals", u_get(arg, "origin"))) &&
+        zxv_truth(zxv_method1(direction, "equals", u_get(arg, "direction"))));
+  case RAY_RECAST:
+    zxv_method2(self, "at", arg, origin);
+    break;
+  case RAY_MATRIX:
+    zxv_method1(origin, "applyMatrix4", arg);
+    zxv_method1(direction, "transformDirection", arg);
+    break;
+  case RAY_SQUARE: {
+    XYZ p = coord(arg),
+        closest = coord(zxv_method2(self, "closestPointToPoint", arg, vec3(0, 0, 0))),
+        delta = minus3(p, closest);
+    return zxv_number(dot3(delta, delta));
+  }
+  case RAY_BOX:
+    return zxv_boolean(
+        !u_is_null(zxv_method2(self, "intersectBox", arg, vec3(0, 0, 0))));
+  case RAY_PLANE: {
+    double k = plane_distance(arg, coord(origin));
+    return zxv_boolean(k == 0 || k * dot3(field3(arg, "normal"), coord(direction)) < 0);
+  }
+  case RAY_SPHERE: {
+    double radius = u_num(arg, "radius");
+    return zxv_boolean(
+        radius >= 0 &&
+        u_value_number(zxv_method1(self, "distanceSqToPoint", u_get(arg, "center"))) <=
+            radius * radius);
+  }
+  }
+  return self;
+}
+
 static zx_value ray_op(zx_value c, zx_value args) {
   zx_value obj = u_at(c, 0), arg = u_at(args, 0), target = u_at(args, 1),
            origin = u_get(obj, "origin"), direction = u_get(obj, "direction");
@@ -321,30 +439,7 @@ static zx_value ray_op(zx_value c, zx_value args) {
   return put3(target, plus3(a, scale3(v, t)));
 }
 
-static zx_value triangle_op(zx_value c, zx_value args) {
-  zx_value self = u_at(c, 0), arg = u_at(args, 0);
-  int op = u_int(c, 1);
-  XYZ a = field3(self, "a"), b = field3(self, "b"), d = field3(self, "c"),
-      e = minus3(b, a), f = minus3(d, a), n = cross3(e, f);
-  if (op == 0) {
-    return zxv_number(len3(n) * .5);
-  }
-  if (op == 1) {
-    return put3(arg, unit3(n));
-  }
-  if (op == 2) {
-    return put3(arg, scale3(plus3(a, plus3(b, d)), 1. / 3));
-  }
-  XYZ q = minus3(coord(arg), a);
-  double ee = dot3(e, e), ef = dot3(e, f), ff = dot3(f, f), eq = dot3(e, q),
-         fq = dot3(f, q), det = ee * ff - ef * ef;
-  if (!det) {
-    return op == 3 ? zxv_boolean(0) : zxv_null();
-  }
-  double v = (ff * eq - ef * fq) / det, w = (ee * fq - ef * eq) / det;
-  return op == 3 ? zxv_boolean(v >= 0 && w >= 0 && v + w <= 1)
-                 : put3(u_at(args, 1), xyz(1 - v - w, v, w));
-}
+#include "triangle.h"
 
 /* Extract inward-facing half spaces from column-major clip matrices. */
 static void projection_planes(zx_value planes, zx_value m, int system, int reverse) {
@@ -529,6 +624,11 @@ static zx_value spatial_item(int kind, zx_value args) {
         "projectPoint", "intersectLine", "clone",
         "copy"};
     bind_ops(obj, names, u_count(names), kind, plane_op);
+    const char *queries[] = {
+        "set",           "setComponents",    "setFromCoplanarPoints",
+        "equals",        "distanceToSphere", "intersectsLine",
+        "intersectsBox", "intersectsSphere", "applyMatrix4"};
+    bind_ops(obj, queries, u_count(queries), kind, plane_query);
   } else if (kind == BALL) {
     u_set(obj, "center", given(args, 0, vec3(0, 0, 0)));
     u_set(obj, "radius", three_option(u_at(args, 1), -1));
@@ -554,13 +654,17 @@ static zx_value spatial_item(int kind, zx_value args) {
                            "intersectSphere",
                            "intersectBox"};
     bind_ops(obj, names, u_count(names), kind, ray_op);
+    const char *queries[] = {"clone",           "copy",
+                             "equals",          "recast",
+                             "applyMatrix4",    "distanceSqToPoint",
+                             "intersectsBox",   "intersectsPlane",
+                             "intersectsSphere"};
+    bind_ops(obj, queries, u_count(queries), kind, ray_query);
   } else if (kind == TRIANGLE3) {
     u_set(obj, "a", given(args, 0, vec3(0, 0, 0)));
     u_set(obj, "b", given(args, 1, vec3(0, 0, 0)));
     u_set(obj, "c", given(args, 2, vec3(0, 0, 0)));
-    const char *names[] = {"getArea", "getNormal", "getMidpoint", "containsPoint",
-                           "getBarycoord"};
-    bind_ops(obj, names, u_count(names), kind, triangle_op);
+    triangle_methods(obj, 0);
   } else if (kind == FRUSTUM || kind == FRUSTUMS) {
     zx_value planes = zxv_array();
     for (int i = 0; i < 6; i++) {
@@ -600,5 +704,6 @@ zx_value three_spatial(void) {
   for (int i = 0; i <= HARMONICS; i++) {
     u_set(api, spatial_name(i), zxv_bind(constructor, zxv_number(i)));
   }
+  triangle_methods(u_get(api, "Triangle"), 1);
   return api;
 }

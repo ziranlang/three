@@ -2467,6 +2467,15 @@ export interface Line3 {
 export const Line3 = spatial.Line3 as { new (start?: Vector3, end?: Vector3): Line3 };
 
 export interface Plane {
+  set(normal: Vector3, constant: number): Plane;
+  setComponents(x: number, y: number, z: number, w: number): Plane;
+  setFromCoplanarPoints(a: Vector3, b: Vector3, c: Vector3): Plane;
+  equals(plane: PlaneBounds): boolean;
+  distanceToSphere(sphere: SphereBounds): number;
+  intersectsLine(line: { start: Point3; end: Point3 }): boolean;
+  intersectsBox(box: { intersectsPlane(plane: PlaneBounds): boolean }): boolean;
+  intersectsSphere(sphere: { intersectsPlane(plane: Plane): boolean }): boolean;
+  applyMatrix4(matrix: Matrix4Elements, normalMatrix?: Matrix3Elements): Plane;
   copy(source: Plane): Plane;
   clone(): Plane;
   normal: Vector3;
@@ -2515,6 +2524,15 @@ export const Sphere = spatial.Sphere as {
 };
 
 export interface Ray {
+  clone(): Ray;
+  copy(ray: Ray): Ray;
+  equals(ray: Ray): boolean;
+  recast(t: number): Ray;
+  applyMatrix4(matrix: Matrix4Elements): Ray;
+  distanceSqToPoint(point: Vector3): number;
+  intersectsBox(box: { min: Point3; max: Point3 }): boolean;
+  intersectsPlane(plane: PlaneBounds): boolean;
+  intersectsSphere(sphere: SphereBounds): boolean;
   origin: Vector3;
   direction: Vector3;
   set(origin: Vector3, direction: Vector3): Ray;
@@ -2530,7 +2548,37 @@ export interface Ray {
 
 export const Ray = spatial.Ray as { new (origin?: Vector3, direction?: Vector3): Ray };
 
+interface TriangleValues {
+  a: Point3;
+  b: Point3;
+  c: Point3;
+}
+
+interface PlaneTarget {
+  setFromCoplanarPoints(a: Vector3, b: Vector3, c: Vector3): PlaneTarget;
+}
+
 export interface Triangle {
+  clone(): Triangle;
+  copy(other: TriangleValues): Triangle;
+  equals(other: TriangleValues): boolean;
+  set(a: Vector3, b: Vector3, c: Vector3): Triangle;
+  setFromPointsAndIndices(points: Vector3[], i: number, j: number, k: number): Triangle;
+  setFromAttributeAndIndices(
+    attribute: AttributeReader,
+    i: number,
+    j: number,
+    k: number
+  ): Triangle;
+  getPlane<T extends PlaneTarget>(target: T): T;
+  isFrontFacing(direction: Vector3): boolean;
+  getInterpolation<T extends Vector2 | Vector3 | Vector4>(
+    point: Vector3,
+    v1: T,
+    v2: T,
+    v3: T,
+    target: T
+  ): T | null;
   a: Vector3;
   b: Vector3;
   c: Vector3;
@@ -2542,6 +2590,34 @@ export interface Triangle {
 }
 
 export const Triangle = spatial.Triangle as {
+  getNormal(a: Vector3, b: Vector3, c: Vector3, target: Vector3): Vector3;
+  isFrontFacing(a: Vector3, b: Vector3, c: Vector3, direction: Vector3): boolean;
+  containsPoint(point: Vector3, a: Vector3, b: Vector3, c: Vector3): boolean;
+  getBarycoord(
+    point: Vector3,
+    a: Vector3,
+    b: Vector3,
+    c: Vector3,
+    target: Vector3
+  ): Vector3 | null;
+  getInterpolation<T extends Vector2 | Vector3 | Vector4>(
+    point: Vector3,
+    a: Vector3,
+    b: Vector3,
+    c: Vector3,
+    v1: T,
+    v2: T,
+    v3: T,
+    target: T
+  ): T | null;
+  getInterpolatedAttribute<T extends Vector2 | Vector3 | Vector4>(
+    attribute: AttributeReader,
+    i: number,
+    j: number,
+    k: number,
+    barycoord: Vector3,
+    target: T
+  ): T;
   new (a?: Vector3, b?: Vector3, c?: Vector3): Triangle;
 };
 
