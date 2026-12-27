@@ -2697,6 +2697,11 @@ export const WireframeGeometry = solids.WireframeGeometry as {
 import { three_nodes } from "./objects.c";
 
 const nodes: any = three_nodes({
+  Box3,
+  Sphere,
+  DataTexture,
+  RGBAFormat,
+  FloatType,
   BufferGeometry,
   Float32BufferAttribute,
   Color,
@@ -2790,8 +2795,17 @@ export interface SkinnedMesh extends Object3D {
   bindMode: string;
   bindMatrix: Matrix4;
   bindMatrixInverse: Matrix4;
+  matrixWorld: Matrix4;
+  boundingBox: Box3 | null;
+  boundingSphere: Sphere | null;
+  updateMatrixWorld(force?: boolean): void;
+  applyBoneTransform(index: number, target: Vector3): Vector3;
+  getVertexPosition(index: number, target: Vector3): Vector3;
+  computeBoundingBox(): void;
+  computeBoundingSphere(): void;
   bind(skeleton: Skeleton, bindMatrix?: Matrix4): void;
   normalizeSkinWeights(): void;
+  pose(): void;
 }
 
 export const SkinnedMesh = nodes.SkinnedMesh as {
@@ -2799,6 +2813,18 @@ export const SkinnedMesh = nodes.SkinnedMesh as {
 };
 
 export interface Skeleton {
+  uuid: string;
+  boneTexture: Texture | null;
+  init(): void;
+  computeBoneTexture(): Skeleton;
+  pose(): void;
+  dispose(): void;
+  toJSON(): {
+    metadata: { version: number; type: string; generator: string };
+    bones: string[];
+    boneInverses: number[][];
+    uuid: string;
+  };
   bones: Bone[];
   boneInverses: Matrix4[];
   boneMatrices: number[];

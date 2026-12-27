@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Skinned meshes expose posed vertices and bounds. Skeletons restore the bind pose and update and release bone textures.
 - Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
 - Material copies preserve independent clipping planes and shader settings. Physical features update the program version when switched on or off.
 - Cameras honor parent transforms and off-axis bounds. LOD switches with zoom and hysteresis, area light power follows size, and XR spaces hide after disconnect events.
@@ -18,8 +19,7 @@
 - Show WebP, AVIF and JPEG textures in the browser, and keep the last frame until they are decoded.
 - Pin `ui b7a9c34d`, `math 4039659b`.
 
-- Cache embedded glTF image handles in a runtime-owned array indexed by
-  validated resource IDs, without runtime Lua table helpers.
+- Cache embedded glTF image handles in a runtime-owned array indexed by validated resource IDs, without runtime Lua table helpers.
 - Draw Android 3D views in the GPU presenter's GLES 3 context from shared,
   refcounted frame snapshots, with no offscreen context or pixel readback.
 

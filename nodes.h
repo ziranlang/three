@@ -244,12 +244,80 @@ static zx_value update_bones(zx_value root, zx_value args) {
   return zxv_undefined();
 }
 
+static zx_value skeleton_init(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value inv = u_get(obj, "boneInverses"), storage = zxv_array();
+  size_t count = u_length(u_get(obj, "bones"));
+  for (size_t i = 0; i < count * 16; i++) {
+    u_push(storage, zxv_number(0));
+  }
+  u_set(obj, "boneMatrices", storage);
+  if (!u_length(inv)) {
+    zxv_method0(obj, "calculateInverses");
+  } else if (u_length(inv) != count) {
+    inv = zxv_array();
+    for (size_t i = 0; i < count; i++) {
+      u_push(inv, matrix(4, zxv_array()));
+    }
+    u_set(obj, "boneInverses", inv);
+  }
+  return zxv_undefined();
+}
+
+static zx_value skeleton_json(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value metadata =
+      zxv_record("version", zxv_number(4.7), "type", zxv_string("Skeleton"),
+                 "generator", zxv_string("Skeleton.toJSON"));
+  zx_value names = zxv_array(), matrices = zxv_array(), bones = u_get(obj, "bones");
+  for (size_t i = 0; i < u_length(bones); i++) {
+    u_push(names, u_get(u_at(bones, i), "uuid"));
+    u_push(matrices, zxv_method0(u_at(u_get(obj, "boneInverses"), i), "toArray"));
+  }
+  return zxv_record("metadata", metadata, "bones", names, "boneInverses", matrices,
+                    "uuid", u_get(obj, "uuid"));
+}
+
+static zx_value skeleton_texture(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value api = u_get(obj, "_api"),
+           data = zxv_method0(u_get(obj, "boneMatrices"), "slice");
+  /* Four RGBA texels per bone, square rows aligned to a whole matrix. */
+  size_t side = 4;
+  while (side * side < 4 * u_length(u_get(obj, "bones"))) {
+    side += 4;
+  }
+  while (u_length(data) < 4 * side * side) {
+    u_push(data, zxv_number(0));
+  }
+  zx_value tex =
+      zxv_invoke(u_get(api, "DataTexture"), data, zxv_number(side), zxv_number(side),
+                 u_get(api, "RGBAFormat"), u_get(api, "FloatType"));
+  u_set(tex, "needsUpdate", zxv_boolean(1));
+  u_set(obj, "boneMatrices", data);
+  u_set(obj, "boneTexture", tex);
+  return obj;
+}
+
+static zx_value skeleton_dispose(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value tex = u_get(obj, "boneTexture");
+  if (u_is_object(tex)) {
+    zxv_method0(tex, "dispose");
+    u_set(obj, "boneTexture", zxv_null());
+  }
+  return zxv_undefined();
+}
+
 static zx_value skeleton_op(zx_value cap, zx_value args) {
   zx_value obj = u_at(cap, 0), bones = u_get(obj, "bones"),
            inv = u_get(obj, "boneInverses"), storage = u_get(obj, "boneMatrices");
   int op = u_int(cap, 1);
   if (op == 3) {
     return new_node(u_get(obj, "_api"), SKELETON, zxv_list(bones, inv));
+  }
+  if (op == 1) {
+    zxv_method2(inv, "splice", zxv_number(0), zxv_number(u_length(inv)));
   }
   for (size_t i = 0; i < u_length(bones); i++) {
     zx_value bone = u_at(bones, i);
@@ -259,8 +327,13 @@ static zx_value skeleton_op(zx_value cap, zx_value args) {
       }
       continue;
     }
-    bone_world(bone);
-    zx_value world = u_get(bone, "matrixWorld");
+    zx_value world;
+    if (u_is_object(bone)) {
+      bone_world(bone);
+      world = u_get(bone, "matrixWorld");
+    } else {
+      world = matrix(4, zxv_array());
+    }
     if (op == 1) {
       zx_value m = matrix(4, zxv_array());
       inverse4(m, world);
@@ -275,6 +348,9 @@ static zx_value skeleton_op(zx_value cap, zx_value args) {
       }
     }
   }
+  if (op == 2 && u_is_object(u_get(obj, "boneTexture"))) {
+    u_set(u_get(obj, "boneTexture"), "needsUpdate", zxv_boolean(1));
+  }
   return zxv_undefined();
 }
 
@@ -285,6 +361,7 @@ static zx_value bind_skin(zx_value mesh, zx_value args) {
     double world[16];
     world_matrix(mesh, world);
     fill4(bind, world);
+    fill4(u_get(mesh, "matrixWorld"), world);
     zxv_call0(u_get(skeleton, "calculateInverses"));
   } else {
     zxv_call1(u_get(bind, "copy"), supplied);
@@ -300,10 +377,168 @@ static void read_matrix4(zx_value values, size_t offset, double *out) {
   }
 }
 
+/* Restore every world matrix before deriving local transforms. A skeleton's
+ * bone list need not place a parent before its children. */
+static zx_value skeleton_pose(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value bones = u_get(obj, "bones"), inv = u_get(obj, "boneInverses");
+  for (size_t i = 0; i < u_length(bones); i++) {
+    zx_value bone = u_at(bones, i);
+    if (u_is_object(bone)) {
+      if (!u_is_object(u_get(bone, "matrixWorld"))) {
+        bone_world(bone);
+      }
+      inverse4(u_get(bone, "matrixWorld"), u_at(inv, i));
+      zxv_method1(u_get(bone, "matrixWorldInverse"), "copy", u_at(inv, i));
+    }
+  }
+  for (size_t i = 0; i < u_length(bones); i++) {
+    zx_value bone = u_at(bones, i);
+    if (!u_is_object(bone)) {
+      continue;
+    }
+    double m[16];
+    read_matrix4(u_get(u_get(bone, "matrixWorld"), "elements"), 0, m);
+    zx_value parent = u_get(bone, "parent");
+    if (u_is_object(parent) && zxv_truth(u_get(parent, "isBone"))) {
+      double parent_inverse[16];
+      if (!u_is_object(u_get(parent, "matrixWorldInverse"))) {
+        bone_world(parent);
+      }
+      read_matrix4(u_get(u_get(parent, "matrixWorldInverse"), "elements"), 0,
+                   parent_inverse);
+      world_multiply(m, parent_inverse, m);
+    }
+    XYZ x, y, z;
+    world_axes(m, &x, &y, &z);
+    XYZ scale = xyz(len3(world_column(m, 0)), len3(world_column(m, 1)),
+                    len3(world_column(m, 2)));
+    if (world_determinant3(m) < 0) {
+      scale.x = -scale.x;
+    }
+    /* Invert the XYZ Euler basis, fixing roll at the singularity. */
+    XYZ rotation = xyz(0, asin(limit3(z.x, -1, 1)), 0);
+    if (fabs(z.x) < .9999999) {
+      rotation.x = atan2(-z.y, z.z);
+      rotation.z = atan2(-y.x, x.x);
+    } else {
+      rotation.x = atan2(y.z, y.y);
+    }
+    put3(u_get(bone, "position"), world_column(m, 3));
+    put3(u_get(bone, "scale"), scale);
+    put3(u_get(bone, "rotation"), rotation);
+    u_set(u_get(bone, "props"), "lookAt", zxv_undefined());
+  }
+  return zxv_undefined();
+}
+
+static zx_value skin_pose(zx_value mesh, zx_value args) {
+  (void)args;
+  return zxv_method0(u_get(mesh, "skeleton"), "pose");
+}
+
+static zx_value skin_world(zx_value mesh, zx_value args) {
+  double world[16];
+  world_matrix(mesh, world);
+  fill4(u_get(mesh, "matrixWorld"), world);
+  if (u_is(u_get(mesh, "bindMode"), "attached")) {
+    inverse4(u_get(mesh, "bindMatrixInverse"), u_get(mesh, "matrixWorld"));
+  } else if (u_is(u_get(mesh, "bindMode"), "detached")) {
+    inverse4(u_get(mesh, "bindMatrixInverse"), u_get(mesh, "bindMatrix"));
+  } else {
+    zxv_throw(zxv_string("Unknown SkinnedMesh bindMode"));
+  }
+  zx_value children = u_get(mesh, "children");
+  for (size_t i = 0; i < u_length(children); ++i) {
+    zx_value child = u_at(children, i);
+    if (zxv_truth(u_get(child, "isBone"))) {
+      update_bones(child, args);
+    }
+  }
+  return zxv_undefined();
+}
+
+/* Sample joint matrices before Float32 palette packing so CPU vertex queries
+ * retain the precision of the scene matrices, including under nonuniform scale. */
+static zx_value bone_transform(zx_value mesh, zx_value args) {
+  zx_value index = u_at(args, 0), target = u_at(args, 1), geo = u_get(mesh, "geometry");
+  zx_value skeleton = u_get(mesh, "skeleton"), weights = node_attr(geo, "skinWeight"),
+           joints = node_attr(geo, "skinIndex");
+  const char *get[] = {"getX", "getY", "getZ", "getW"};
+  double m[16], inv[16];
+  read_matrix4(u_get(u_get(mesh, "bindMatrix"), "elements"), 0, m);
+  XYZ point = world_point(m, coord(target)), sum = xyz(0, 0, 0);
+  for (int i = 0; i < 4; ++i) {
+    double w = u_value_number(zxv_call1(u_get(weights, get[i]), index));
+    if (w != 0) {
+      int joint = (int)u_value_number(zxv_call1(u_get(joints, get[i]), index));
+      zx_value bone = u_at(u_get(skeleton, "bones"), joint);
+      if (!u_is_object(bone)) {
+        zxv_throw(zxv_string("Invalid skin joint index"));
+      }
+      if (!u_is_object(u_get(bone, "matrixWorld"))) {
+        bone_world(bone);
+      }
+      read_matrix4(u_get(u_get(bone, "matrixWorld"), "elements"), 0, m);
+      read_matrix4(u_get(u_at(u_get(skeleton, "boneInverses"), joint), "elements"), 0,
+                   inv);
+      world_multiply(m, m, inv);
+      sum = plus3(sum, scale3(world_point(m, point), w));
+    }
+  }
+  read_matrix4(u_get(u_get(mesh, "bindMatrixInverse"), "elements"), 0, inv);
+  return put3(target, world_point(inv, sum));
+}
+
+static zx_value skin_vertex(zx_value mesh, zx_value args) {
+  zx_value geo = u_get(mesh, "geometry"), target = u_at(args, 1);
+  int index = u_int(args, 0);
+  XYZ base = read_point(node_attr(geo, "position"), index), delta = xyz(0, 0, 0);
+  zx_value attrs = u_get(geo, "morphAttributes"),
+           influences = u_get(mesh, "morphTargetInfluences");
+  if (u_is_object(attrs) && zxv_is_array(influences)) {
+    zx_value morphs = u_get(attrs, "position");
+    for (size_t i = 0; i < u_length(morphs); i++) {
+      double weight = u_at_number(influences, i);
+      if (weight) {
+        XYZ p = read_point(u_at(morphs, i), index);
+        if (!zxv_truth(u_get(geo, "morphTargetsRelative"))) {
+          p = minus3(p, base);
+        }
+        delta = plus3(delta, scale3(p, weight));
+      }
+    }
+  }
+  put3(target, plus3(base, delta));
+  return bone_transform(mesh, args);
+}
+
+static zx_value skin_bounds(zx_value cap, zx_value args) {
+  (void)args;
+  zx_value mesh = u_at(cap, 0), api = u_get(mesh, "_api"), point = vec3(0, 0, 0);
+  int sphere = u_int(cap, 1);
+  const char *key = sphere ? "boundingSphere" : "boundingBox";
+  zx_value bounds = u_get(mesh, key);
+  if (!u_is_object(bounds)) {
+    bounds = zxv_call0(u_get(api, sphere ? "Sphere" : "Box3"));
+    u_set(mesh, key, bounds);
+  } else if (sphere) {
+    put3(u_get(bounds, "center"), xyz(0, 0, 0));
+    u_number(bounds, "radius", -1);
+  } else {
+    zxv_method0(bounds, "makeEmpty");
+  }
+  zx_value pos = node_attr(u_get(mesh, "geometry"), "position");
+  for (int i = 0; i < (int)u_num(pos, "count"); i++) {
+    zxv_method2(mesh, "getVertexPosition", zxv_number(i), point);
+    zxv_method1(bounds, "expandByPoint", point);
+  }
+  return zxv_undefined();
+}
+
 /* Convert world-space joint offsets to mesh-local matrices once per pose.
  * An attached skeleton follows the mesh, a detached one keeps its bind frame. */
 static zx_value skin_palette(zx_value mesh, zx_value args) {
-  (void)args;
   zx_value skeleton = u_get(mesh, "skeleton"), bind = u_get(mesh, "bindMatrix"),
            inverse = u_get(mesh, "bindMatrixInverse"), out = zxv_array();
   if (!u_is_object(skeleton)) {
@@ -314,20 +549,11 @@ static zx_value skin_palette(zx_value mesh, zx_value args) {
   }
   double from_bind[16], to_bind[16];
   read_matrix4(u_get(bind, "elements"), 0, to_bind);
-  if (u_is(u_get(mesh, "bindMode"), "attached")) {
-    double world[16];
-    world_matrix(mesh, world);
-    fill4(inverse, world);
-    zxv_call0(u_get(inverse, "invert"));
-  } else if (u_is(u_get(mesh, "bindMode"), "detached")) {
-    inverse4(inverse, bind);
-  } else {
-    zxv_throw(zxv_string("Unknown SkinnedMesh bindMode"));
-  }
+  skin_world(mesh, args);
   read_matrix4(u_get(inverse, "elements"), 0, from_bind);
   zxv_call0(u_get(skeleton, "update"));
   zx_value matrices = u_get(skeleton, "boneMatrices");
-  for (size_t i = 0; i < u_length(matrices); i += 16) {
+  for (size_t i = 0; i < u_length(u_get(skeleton, "bones")) * 16; i += 16) {
     double pose[16];
     read_matrix4(matrices, i, pose);
     world_multiply(pose, pose, to_bind);
@@ -900,19 +1126,18 @@ static zx_value node_construct(zx_value cap, zx_value args) {
   u_number(obj, "_kind", k);
   zxv_set(obj, zxv_concat(zxv_string("is"), zxv_string(node_name(k))), zxv_boolean(1));
   if (k == SKELETON) {
-    zx_value bones = zxv_is_array(a) ? zxv_method0(a, "slice") : zxv_array(),
-             inv = zxv_is_array(b) ? b : zxv_array(), storage = zxv_array();
-    u_set(obj, "bones", bones);
-    u_set(obj, "boneInverses", inv);
-    u_set(obj, "boneMatrices", storage);
-    for (size_t i = 0; i < u_length(bones) * 16; i++) {
-      u_push(storage, zxv_number(0));
-    }
+    u_set(obj, "uuid", three_uuid());
+    u_set(obj, "bones", zxv_is_array(a) ? zxv_method0(a, "slice") : zxv_array());
+    u_set(obj, "boneInverses", zxv_is_array(b) ? b : zxv_array());
+    u_set(obj, "boneTexture", zxv_null());
     const char *names[] = {"getBoneByName", "calculateInverses", "update", "clone"};
     set_node_ops(obj, names, 4, skeleton_op);
-    if (!u_length(inv)) {
-      zxv_call0(u_get(obj, "calculateInverses"));
-    }
+    u_set(obj, "init", zxv_bind(skeleton_init, obj));
+    u_set(obj, "pose", zxv_bind(skeleton_pose, obj));
+    u_set(obj, "computeBoneTexture", zxv_bind(skeleton_texture, obj));
+    u_set(obj, "dispose", zxv_bind(skeleton_dispose, obj));
+    u_set(obj, "toJSON", zxv_bind(skeleton_json, obj));
+    skeleton_init(obj, args);
     return obj;
   }
   int hasGeo = k <= DOTS || k == INSTANCES || k == SKIN;
@@ -947,7 +1172,16 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_set(obj, "bindMode", zxv_string("attached"));
     u_set(obj, "bindMatrix", matrix(4, zxv_array()));
     u_set(obj, "bindMatrixInverse", matrix(4, zxv_array()));
+    u_set(obj, "matrixWorld", matrix(4, zxv_array()));
+    u_set(obj, "updateMatrixWorld", zxv_bind(skin_world, obj));
+    u_set(obj, "boundingBox", zxv_null());
+    u_set(obj, "boundingSphere", zxv_null());
+    u_set(obj, "computeBoundingBox", u_bind(skin_bounds, obj, 0, 0));
+    u_set(obj, "computeBoundingSphere", u_bind(skin_bounds, obj, 1, 0));
+    u_set(obj, "applyBoneTransform", zxv_bind(bone_transform, obj));
+    u_set(obj, "getVertexPosition", zxv_bind(skin_vertex, obj));
     u_set(obj, "bind", zxv_bind(bind_skin, obj));
+    u_set(obj, "pose", zxv_bind(skin_pose, obj));
     u_set(obj, "normalizeSkinWeights", zxv_bind(normalize_weights, obj));
     u_attr(obj, "boneMatrices", zxv_bind(skin_palette, obj));
   } else if (k == BILLBOARD) {
