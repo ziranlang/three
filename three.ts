@@ -3061,6 +3061,7 @@ export const QuaternionLinearInterpolant =
   motion.QuaternionLinearInterpolant as Interpolator;
 
 export interface KeyframeTrack {
+  DefaultInterpolation: number;
   name: string;
   times: number[];
   values: any[];
@@ -3078,6 +3079,7 @@ export interface KeyframeTrack {
 }
 
 type TrackConstructor = {
+  toJSON(track: KeyframeTrack): Record<string, any>;
   new (
     name: string,
     times: number[],
@@ -3095,6 +3097,8 @@ export const BooleanKeyframeTrack = motion.BooleanKeyframeTrack as TrackConstruc
 export const StringKeyframeTrack = motion.StringKeyframeTrack as TrackConstructor;
 
 export interface AnimationClip {
+  userData: Record<string, any>;
+  toJSON(): Record<string, any>;
   uuid: string;
   name: string;
   duration: number;
@@ -3108,14 +3112,26 @@ export interface AnimationClip {
 }
 
 export const AnimationClip = motion.AnimationClip as {
+  parse(json: Record<string, any>): AnimationClip;
+  toJSON(clip: AnimationClip): Record<string, any>;
+  findByName(
+    source: AnimationClip[] | { animations: AnimationClip[] },
+    name: string
+  ): AnimationClip | null;
   new (
-    name: string,
+    name?: string,
     duration?: number,
     tracks?: KeyframeTrack[],
     blendMode?: number
   ): AnimationClip;
 };
 export const AnimationUtils = motion.AnimationUtils as {
+  flattenJSON(
+    keys: Record<string, any>[],
+    times: number[],
+    values: any[],
+    propertyName: string
+  ): void;
   getKeyframeOrder(times: number[]): number[];
   sortedArray(values: any[], stride: number, order: number[]): any[];
 };

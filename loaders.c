@@ -154,34 +154,7 @@ static zx_value manager(zx_value args) {
 }
 
 static zx_value clip_from_json(zx_value api, zx_value json) {
-  zx_value tracks = zxv_array(), items = u_get(json, "tracks"),
-           motion = u_get(api, "motion");
-  double fps = u_num(json, "fps");
-  for (size_t i = 0; i < u_length(items); i++) {
-    zx_value t = u_at(items, i), type = u_get(t, "type");
-    const char *names[] = {"number", "vector", "color", "quaternion", "bool", "string"};
-    const char *ctors[] = {"NumberKeyframeTrack",  "VectorKeyframeTrack",
-                           "ColorKeyframeTrack",   "QuaternionKeyframeTrack",
-                           "BooleanKeyframeTrack", "StringKeyframeTrack"};
-    int j = 0;
-    while (j < 6 && !u_is(type, names[j])) {
-      j++;
-    }
-    if (j == 6) {
-      zxv_throw(zxv_string("Unknown keyframe type"));
-    }
-    zx_value track =
-        zxv_invoke(u_get(motion, ctors[j]), u_get(t, "name"), u_get(t, "times"),
-                   u_get(t, "values"), u_get(t, "interpolation"));
-    if (fps) {
-      zxv_call1(u_get(track, "scale"), zxv_number(1 / fps));
-    }
-    u_push(tracks, track);
-  }
-  zx_value clip = zxv_invoke(u_get(motion, "AnimationClip"), u_get(json, "name"),
-                             u_get(json, "duration"), tracks, u_get(json, "blendMode"));
-  u_set(clip, "uuid", u_get(json, "uuid"));
-  return clip;
+  return zxv_method1(u_get(u_get(api, "motion"), "AnimationClip"), "parse", json);
 }
 
 static zx_value read_geometry(zx_value api, zx_value json) {

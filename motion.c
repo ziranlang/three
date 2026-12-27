@@ -302,6 +302,8 @@ static zx_value track_op(zx_value cap, zx_value args) {
   return self;
 }
 
+#include "clip_data.h"
+
 static zx_value clip_op(zx_value cap, zx_value args) {
   (void)args;
   zx_value self = u_at(cap, 0), tracks = u_get(self, "tracks"), clones = zxv_array();
@@ -332,8 +334,11 @@ static zx_value clip_op(zx_value cap, zx_value args) {
     return zxv_boolean(1);
   }
   if (op == 4) {
-    return motion_item(CLIP, zxv_list(u_get(self, "name"), u_get(self, "duration"),
-                                      clones, u_get(self, "blendMode")));
+    zx_value copy =
+        motion_item(CLIP, zxv_list(u_get(self, "name"), u_get(self, "duration"), clones,
+                                   u_get(self, "blendMode")));
+    u_set(copy, "userData", clip_metadata(zxv_json_stringify(u_get(self, "userData"))));
+    return copy;
   }
   return self;
 }
@@ -378,6 +383,7 @@ static zx_value motion_item(int kind, zx_value args) {
                    kind >= BOOL_KEY ? zxv_method0(d, "slice") : floats(d),
                    "ValueTypeName", zxv_string(types[kind - KEY]), "_interpolation",
                    three_option(opt, kind >= BOOL_KEY ? 2300 : 2301));
+    u_number(obj, "DefaultInterpolation", kind >= BOOL_KEY ? 2300 : 2301);
     const char *names[] = {"getValueSize",
                            "getInterpolation",
                            "setInterpolation",
@@ -392,10 +398,13 @@ static zx_value motion_item(int kind, zx_value args) {
     return obj;
   }
   if (kind == CLIP) {
-    zx_value obj = zxv_record("name", a, "duration", three_option(b, -1), "tracks",
-                              zxv_is_array(d) ? d : zxv_array(), "blendMode",
-                              three_option(opt, 2500));
+    zx_value obj =
+        zxv_record("name", u_is_undefined(a) ? zxv_string("") : a, "duration",
+                   three_option(b, -1), "tracks", zxv_is_array(d) ? d : zxv_array(),
+                   "blendMode", three_option(opt, 2500));
     u_set(obj, "uuid", three_uuid());
+    u_set(obj, "userData", zxv_object());
+    u_set(obj, "toJSON", zxv_bind(clip_data, obj));
     const char *names[] = {"resetDuration", "trim", "validate", "optimize", "clone"};
     motion_methods(obj, names, u_count(names), kind, clip_op);
     if (u_num(obj, "duration") < 0) {
@@ -413,10 +422,19 @@ static zx_value build_motion(zx_value kind, zx_value args) {
 zx_value three_motion(void) {
   zx_value api = zxv_object();
   for (int i = 0; i <= ACTION; i++) {
-    u_set(api, motion_name(i), zxv_bind(build_motion, zxv_number(i)));
+    zx_value ctor = zxv_bind(build_motion, zxv_number(i));
+    if (i == CLIP) {
+      u_set(ctor, "parse", zxv_bind(read_clip, zxv_undefined()));
+      u_set(ctor, "toJSON", zxv_bind(clip_data, zxv_undefined()));
+      u_set(ctor, "findByName", zxv_bind(clip_by_name, zxv_undefined()));
+    } else if (i >= KEY && i <= STRING_KEY) {
+      u_set(ctor, "toJSON", zxv_bind(track_data, zxv_undefined()));
+    }
+    u_set(api, motion_name(i), ctor);
   }
   u_set(api, "AnimationUtils",
-        zxv_record("getKeyframeOrder", zxv_bind(sort_keys, zxv_number(0)),
+        zxv_record("flattenJSON", zxv_bind(flatten_keys, zxv_undefined()),
+                   "getKeyframeOrder", zxv_bind(sort_keys, zxv_number(0)),
                    "sortedArray", zxv_bind(sort_keys, zxv_number(1))));
   return api;
 }
