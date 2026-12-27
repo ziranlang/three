@@ -624,7 +624,28 @@ export const GLBufferAttribute = function (...args: any[]) {
   ): GLBufferAttribute;
 };
 
-export interface BufferGeometry {
+export interface BufferGeometry extends EventDispatcher {
+  readonly id: number;
+  readonly isBufferGeometry: true;
+  uuid: string;
+  name: string;
+  userData: Record<string, any>;
+  indirect: BufferAttribute | null;
+  groups: { start: number; count: number; materialIndex: number }[];
+  drawRange: { start: number; count: number };
+  morphAttributes: Record<string, AttributeComponents[]>;
+  morphTargetsRelative: boolean;
+  boundingBox: Box3 | null;
+  boundingSphere: Sphere | null;
+  addGroup(start: number, count: number, materialIndex?: number): void;
+  clearGroups(): void;
+  setDrawRange(start: number, count: number): void;
+  setIndirect(attribute: BufferAttribute | null): this;
+  getIndirect(): BufferAttribute | null;
+  clone(): BufferGeometry;
+  copy(source: BufferGeometry): this;
+  toNonIndexed(): BufferGeometry;
+  dispose(): void;
   type: string;
   attributes: Record<string, AttributeComponents>;
   index: BufferAttribute | null;
@@ -640,6 +661,7 @@ export interface BufferGeometry {
 }
 
 export interface InstancedBufferGeometry extends BufferGeometry {
+  clone(): InstancedBufferGeometry;
   instanceCount: number;
 }
 
@@ -2809,14 +2831,13 @@ const solids: any = three_solids();
 solids.curves = curves;
 
 export interface SolidGeometry extends BufferGeometry {
-  name: string;
-  uuid: string;
-  userData: Record<string, any>;
+  clone(): SolidGeometry;
   parameters: Record<string, any>;
   copy(source: SolidGeometry): this;
 }
 
 export interface TubeGeometry extends SolidGeometry {
+  clone(): TubeGeometry;
   tangents: Vector3[];
   binormals: Vector3[];
   normals: Vector3[];

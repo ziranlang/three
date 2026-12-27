@@ -435,70 +435,17 @@ static zx_value solid_parameters(zx_value curves, int kind, zx_value args, int j
   return fields;
 }
 
-static zx_value copy_fields(zx_value src) {
-  zx_value keys = zxv_keys(src), out = zxv_object();
-  for (size_t i = 0; i < u_length(keys); ++i) {
-    zx_value key = u_at(keys, i);
-    zxv_set(out, key, zxv_get(src, key));
-  }
-  return out;
-}
-
-static zx_value solid_attribute(zx_value attr, zx_value buffers) {
-  zx_value size = u_get(attr, "itemSize"), norm = u_get(attr, "normalized");
-  zx_value format = u_get(attr, "_format");
-  if (zxv_truth(u_get(attr, "isInterleavedBufferAttribute"))) {
-    /* Retain sharing between views, but never with the original geometry. */
-    zx_value source = u_get(attr, "data"), clone = zxv_null();
-    for (size_t i = 0; i < u_length(buffers); i += 2) {
-      if (zxv_equal(source, u_at(buffers, i))) {
-        clone = u_at(buffers, i + 1);
-        break;
-      }
-    }
-    if (!u_is_object(clone)) {
-      zx_value array = zxv_method0(u_get(source, "array"), "slice");
-      clone = interleaved_buffer(
-          u_get(source, "isInstancedInterleavedBuffer"),
-          zxv_list(array, u_get(source, "stride"), u_get(source, "meshPerAttribute")));
-      u_set(clone, "usage", u_get(source, "usage"));
-      u_push(buffers, source);
-      u_push(buffers, clone);
-    }
-    return make_attribute(format, zxv_list(clone, size, u_get(attr, "offset"), norm));
-  }
-  zx_value data = u_get(attr, "array");
-  if (u_value_number(format) == RAW) {
-    data = zxv_method0(data, "slice");
-  }
-  zx_value copy =
-      zxv_truth(u_get(attr, "isInstancedBufferAttribute"))
-          ? instanced_attribute(
-                format, zxv_list(data, size, norm, u_get(attr, "meshPerAttribute")))
-          : make_attribute(format, zxv_list(data, size, norm));
-  u_set(copy, "name", u_get(attr, "name"));
-  u_set(copy, "usage", u_get(attr, "usage"));
-  return copy;
-}
-
 static zx_value solid_copy(zx_value geo, zx_value args) {
-  zx_value src = u_at(args, 0), attrs = u_get(src, "attributes"),
-           keys = zxv_keys(attrs);
-  zx_value next = zxv_object(), index = u_get(src, "index"), buffers = zxv_array();
-  for (size_t i = 0; i < u_length(keys); ++i) {
-    zx_value key = u_at(keys, i), attr = zxv_get(attrs, key);
-    if (u_is_object(attr)) {
-      zxv_set(next, key, solid_attribute(attr, buffers));
-    }
-  }
-  u_set(geo, "attributes", next);
-  u_set(geo, "index",
-        u_is_object(index) ? solid_attribute(index, buffers) : zxv_null());
+  zx_value src = u_at(args, 0);
+  copy_geometry(geo, src, 0);
   u_set(geo, "parameters", copy_fields(u_get(src, "parameters")));
-  u_set(geo, "name", u_get(src, "name"));
-  u_set(geo, "userData", u_get(src, "userData"));
-  refresh_children(geo);
   return geo;
+}
+
+static zx_value solid_clone(zx_value capture, zx_value args) {
+  (void)args;
+  zx_value fresh = zxv_call0(u_at(capture, 1));
+  return zxv_call1(u_get(fresh, "copy"), u_at(capture, 0));
 }
 
 static zx_value tube_json(zx_value geo, zx_value args) {
@@ -528,11 +475,10 @@ static zx_value build_solid(zx_value cap, zx_value input) {
   for (size_t i = 0; i < u_length(keys); ++i) {
     u_push(args, zxv_get(params, u_at(keys, i)));
   }
-  u_set(geo, "uuid", three_uuid());
-  u_set(geo, "name", zxv_string(""));
-  u_set(geo, "userData", zxv_object());
   u_set(geo, "parameters", params);
   u_set(geo, "copy", zxv_bind(solid_copy, geo));
+  zx_value ctor = u_get(u_at(cap, 0), solid_name(kind));
+  u_set(geo, "clone", zxv_bind(solid_clone, zxv_list(geo, ctor)));
   if (kind == TUBE) {
     u_set(geo, "toJSON", zxv_bind(tube_json, geo));
   }

@@ -1,6 +1,6 @@
 /* Portable numeric storage shared by all frontends. Attributes can point into
  * an interleaved buffer. Only the renderer-facing view is deinterleaved. */
-#include "../ui/components.h"
+#include "core.h"
 
 enum Format { RAW, I8, U8, CLAMPED, I16, U16, I32, U32, F16, F32 };
 
@@ -336,6 +336,129 @@ static void refresh_children(zx_value node) {
   u_set(node, "children", children);
 }
 
+static zx_value copy_fields(zx_value src) {
+  zx_value keys = zxv_keys(src), out = zxv_object();
+  for (size_t i = 0; i < u_length(keys); ++i) {
+    zx_value key = u_at(keys, i);
+    zxv_set(out, key, zxv_get(src, key));
+  }
+  return out;
+}
+
+static zx_value copy_attribute(zx_value attr, zx_value buffers) {
+  zx_value size = u_get(attr, "itemSize"), norm = u_get(attr, "normalized");
+  zx_value format = u_get(attr, "_format");
+  if (zxv_truth(u_get(attr, "isInterleavedBufferAttribute"))) {
+    /* Retain sharing between views, but never with the original geometry. */
+    zx_value source = u_get(attr, "data"), clone = zxv_null();
+    for (size_t i = 0; i < u_length(buffers); i += 2) {
+      if (zxv_equal(source, u_at(buffers, i))) {
+        clone = u_at(buffers, i + 1);
+        break;
+      }
+    }
+    if (!u_is_object(clone)) {
+      zx_value array = zxv_method0(u_get(source, "array"), "slice");
+      clone = interleaved_buffer(
+          u_get(source, "isInstancedInterleavedBuffer"),
+          zxv_list(array, u_get(source, "stride"), u_get(source, "meshPerAttribute")));
+      u_set(clone, "usage", u_get(source, "usage"));
+      u_push(buffers, source);
+      u_push(buffers, clone);
+    }
+    return make_attribute(format, zxv_list(clone, size, u_get(attr, "offset"), norm));
+  }
+  zx_value data = u_get(attr, "array");
+  if (u_value_number(format) == RAW) {
+    data = zxv_method0(data, "slice");
+  }
+  zx_value copy =
+      zxv_truth(u_get(attr, "isInstancedBufferAttribute"))
+          ? instanced_attribute(
+                format, zxv_list(data, size, norm, u_get(attr, "meshPerAttribute")))
+          : make_attribute(format, zxv_list(data, size, norm));
+  u_set(copy, "name", u_get(attr, "name"));
+  u_set(copy, "usage", u_get(attr, "usage"));
+  return copy;
+}
+
+/* Expand indexed storage using raw components. This preserves integer
+ * normalization and the offset/stride of interleaved views. */
+static zx_value expand_attribute(zx_value attr, zx_value indices) {
+  int size = (int)u_num(attr, "itemSize");
+  zx_value src = u_get(attr, "array"), data = zxv_array();
+  for (size_t i = 0; i < u_length(indices); i++) {
+    int start = element_index(attr, u_int(indices, i));
+    for (int j = 0; j < size; j++) {
+      u_push(data, u_at(src, start + j));
+    }
+  }
+  return make_attribute(u_get(attr, "_format"),
+                        zxv_list(data, zxv_number(size), u_get(attr, "normalized")));
+}
+
+static zx_value geometry_attributes(zx_value attrs, zx_value buffers, zx_value indices,
+                                    int morph) {
+  zx_value keys = zxv_keys(attrs), result = zxv_object();
+  for (size_t i = 0; i < u_length(keys); i++) {
+    zx_value key = u_at(keys, i), source = zxv_get(attrs, key);
+    if (u_is_undefined(source)) {
+      continue;
+    }
+    zx_value list = zxv_array();
+    size_t count = morph ? u_length(source) : 1;
+    for (size_t j = 0; j < count; j++) {
+      zx_value attr = morph ? u_at(source, j) : source;
+      zx_value out = u_is_null(indices) ? copy_attribute(attr, buffers)
+                                        : expand_attribute(attr, indices);
+      if (morph) {
+        u_push(list, out);
+      } else {
+        zxv_set(result, key, out);
+      }
+    }
+    if (morph) {
+      zxv_set(result, key, list);
+    }
+  }
+  return result;
+}
+
+static zx_value copy_geometry(zx_value geo, zx_value src, int expand) {
+  zx_value buffers = zxv_array(), index = u_get(src, "index");
+  zx_value indices = expand ? u_get(index, "array") : zxv_null();
+  u_set(geo, "attributes",
+        geometry_attributes(u_get(src, "attributes"), buffers, indices, 0));
+  u_set(geo, "morphAttributes",
+        geometry_attributes(u_get(src, "morphAttributes"), buffers, indices, 1));
+  u_set(geo, "morphTargetsRelative", u_get(src, "morphTargetsRelative"));
+  zx_value old = u_get(src, "groups"), groups = zxv_array();
+  for (size_t i = 0; i < u_length(old); i++) {
+    u_push(groups, copy_fields(u_at(old, i)));
+  }
+  u_set(geo, "groups", groups);
+  if (!expand) {
+    u_set(geo, "index",
+          u_is_object(index) ? copy_attribute(index, buffers) : zxv_null());
+    u_set(geo, "name", u_get(src, "name"));
+    u_set(geo, "userData", u_get(src, "userData"));
+    zx_value from = u_get(src, "drawRange"), range = u_get(geo, "drawRange");
+    u_set(range, "start", u_get(from, "start"));
+    u_set(range, "count", u_get(from, "count"));
+    if (zxv_truth(u_get(geo, "isInstancedBufferGeometry"))) {
+      u_set(geo, "instanceCount", u_get(src, "instanceCount"));
+    }
+    const char *bounds[] = {"boundingBox", "boundingSphere"};
+    for (int i = 0; i < 2; i++) {
+      zx_value value = u_get(src, bounds[i]);
+      u_set(geo, bounds[i],
+            u_is_object(value) ? zxv_method0(value, "clone") : zxv_null());
+    }
+  }
+  refresh_children(geo);
+  return geo;
+}
+
 enum GeometryMethod {
   ATTRIBUTE_SET,
   ATTRIBUTE_GET,
@@ -345,13 +468,59 @@ enum GeometryMethod {
   INDEX_GET,
   POINTS,
   TRANSLATE,
-  SCALE
+  SCALE,
+  INDIRECT_SET,
+  INDIRECT_GET,
+  ADD_GROUP,
+  CLEAR_GROUPS,
+  DRAW_RANGE,
+  GEOMETRY_COPY,
+  GEOMETRY_CLONE,
+  NON_INDEXED,
+  GEOMETRY_DISPOSE
 };
+
+zx_value three_buffer_geometry(zx_value instanced);
 
 static zx_value geometry_method(zx_value captures, zx_value args) {
   zx_value node = u_at(captures, 0), attrs = u_get(node, "attributes"),
            arg = u_at(args, 0);
   int op = u_int(captures, 1);
+  switch (op) {
+  case INDIRECT_SET:
+    u_set(node, "indirect", arg);
+    return node;
+  case INDIRECT_GET:
+    return u_get(node, "indirect");
+  case ADD_GROUP:
+    u_push(u_get(node, "groups"),
+           zxv_record("start", arg, "count", u_at(args, 1), "materialIndex",
+                      three_option(u_at(args, 2), 0)));
+    return zxv_undefined();
+  case CLEAR_GROUPS:
+    u_set(node, "groups", zxv_array());
+    return zxv_undefined();
+  case DRAW_RANGE: {
+    zx_value range = u_get(node, "drawRange");
+    u_set(range, "start", arg);
+    u_set(range, "count", u_at(args, 1));
+    return zxv_undefined();
+  }
+  case GEOMETRY_COPY:
+    return copy_geometry(node, arg, 0);
+  case GEOMETRY_CLONE: {
+    zx_value dest = three_buffer_geometry(u_get(node, "isInstancedBufferGeometry"));
+    return copy_geometry(dest, node, 0);
+  }
+  case NON_INDEXED:
+    if (u_is_null(u_get(node, "index"))) {
+      return node;
+    }
+    return copy_geometry(three_buffer_geometry(zxv_boolean(0)), node, 1);
+  case GEOMETRY_DISPOSE:
+    return zxv_call1(u_get(node, "dispatchEvent"),
+                     zxv_record("type", zxv_string("dispose")));
+  }
   if (op == ATTRIBUTE_GET) {
     return zxv_get(attrs, arg);
   }
@@ -403,11 +572,27 @@ static zx_value geometry_method(zx_value captures, zx_value args) {
   return node;
 }
 
+static int next_geometry_id;
+
 zx_value three_buffer_geometry(zx_value instanced) {
   zx_value node = u_element(zxv_string("bufferGeometry"), zxv_object(), zxv_array());
   u_set(node, "type",
         zxv_truth(instanced) ? zxv_string("InstancedBufferGeometry")
                              : zxv_string("BufferGeometry"));
+  attach_events(node);
+  zxv_define_property(node, zxv_string("id"),
+                      zxv_record("value", zxv_number(next_geometry_id++)));
+  u_set(node, "uuid", three_uuid());
+  u_set(node, "name", zxv_string(""));
+  u_set(node, "userData", zxv_object());
+  u_set(node, "indirect", zxv_null());
+  u_set(node, "morphAttributes", zxv_object());
+  u_set(node, "morphTargetsRelative", zxv_boolean(0));
+  u_set(node, "groups", zxv_array());
+  u_set(node, "drawRange",
+        zxv_record("start", zxv_number(0), "count", zxv_number(INFINITY)));
+  u_set(node, "boundingBox", zxv_null());
+  u_set(node, "boundingSphere", zxv_null());
   u_set(node, "attributes", zxv_object());
   u_set(node, "index", zxv_null());
   u_set(node, "isBufferGeometry", zxv_boolean(1));
@@ -415,10 +600,12 @@ zx_value three_buffer_geometry(zx_value instanced) {
     u_set(node, "isInstancedBufferGeometry", zxv_boolean(1));
     u_number(node, "instanceCount", INFINITY);
   }
-  const char *methods[] = {"setAttribute",    "getAttribute", "hasAttribute",
-                           "deleteAttribute", "setIndex",     "getIndex",
-                           "setFromPoints",   "translate",    "scale"};
-  for (int i = ATTRIBUTE_SET; i <= SCALE; i++) {
+  const char *methods[] = {
+      "setAttribute", "getAttribute",  "hasAttribute", "deleteAttribute", "setIndex",
+      "getIndex",     "setFromPoints", "translate",    "scale",           "setIndirect",
+      "getIndirect",  "addGroup",      "clearGroups",  "setDrawRange",    "copy",
+      "clone",        "toNonIndexed",  "dispose"};
+  for (int i = ATTRIBUTE_SET; i <= GEOMETRY_DISPOSE; i++) {
     u_set(node, methods[i], u_bind(geometry_method, node, i, 0));
   }
   return node;
