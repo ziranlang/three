@@ -94,50 +94,113 @@ static void blend_quaternion(zx_value out, int base, zx_value a, int ai, zx_valu
   }
 }
 
+/* Select the neighbors used by the existing Hermite sampler. An action
+ * may clamp a clip endpoint or wrap to the opposite end of a loop. */
+static void cubic_interval(zx_value self, int right, double a, double b) {
+  zx_value times = u_get(self, "parameterPositions"),
+           settings = zxv_method0(self, "getSettings_");
+  int n = (int)u_length(times), before = right - 2, after = right + 1;
+  double prev, next;
+  if (before >= 0) {
+    prev = u_at_number(times, before);
+  } else if (u_num(settings, "endingStart") == 2402) {
+    before = n - 2;
+    prev = a + u_at_number(times, before) - u_at_number(times, n - 1);
+  } else {
+    before = right;
+    prev = u_num(settings, "endingStart") == 2401 ? 2 * a - b : b;
+  }
+  if (after < n) {
+    next = u_at_number(times, after);
+  } else if (u_num(settings, "endingEnd") == 2402) {
+    after = 1;
+    next = b + u_at_number(times, 1) - u_at_number(times, 0);
+  } else if (u_num(settings, "endingEnd") == 2401) {
+    after = right;
+    next = 2 * b - a;
+  } else {
+    after = right - 1;
+    next = a;
+  }
+  u_number(self, "_before", before);
+  u_number(self, "_after", after);
+  u_number(self, "_weightPrev", .5 * (b - a) / (a - prev));
+  u_number(self, "_weightNext", .5 * (b - a) / (next - b));
+}
+
+enum { EVALUATE, SETTINGS, COPY_SAMPLE, INTERVAL_CHANGED, INTERPOLATE };
+
 static zx_value sample(zx_value c, zx_value args) {
   zx_value self = u_at(c, 0), times = u_get(self, "parameterPositions"),
            values = u_get(self, "sampleValues"), out = u_get(self, "resultBuffer");
-  int n = (int)u_length(times), size = (int)u_num(self, "valueSize"),
-      kind = u_int(c, 2);
-  double time = u_at_number(args, 0);
-  int left = 0, right = n;
-  while (left < right) {
-    int mid = (left + right) / 2;
-    if (time < u_at_number(times, mid)) {
-      right = mid;
-    } else {
-      left = mid + 1;
-    }
+  int kind = u_int(c, 2), op = u_int(c, 1), size = (int)u_num(self, "valueSize");
+  if (op == SETTINGS) {
+    zx_value settings = u_get(self, "settings");
+    return zxv_truth(settings) ? settings : u_get(self, "DefaultSettings_");
   }
-  int k = left == 0 ? 0 : left - 1;
-  if (left == 0 || left == n || kind == STEP) {
+  if (op == COPY_SAMPLE) {
+    int offset = u_int(args, 0) * size;
     for (int i = 0; i < size; i++) {
-      write_index(out, i, u_at(values, k * size + i));
+      write_index(out, i, u_at(values, offset + i));
     }
     return out;
   }
-  if (kind == INTERP) {
-    zxv_throw(zxv_string("An interpolant subclass is required between samples"));
+  if (op == INTERVAL_CHANGED) {
+    if (kind == CUBIC) {
+      cubic_interval(self, u_int(args, 0), u_at_number(args, 1), u_at_number(args, 2));
+    }
+    return zxv_undefined();
   }
-  double a = u_at_number(times, k), b = u_at_number(times, left),
-         t = (time - a) / (b - a);
+  if (op == EVALUATE) {
+    double time = u_at_number(args, 0);
+    int n = (int)u_length(times);
+    int left = 0, right = n;
+    while (left < right) {
+      int mid = (left + right) / 2;
+      if (time < u_at_number(times, mid)) {
+        right = mid;
+      } else {
+        left = mid + 1;
+      }
+    }
+    int changed = left != (int)u_num(self, "_cachedIndex");
+    u_number(self, "_cachedIndex", left);
+    if (left == 0 || left == n) {
+      return zxv_method1(self, "copySampleValue_", zxv_number(left ? left - 1 : 0));
+    }
+    zx_value index = zxv_number(left), lo = u_at(times, left - 1),
+             hi = u_at(times, left);
+    if (changed) {
+      zxv_method3(self, "intervalChanged_", index, lo, hi);
+    }
+    return zxv_invoke(u_get(self, "interpolate_"), index, lo, u_at(args, 0), hi);
+  }
+  if (kind == INTERP) {
+    zxv_throw(zxv_string("call to abstract method"));
+    return zxv_undefined();
+  }
+  int left = u_int(args, 0), k = left - 1;
+  if (kind == STEP) {
+    return zxv_method1(self, "copySampleValue_", zxv_number(k));
+  }
+  double a = u_at_number(args, 1), b = u_at_number(args, 3),
+         t = (u_at_number(args, 2) - a) / (b - a);
   if (kind == SLERP) {
     for (int i = 0; i < size; i += 4) {
       blend_quaternion(out, i, values, k * size + i, values, left * size + i, t);
     }
     return out;
   }
-  int before = k ? k - 1 : left, after = left + 1 < n ? left + 1 : k;
+
   for (int i = 0; i < size; i++) {
     double x = u_at_number(values, k * size + i),
            y = u_at_number(values, left * size + i), v = x * (1 - t) + y * t;
     if (kind == CUBIC) {
-      /* Cubic Hermite interpolation, with one-sided slopes at both ends. */
+      int before = (int)u_num(self, "_before"), after = (int)u_num(self, "_after");
       double prev = u_at_number(values, before * size + i),
              next = u_at_number(values, after * size + i);
-      double m0 =
-                 .5 * (y - x + (x - prev) * (b - a) / (a - u_at_number(times, before))),
-             m1 = .5 * (y - x + (next - y) * (b - a) / (u_at_number(times, after) - b));
+      double m0 = .5 * (y - x) + u_num(self, "_weightPrev") * (x - prev);
+      double m1 = .5 * (y - x) + u_num(self, "_weightNext") * (next - y);
       v = x + (y - x) * t * t * (3 - 2 * t) + t * (1 - t) * ((1 - t) * m0 - t * m1);
     }
     write_index(out, i, zxv_number(v));
@@ -152,7 +215,15 @@ static zx_value interpolant(int kind, zx_value times, zx_value values, zx_value 
   }
   zx_value obj = zxv_record("parameterPositions", times, "sampleValues", values,
                             "valueSize", stride, "resultBuffer", dest);
-  u_set(obj, "evaluate", u_bind(sample, obj, 0, kind));
+  u_set(obj, "settings", zxv_null());
+  u_set(obj, "DefaultSettings_",
+        kind == CUBIC
+            ? zxv_record("endingStart", zxv_number(2400), "endingEnd", zxv_number(2400))
+            : zxv_object());
+  u_number(obj, "_cachedIndex", 0);
+  const char *methods[] = {"evaluate", "getSettings_", "copySampleValue_",
+                           "intervalChanged_", "interpolate_"};
+  motion_methods(obj, methods, u_count(methods), kind, sample);
   return obj;
 }
 

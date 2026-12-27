@@ -1,5 +1,7 @@
 #ifndef THREE_PLAYBACK_H
 #define THREE_PLAYBACK_H
+#include "action_controls.h"
+#include "../math/ziran_rotation3.h"
 
 /* Bind clip paths to mutable scene values. The binding keeps a reference to
  * its target so a running clip need not parse a path on every frame. */
@@ -98,16 +100,64 @@ static void blend_values(zx_value obj, int dest, int src, double t) {
   }
 }
 
+/* Keep additive contributions separate from normalized weighted samples.
+ * The fourth region holds the original value, the fifth the additive term. */
+static void additive_identity(zx_value obj, int size) {
+  zx_value buf = u_get(obj, "buffer"), type = u_get(obj, "_type");
+  for (int i = 0; i < size; i++) {
+    zx_value value = u_is(type, "bool") || u_is(type, "string")
+                         ? u_at(buf, 3 * size + i)
+                         : zxv_number(u_is(type, "quaternion") && i == 3 ? 1 : 0);
+    write_index(buf, 4 * size + i, value);
+  }
+}
+
+static void additive_mix(zx_value obj, int dest, int src, double weight) {
+  zx_value buf = u_get(obj, "buffer"), type = u_get(obj, "_type");
+  int size = (int)u_num(obj, "valueSize");
+  if (u_is(type, "bool") || u_is(type, "string")) {
+    blend_values(obj, dest, src, weight);
+  } else if (u_is(type, "quaternion")) {
+    double left[4], right[4], product[4];
+    for (int i = 0; i < 4; i++) {
+      left[i] = u_at_number(buf, dest + i);
+      right[i] = u_at_number(buf, src + i);
+    }
+    zx_quat_product(product, left, right);
+    for (int i = 0; i < 4; i++) {
+      write_index(buf, 5 * size + i, zxv_number(product[i]));
+    }
+    blend_quaternion(buf, dest, buf, dest, buf, 5 * size, weight);
+  } else {
+    for (int i = 0; i < size; i++) {
+      write_index(
+          buf, dest + i,
+          zxv_number(u_at_number(buf, dest + i) + weight * u_at_number(buf, src + i)));
+    }
+  }
+}
+
 static zx_value property_op(zx_value cap, zx_value args) {
   zx_value obj = u_at(cap, 0), buf = u_get(obj, "buffer"),
            binding = u_get(obj, "binding");
   int op = u_int(cap, 1), size = (int)u_num(obj, "valueSize"),
       offset = (u_int(args, 0) + 1) * size;
-  double total = u_num(obj, "cumulativeWeight");
+  double total = u_num(obj, "cumulativeWeight"),
+         additive = u_num(obj, "cumulativeWeightAdditive");
+  if (op == 4) {
+    double weight = u_at_number(args, 0);
+    if (!additive) {
+      additive_identity(obj, size);
+    }
+    additive_mix(obj, 4 * size, 0, weight);
+    u_number(obj, "cumulativeWeightAdditive", additive + weight);
+  }
   if (!op) {
     zxv_call2(u_get(binding, "getValue"), buf, zxv_number(size * 3));
     blend_values(obj, size, size * 3, 1);
     blend_values(obj, size * 2, size * 3, 1);
+    additive_identity(obj, size);
+    u_number(obj, "cumulativeWeightAdditive", 0);
     u_number(obj, "cumulativeWeight", 0);
   }
   if (op == 1) {
@@ -124,6 +174,10 @@ static zx_value property_op(zx_value cap, zx_value args) {
     if (total < 1) {
       blend_values(obj, offset, size * 3, 1 - total);
     }
+    if (additive > 0) {
+      additive_mix(obj, offset, 4 * size, 1);
+    }
+    u_number(obj, "cumulativeWeightAdditive", 0);
     zxv_call2(u_get(binding, "setValue"), buf, zxv_number(offset));
     u_number(obj, "cumulativeWeight", 0);
   }
@@ -233,7 +287,9 @@ static void action_start(zx_value action) {
     }
     u_number(mix, "useCount", 1 + u_num(mix, "useCount"));
     u_push(bindings, mix);
-    u_push(samples, zxv_call1(u_get(track, "createInterpolant"), u_get(mix, "buffer")));
+    zx_value sampler = zxv_method1(track, "createInterpolant", u_get(mix, "buffer"));
+    u_set(sampler, "settings", u_get(action, "_settings"));
+    u_push(samples, sampler);
   }
   u_set(action, "_samples", samples);
   u_set(action, "_playing", zxv_boolean(1));
@@ -253,11 +309,15 @@ static zx_value action_op(zx_value cap, zx_value args) {
     u_number(self, "_cycles", 0);
     u_set(self, "enabled", zxv_boolean(1));
     u_set(self, "paused", zxv_boolean(0));
+    u_set(self, "_startTime", zxv_null());
+    u_set(self, "_fade", zxv_null());
+    u_set(self, "_warp", zxv_null());
   }
   if (op == 3) {
     return zxv_boolean(
         zxv_truth(u_get(self, "_playing")) && !zxv_truth(u_get(self, "paused")) &&
-        zxv_truth(u_get(self, "enabled")) && u_num(self, "timeScale") != 0);
+        zxv_truth(u_get(self, "enabled")) && u_num(self, "timeScale") != 0 &&
+        u_is_null(u_get(self, "_startTime")));
   }
   if (op == 4) {
     return u_get(self, "_playing");
@@ -268,17 +328,24 @@ static zx_value action_op(zx_value cap, zx_value args) {
   }
   if (op == 6) {
     u_set(self, "weight", arg);
+    u_set(self, "_effectiveWeight",
+          zxv_truth(u_get(self, "enabled")) ? arg : zxv_number(0));
+    u_set(self, "_fade", zxv_null());
   }
   if (op == 7) {
-    return zxv_truth(u_get(self, "enabled")) ? u_get(self, "weight") : zxv_number(0);
+    return u_get(self, "_effectiveWeight");
   }
   if (op == 8) {
     u_set(self, "timeScale", arg);
+    u_set(self, "_effectiveTimeScale",
+          zxv_truth(u_get(self, "paused")) ? zxv_number(0) : arg);
+    u_set(self, "_warp", zxv_null());
   }
   if (op == 9) {
-    return zxv_truth(u_get(self, "paused")) ? zxv_number(0) : u_get(self, "timeScale");
+    return u_get(self, "_effectiveTimeScale");
   }
   if (op == 10) {
+    u_set(self, "_warp", zxv_null());
     u_number(self, "timeScale",
              u_num(u_get(self, "_clip"), "duration") / u_value_number(arg));
   }
@@ -295,16 +362,32 @@ static zx_value action_op(zx_value cap, zx_value args) {
 }
 
 static void tick(zx_value action, double delta) {
-  if (!zxv_truth(u_get(action, "_playing")) || !zxv_truth(u_get(action, "enabled"))) {
+  if (!zxv_truth(u_get(action, "_playing"))) {
     return;
   }
   zx_value mixer = u_get(action, "_mixer"), clip = u_get(action, "_clip"),
            samples = u_get(action, "_samples"), bindings = u_get(action, "_bindings");
   double time = u_num(action, "time"), duration = u_num(clip, "duration"),
          cycles = u_num(action, "_cycles");
+  double now = u_num(mixer, "time");
+  if (!zxv_truth(u_get(action, "enabled"))) {
+    effective_value(action, now, 0);
+    return;
+  }
+  zx_value start = u_get(action, "_startTime");
+  if (!u_is_null(start)) {
+    double elapsed = now - u_value_number(start);
+    if (!delta || elapsed * delta < 0) {
+      delta = 0;
+    } else {
+      u_set(action, "_startTime", zxv_null());
+      delta = elapsed;
+    }
+  }
+  double rate = effective_value(action, now, 1);
   int loop = (int)u_num(action, "loop");
   if (!zxv_truth(u_get(action, "paused"))) {
-    time += delta * u_num(action, "timeScale");
+    time += delta * rate;
     if (duration > 0 && (time >= duration || time < 0)) {
       double turns = floor(time / duration);
       cycles += fabs(turns);
@@ -331,13 +414,35 @@ static void tick(zx_value action, double delta) {
   if (loop == 2202 && fmod(cycles, 2) == 1) {
     time = duration - time;
   }
-  if (!zxv_truth(u_get(action, "enabled"))) {
+  if (delta && rate) {
+    int once = loop == 2200, ping = loop == 2202;
+    int first = cycles == 0, last = cycles + 1 >= u_num(action, "repetitions");
+    int reverse = delta * rate < 0;
+    int start = once || (reverse ? last : first),
+        end = once || (reverse ? first : last);
+    zx_value settings = u_get(action, "_settings");
+    u_number(settings, "endingStart",
+             ping                                           ? 2401
+             : !start                                       ? 2402
+             : zxv_truth(u_get(action, "zeroSlopeAtStart")) ? 2401
+                                                            : 2400);
+    u_number(settings, "endingEnd",
+             ping                                         ? 2401
+             : !end                                       ? 2402
+             : zxv_truth(u_get(action, "zeroSlopeAtEnd")) ? 2401
+                                                          : 2400);
+  }
+  double weight = effective_value(action, now, 0);
+  if (!(weight > 0)) {
     return;
   }
   for (size_t i = 0; i < u_length(samples); i++) {
     zxv_call1(u_get(u_at(samples, i), "evaluate"), zxv_number(time));
-    zxv_call2(u_get(u_at(bindings, i), "accumulate"), zxv_number(0),
-              u_get(action, "weight"));
+    if (u_num(action, "blendMode") == 2501) {
+      zxv_method1(u_at(bindings, i), "accumulateAdditive", zxv_number(weight));
+    } else {
+      zxv_method2(u_at(bindings, i), "accumulate", zxv_number(0), zxv_number(weight));
+    }
   }
 }
 
@@ -349,17 +454,23 @@ static zx_value mixer_op(zx_value cap, zx_value args) {
     if (!u_is_object(root)) {
       root = u_get(self, "_root");
     }
-    for (size_t i = 0; i < u_length(actions); i++) {
+    for (int i = (int)u_length(actions) - 1; i >= 0; i--) {
       zx_value action = u_at(actions, i), clip = u_get(action, "_clip");
       if ((zxv_equal(arg, clip) || zxv_equal(arg, u_get(clip, "name"))) &&
           zxv_equal(root, action_root(action))) {
-        return action;
+        zx_value mode =
+            u_is_undefined(u_at(args, 2)) ? u_get(clip, "blendMode") : u_at(args, 2);
+        if (op == 1 || zxv_equal(mode, u_get(action, "blendMode"))) {
+          return action;
+        }
+        arg = clip;
+        break;
       }
     }
     if (op == 1 || !u_is_object(arg)) {
       return zxv_null();
     }
-    zx_value action = motion_item(ACTION, zxv_list(self, arg, root));
+    zx_value action = motion_item(ACTION, zxv_list(self, arg, root, u_at(args, 2)));
     u_push(actions, action);
     return action;
   }
@@ -371,6 +482,27 @@ static zx_value mixer_op(zx_value cap, zx_value args) {
       zxv_call0(u_get(u_at(actions, i), "stop"));
     }
     return self;
+  }
+  if (op >= 6) {
+    if (!u_is_object(root)) {
+      root = u_get(self, "_root");
+    }
+    for (int i = (int)u_length(actions) - 1; i >= 0; i--) {
+      zx_value action = u_at(actions, i), clip = u_get(action, "_clip");
+      int selected = op == 8 ? zxv_equal(action_root(action), arg)
+                             : zxv_equal(clip, arg) &&
+                                   (op == 7 || zxv_equal(action_root(action), root));
+      if (selected) {
+        action_stop(action);
+        three_remove(actions, i);
+      }
+    }
+    for (int i = (int)u_length(props) - 1; i >= 0; i--) {
+      if (!u_num(u_at(props, i), "useCount")) {
+        three_remove(props, i);
+      }
+    }
+    return zxv_undefined();
   }
   double delta = u_value_number(arg) * u_num(self, "timeScale");
   if (op == 5) {
@@ -406,6 +538,8 @@ static zx_value playback_item(int kind, zx_value args) {
     u_set(obj, "_type", b);
     u_set(obj, "valueSize", d);
     u_number(obj, "useCount", 0);
+    u_number(obj, "referenceCount", 0);
+    u_number(obj, "cumulativeWeightAdditive", 0);
     u_number(obj, "cumulativeWeight", 0);
     zx_value buffer = zxv_array();
     for (int i = 0; i < u_int(args, 2) * (u_is(b, "quaternion") ? 6 : 5); i++) {
@@ -413,7 +547,7 @@ static zx_value playback_item(int kind, zx_value args) {
     }
     u_set(obj, "buffer", buffer);
     const char *names[] = {"saveOriginalState", "restoreOriginalState", "accumulate",
-                           "apply"};
+                           "apply", "accumulateAdditive"};
     motion_methods(obj, names, u_count(names), kind, property_op);
   }
   if (kind == GROUP_ANIM) {
@@ -435,13 +569,21 @@ static zx_value playback_item(int kind, zx_value args) {
     u_number(obj, "time", 0);
     u_number(obj, "timeScale", 1);
     const char *names[] = {"clipAction",    "existingAction", "getRoot",
-                           "stopAllAction", "update",         "setTime"};
+                           "stopAllAction", "update",         "setTime",
+                           "uncacheAction", "uncacheClip",    "uncacheRoot"};
     motion_methods(obj, names, u_count(names), kind, mixer_op);
   }
   if (kind == ACTION) {
     u_set(obj, "_mixer", a);
     u_set(obj, "_clip", b);
     u_set(obj, "_localRoot", d);
+    action_controls(obj);
+    u_set(obj, "_settings",
+          zxv_record("endingStart", zxv_number(2400), "endingEnd", zxv_number(2400)));
+    u_set(obj, "blendMode",
+          u_is_undefined(u_at(args, 3)) ? u_get(b, "blendMode") : u_at(args, 3));
+    u_set(obj, "zeroSlopeAtStart", zxv_boolean(1));
+    u_set(obj, "zeroSlopeAtEnd", zxv_boolean(1));
     u_set(obj, "_bindings", zxv_array());
     u_number(obj, "time", 0);
     u_number(obj, "timeScale", 1);

@@ -2955,6 +2955,12 @@ import { three_motion } from "./motion.c";
 const motion: any = three_motion();
 
 export interface Interpolant {
+  settings: Record<string, number> | null;
+  DefaultSettings_: Record<string, number>;
+  getSettings_(): Record<string, number>;
+  copySampleValue_(index: number): any[];
+  intervalChanged_(right: number, start: number, end: number): void;
+  interpolate_(right: number, start: number, time: number, end: number): any[];
   parameterPositions: number[];
   sampleValues: any[];
   valueSize: number;
@@ -3050,6 +3056,10 @@ export interface PropertyMixer {
   buffer: any[];
   valueSize: number;
   cumulativeWeight: number;
+  cumulativeWeightAdditive: number;
+  referenceCount: number;
+  useCount: number;
+  accumulateAdditive(weight: number): void;
   saveOriginalState(): void;
   restoreOriginalState(): void;
   accumulate(index: number, weight: number): void;
@@ -3078,7 +3088,10 @@ export interface AnimationMixer extends EventDispatcher {
   time: number;
   timeScale: number;
   getRoot(): Object3D;
-  clipAction(clip: AnimationClip, root?: Object3D): AnimationAction;
+  clipAction(clip: AnimationClip, root?: Object3D, blendMode?: number): AnimationAction;
+  uncacheAction(clip: AnimationClip, root?: Object3D): void;
+  uncacheClip(clip: AnimationClip): void;
+  uncacheRoot(root: Object3D): void;
   existingAction(clip: AnimationClip, root?: Object3D): AnimationAction | null;
   stopAllAction(): AnimationMixer;
   update(delta: number): AnimationMixer;
@@ -3086,6 +3099,27 @@ export interface AnimationMixer extends EventDispatcher {
 }
 
 export interface AnimationAction {
+  blendMode: number;
+  zeroSlopeAtStart: boolean;
+  zeroSlopeAtEnd: boolean;
+  startAt(time: number): AnimationAction;
+  syncWith(action: AnimationAction): AnimationAction;
+  fadeIn(duration: number): AnimationAction;
+  fadeOut(duration: number): AnimationAction;
+  stopFading(): AnimationAction;
+  crossFadeFrom(
+    other: AnimationAction,
+    duration: number,
+    warp?: boolean
+  ): AnimationAction;
+  crossFadeTo(
+    other: AnimationAction,
+    duration: number,
+    warp?: boolean
+  ): AnimationAction;
+  warp(startTimeScale: number, endTimeScale: number, duration: number): AnimationAction;
+  halt(duration: number): AnimationAction;
+  stopWarping(): AnimationAction;
   time: number;
   timeScale: number;
   weight: number;
@@ -3114,7 +3148,12 @@ export const AnimationMixer = motion.AnimationMixer as {
   new (root: Object3D): AnimationMixer;
 };
 export const AnimationAction = motion.AnimationAction as {
-  new (mixer: AnimationMixer, clip: AnimationClip, root?: Object3D): AnimationAction;
+  new (
+    mixer: AnimationMixer,
+    clip: AnimationClip,
+    root?: Object3D,
+    blendMode?: number
+  ): AnimationAction;
 };
 
 import { three_loaders } from "./loaders.c";
