@@ -22,7 +22,11 @@ export default <window w={320} h={320}>{renderer.domElement}</window>;
 ```
 
 `render` updates the element. The host paints it on the next frame. Size and
-pixel ratio describe the requested canvas and drawing buffer. The host controls
+pixel ratio describe the requested canvas and drawing buffer.
+`setDrawingBufferSize(width, height, pixelRatio)` changes all three together
+and leaves explicit CSS dimensions intact. `getDrawingBufferSize` returns
+logical dimensions times the ratio, rounded down, even if the canvas was
+resized directly. The host controls
 physical framebuffer allocation. `info.render` counts submitted visible meshes
 and their triangles before platform culling. `getContext` exposes format tokens
 for `WebGLUtils.convert`. The actual graphics context belongs to the host.

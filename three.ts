@@ -3586,6 +3586,8 @@ export interface ThreeCanvas extends Element {
 export const createCanvasElement = providers.createCanvasElement as () => ThreeCanvas;
 
 export interface WebGLRenderer {
+  readonly isWebGLRenderer: true;
+  readonly coordinateSystem: number;
   domElement: ThreeCanvas;
   extensions: Record<string, unknown>;
   info: { render: { frame: number; calls: number; triangles: number } };
@@ -3593,6 +3595,7 @@ export interface WebGLRenderer {
   getSize(target: Vector2): Vector2;
   setPixelRatio(ratio: number): void;
   getPixelRatio(): number;
+  setDrawingBufferSize(width: number, height: number, pixelRatio: number): void;
   getDrawingBufferSize(target: Vector2): Vector2;
   getContext(): Record<string, number>;
   render(scene: Object3D, camera: Camera): void;

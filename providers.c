@@ -61,12 +61,15 @@ static zx_value create_canvas(zx_value build, zx_value args) {
   return canvas;
 }
 
+static zx_value buffer_dimension(zx_value renderer, const char *axis) {
+  return zxv_number(floor(u_num(renderer, axis) * u_num(renderer, "_pixelRatio")));
+}
+
 static void resize_canvas(zx_value renderer, int update_style) {
   zx_value canvas = u_get(renderer, "domElement");
   double w = u_num(renderer, "_width"), h = u_num(renderer, "_height");
-  double ratio = u_num(renderer, "_pixelRatio");
-  u_number(canvas, "width", floor(w * ratio));
-  u_number(canvas, "height", floor(h * ratio));
+  u_set(canvas, "width", buffer_dimension(renderer, "_width"));
+  u_set(canvas, "height", buffer_dimension(renderer, "_height"));
   if (update_style) {
     zx_value style = u_get(canvas, "style");
     u_set(style, "width", u_pixels("", w, "px"));
@@ -150,6 +153,7 @@ static void submit_scene(zx_value renderer, zx_value scene, zx_value camera) {
 
 enum {
   SET_SIZE,
+  SET_BUFFER_SIZE,
   GET_SIZE,
   BUFFER_SIZE,
   SET_RATIO,
@@ -166,9 +170,14 @@ static zx_value renderer_op(zx_value captured, zx_value args) {
   int action = u_int(captured, 1);
   switch (action) {
   case SET_SIZE:
+  case SET_BUFFER_SIZE:
     u_set(self, "_width", arg);
     u_set(self, "_height", u_at(args, 1));
-    resize_canvas(self, !zxv_equal(u_at(args, 2), zxv_boolean(0)));
+    if (action == SET_BUFFER_SIZE) {
+      u_set(self, "_pixelRatio", u_at(args, 2));
+    }
+    resize_canvas(self,
+                  action == SET_SIZE && !zxv_equal(u_at(args, 2), zxv_boolean(0)));
     break;
   case SET_RATIO:
     if (!u_is_undefined(arg)) {
@@ -181,8 +190,8 @@ static zx_value renderer_op(zx_value captured, zx_value args) {
   case GET_SIZE:
     return zxv_call2(u_get(arg, "set"), u_get(self, "_width"), u_get(self, "_height"));
   case BUFFER_SIZE:
-    return zxv_call2(u_get(arg, "set"), u_get(canvas, "width"),
-                     u_get(canvas, "height"));
+    return zxv_call2(u_get(arg, "set"), buffer_dimension(self, "_width"),
+                     buffer_dimension(self, "_height"));
   case GET_CONTEXT:
     return u_get(self, "_context");
   case RENDER:
@@ -219,10 +228,14 @@ static zx_value make_renderer(zx_value builder, zx_value args) {
   zx_value obj =
       zxv_record("domElement", canvas, "_pixelRatio", zxv_number(1), "_width",
                  u_get(canvas, "width"), "_height", u_get(canvas, "height"));
+  u_set(obj, "isWebGLRenderer", zxv_boolean(1));
+  zxv_define_property(obj, zxv_string("coordinateSystem"),
+                      zxv_record("value", zxv_number(2000)));
   u_set(obj, "info", zxv_record("render", stats));
   u_set(obj, "_context", context);
   u_set(obj, "extensions", zxv_object());
   const char *names[] = {"setSize",
+                         "setDrawingBufferSize",
                          "getSize",
                          "getDrawingBufferSize",
                          "setPixelRatio",
