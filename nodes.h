@@ -866,35 +866,18 @@ static void create_grid(zx_value obj, zx_value args, int kind) {
   node_buffer(obj, "color", colors, 3);
 }
 
+#include "helper_lines.h"
+
 static zx_value axes_colors(zx_value obj, zx_value args) {
   zx_value attr = node_attr(u_get(obj, "geometry"), "color");
-  zx_value array = u_get(attr, "array");
   zx_value color = zxv_call0(u_get(u_get(obj, "_api"), "Color"));
   for (int i = 0; i < 3; i++) {
     zxv_method1(color, "set", u_at(args, i));
-    zxv_method2(color, "toArray", array, zxv_number(i * 6));
-    zxv_method2(color, "toArray", array, zxv_number(i * 6 + 3));
+    guide_color(attr, i * 2, color);
+    guide_color(attr, i * 2 + 1, color);
   }
   u_set(attr, "needsUpdate", zxv_boolean(1));
   return obj;
-}
-
-static void bone_lines(zx_value bone, zx_value list, zx_value points, XYZ parent) {
-  XYZ position = plus3(parent, field3(bone, "position"));
-  if (zxv_truth(u_get(bone, "isBone"))) {
-    u_push(list, bone);
-    zx_value p = u_get(bone, "parent");
-    if (u_is_object(p) && zxv_truth(u_get(p, "isBone"))) {
-      line_pair(points, position, parent);
-    }
-  }
-  zx_value children = u_get(bone, "children");
-  for (size_t i = 0; i < u_length(children); i++) {
-    zx_value item = u_at(children, i);
-    if (zxv_truth(u_get(item, "isObject3D"))) {
-      bone_lines(item, list, points, position);
-    }
-  }
 }
 
 static void box_points(zx_value obj, zx_value root) {
@@ -927,28 +910,6 @@ static void box_points(zx_value obj, zx_value root) {
     u_push(indices, zxv_number(pairs[i]));
   }
   zxv_call1(u_get(u_get(obj, "geometry"), "setIndex"), indices);
-}
-
-static void camera_lines(zx_value obj, zx_value cam) {
-  zx_value out = zxv_array(), inv = u_get(cam, "projectionMatrixInverse"),
-           point = vec3(0, 0, 0);
-  XYZ corners[8];
-  for (int i = 0; i < 8; i++) {
-    put3(point, xyz(i % 4 == 0 || i % 4 == 3 ? -1 : 1, i % 4 < 2 ? -1 : 1,
-                    i < 4 ? (u_num(cam, "coordinateSystem") == 2001 ? 0 : -1) : 1));
-    zxv_call1(u_get(point, "applyMatrix4"), inv);
-    corners[i] = coord(point);
-  }
-  for (int i = 0; i < 8; i++) {
-    line_pair(out, corners[i], corners[i % 4 == 3 ? i - 3 : i + 1]);
-  }
-  for (int i = 0; i < 4; i++) {
-    line_pair(out, corners[i], corners[4 + i]);
-  }
-  for (int i = 0; i < 4; i++) {
-    line_pair(out, xyz(0, 0, 0), corners[i]);
-  }
-  node_buffer(obj, "position", out, 3);
 }
 
 /* Twelve edges of an octahedron: four from each pole and the ring between. */
@@ -1028,10 +989,8 @@ static zx_value helper_update(zx_value obj, zx_value args) {
     camera_lines(obj, src);
   }
   if (kind == BONES_GUIDE) {
-    zx_value bones = zxv_array(), points = zxv_array();
-    bone_lines(src, bones, points, scale3(field3(src, "position"), -1));
-    u_set(obj, "bones", bones);
-    node_buffer(obj, "position", points, 3);
+    skeleton_lines(obj);
+    update_object_world(obj, 1, zxv_truth(u_at(args, 0)), 0, 1);
   }
   if (kind >= DIR_GUIDE) {
     zx_value color = u_get(obj, "color");
@@ -1527,9 +1486,17 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     }
     if (k == CAMERA_GUIDE) {
       u_set(obj, "camera", a);
+      camera_guide(obj, a);
     }
     if (k == BONES_GUIDE) {
       u_set(obj, "root", a);
+      zx_value bones = zxv_array();
+      u_set(obj, "bones", bones);
+      const int palette[] = {0x0000ff, 0x00ff00};
+      guide_buffers(obj, collect_bones(a, bones), palette, u_count(palette));
+      u_set(mat, "depthTest", zxv_boolean(0));
+      u_set(mat, "depthWrite", zxv_boolean(0));
+      u_set(mat, "transparent", zxv_boolean(1));
     }
     if (k >= DIR_GUIDE) {
       u_set(obj, "light", a);
@@ -1552,7 +1519,9 @@ static zx_value node_construct(zx_value cap, zx_value args) {
         drawn_part(obj, "cone", LINE_PAIRS, spot_cone());
       }
     }
-    helper_update(obj, zxv_array());
+    if (k != BONES_GUIDE) {
+      helper_update(obj, zxv_array());
+    }
   }
   return obj;
 }

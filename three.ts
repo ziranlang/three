@@ -3747,6 +3747,7 @@ export interface Box3Helper extends SceneHelper {
 
 export interface SkeletonHelper extends SceneHelper {
   readonly isSkeletonHelper: boolean;
+  setColors(start: Color, end: Color): this;
   bones: Bone[];
   root: Object3D;
 }
@@ -3782,6 +3783,8 @@ export const PlaneHelper = nodes.PlaneHelper as {
 };
 
 export interface CameraHelper extends SceneHelper {
+  pointMap: Record<string, number[]>;
+  setColors(frustum: Color, cone: Color, up: Color, target: Color, cross: Color): this;
   camera: ProjectionCamera;
 }
 
