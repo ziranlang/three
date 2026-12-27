@@ -112,20 +112,16 @@ static zx_value line_distance(zx_value obj, zx_value args) {
   return obj;
 }
 
+static zx_value number_list(const double *values, int count);
+#include "drawable.h"
+
 static zx_value clone_node(zx_value obj, zx_value args) {
-  (void)args;
   int k = (int)u_num(obj, "_kind");
   zx_value copy = new_node(
       u_get(obj, "_api"), k,
       k == BILLBOARD ? zxv_list(u_get(obj, "material"))
                      : zxv_list(u_get(obj, "geometry"), u_get(obj, "material")));
-  const char *keys[] = {"position", "scale", "rotation", "center"};
-  for (int i = 0; i < (k == BILLBOARD ? 4 : 3); i++) {
-    put3(u_get(copy, keys[i]), field3(obj, keys[i]));
-  }
-  u_set(copy, "visible", u_get(obj, "visible"));
-  u_set(copy, "name", u_get(obj, "name"));
-  return copy;
+  return zxv_method2(copy, "copy", obj, u_at(args, 0));
 }
 
 /* Each mesh and its renderer read the same packed storage. The color buffer
@@ -739,25 +735,7 @@ static zx_value bone_transform(zx_value mesh, zx_value args) {
 }
 
 static zx_value skin_vertex(zx_value mesh, zx_value args) {
-  zx_value geo = u_get(mesh, "geometry"), target = u_at(args, 1);
-  int index = u_int(args, 0);
-  XYZ base = read_point(node_attr(geo, "position"), index), delta = xyz(0, 0, 0);
-  zx_value attrs = u_get(geo, "morphAttributes"),
-           influences = u_get(mesh, "morphTargetInfluences");
-  if (u_is_object(attrs) && zxv_is_array(influences)) {
-    zx_value morphs = u_get(attrs, "position");
-    for (size_t i = 0; i < u_length(morphs); i++) {
-      double weight = u_at_number(influences, i);
-      if (weight) {
-        XYZ p = read_point(u_at(morphs, i), index);
-        if (!zxv_truth(u_get(geo, "morphTargetsRelative"))) {
-          p = minus3(p, base);
-        }
-        delta = plus3(delta, scale3(p, weight));
-      }
-    }
-  }
-  put3(target, plus3(base, delta));
+  vertex_position(mesh, args);
   return bone_transform(mesh, args);
 }
 
@@ -1371,7 +1349,9 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     return obj;
   }
   int hasGeo = k <= DOTS || k == INSTANCES || k == SKIN;
-  zx_value geo = hasGeo && u_is_object(a) ? a : zxv_call0(u_get(api, "BufferGeometry"));
+  zx_value geo = k == BILLBOARD             ? sprite_geometry(api)
+                 : hasGeo && u_is_object(a) ? a
+                                            : zxv_call0(u_get(api, "BufferGeometry"));
   u_set(obj, "geometry", geo);
   zx_value mat = hasGeo           ? b
                  : k == BILLBOARD ? a
@@ -1425,10 +1405,15 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_set(obj, "isLine", zxv_boolean(1));
     u_set(obj, "computeLineDistances", zxv_bind(line_distance, obj));
   }
+  if (k <= DOTS || k == SKIN) {
+    bind_morphs(obj);
+  }
   if (k <= BILLBOARD) {
+    u_set(obj, "copy", zxv_bind(drawable_copy, obj));
     u_set(obj, "clone", zxv_bind(clone_node, obj));
   }
   if (k == BILLBOARD) {
+    u_number(obj, "count", 1);
     u_set(obj, "center", vec2(.5, .5));
   }
   if (k == INSTANCES) {

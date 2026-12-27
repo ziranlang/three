@@ -127,6 +127,8 @@ export interface Object3D extends EventDispatcher {
   isObject3D: boolean;
   matrix: Matrix4;
   matrixWorld: Matrix4;
+  readonly modelViewMatrix: Matrix4;
+  readonly normalMatrix: Matrix3;
   matrixAutoUpdate: boolean;
   matrixWorldAutoUpdate: boolean;
   matrixWorldNeedsUpdate: boolean;
@@ -225,6 +227,8 @@ export interface MaterialParameters {
 }
 
 export interface Group extends Object3D {
+  clone(recursive?: boolean): Group;
+  copy(source: Group, recursive?: boolean): Group;
   readonly isGroup: boolean;
 }
 
@@ -235,11 +239,28 @@ export interface Scene extends Object3D {
 }
 
 export const Scene = three_scene as unknown as { new (): Scene };
+
+interface MorphTargets {
+  morphTargetInfluences?: number[];
+  morphTargetDictionary?: Record<string, number>;
+  updateMorphTargets(): void;
+}
+
+export interface Mesh extends Object3D, MorphTargets {
+  readonly isMesh: true;
+  count: number;
+  geometry: Element | BufferGeometry | RadialGeometry;
+  material: Element | ShaderMaterial;
+  getVertexPosition(index: number, target: Vector3): Vector3;
+  copy(source: Mesh, recursive?: boolean): Mesh;
+  clone(recursive?: boolean): Mesh;
+}
+
 export const Mesh = three_mesh as unknown as {
   new (
     geometry: Element | BufferGeometry | RadialGeometry,
     material: Element | ShaderMaterial
-  ): Object3D;
+  ): Mesh;
 };
 export const PlaneGeometry = function (...args: any[]) {
   return three_plane(args[0], args[1]);
@@ -881,8 +902,14 @@ export interface Timer {
 }
 
 export const Timer = core.Timer as { new (): Timer };
+
+export interface SceneNode extends Object3D {
+  copy(source: Object3D, recursive?: boolean): SceneNode;
+  clone(recursive?: boolean): SceneNode;
+}
+
 export const Object3D = sceneItems.Object3D as {
-  new (): Object3D;
+  new (): SceneNode;
   DEFAULT_UP: Vector3;
   DEFAULT_MATRIX_AUTO_UPDATE: boolean;
   DEFAULT_MATRIX_WORLD_AUTO_UPDATE: boolean;
@@ -3411,6 +3438,8 @@ export const WireframeGeometry = solids.WireframeGeometry as {
 import { three_nodes } from "./objects.c";
 
 const nodes: any = three_nodes({
+  InterleavedBuffer,
+  InterleavedBufferAttribute,
   InstancedBufferAttribute,
   RedFormat,
   MeshBasicMaterial,
@@ -3427,7 +3456,9 @@ const nodes: any = three_nodes({
   SpriteMaterial
 });
 
-export interface Line extends Object3D {
+export interface Line extends Object3D, MorphTargets {
+  readonly isLine: true;
+  copy(source: Line, recursive?: boolean): Line;
   geometry: BufferGeometry;
   material: LineBasicMaterial | LineDashedMaterial;
   computeLineDistances(): Line;
@@ -3441,10 +3472,22 @@ type LineConstructor = {
   ): Line;
 };
 export const Line = nodes.Line as LineConstructor;
-export const LineLoop = nodes.LineLoop as LineConstructor;
-export const LineSegments = nodes.LineSegments as LineConstructor;
+export const LineLoop = nodes.LineLoop as {
+  new (
+    geometry?: BufferGeometry,
+    material?: LineBasicMaterial | LineDashedMaterial
+  ): Line & { readonly isLineLoop: true };
+};
+export const LineSegments = nodes.LineSegments as {
+  new (
+    geometry?: BufferGeometry,
+    material?: LineBasicMaterial | LineDashedMaterial
+  ): Line & { readonly isLineSegments: true };
+};
 
-export interface Points extends Object3D {
+export interface Points extends Object3D, MorphTargets {
+  readonly isPoints: true;
+  copy(source: Points, recursive?: boolean): Points;
   geometry: BufferGeometry;
   material: PointsMaterial;
   clone(): Points;
@@ -3455,6 +3498,10 @@ export const Points = nodes.Points as {
 };
 
 export interface Sprite extends Object3D {
+  readonly isSprite: true;
+  count: number;
+  geometry: BufferGeometry;
+  copy(source: Sprite, recursive?: boolean): Sprite;
   material: SpriteMaterial;
   center: Vector2;
   clone(): Sprite;

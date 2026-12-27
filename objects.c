@@ -1,6 +1,7 @@
 #include "core.h"
 
 #include "transforms.h"
+#include "object_copy.h"
 
 zx_value three_vector3(zx_value x, zx_value y, zx_value z) {
   return vec3(u_value_number(x), u_value_number(y), u_value_number(z));
@@ -227,12 +228,15 @@ static zx_value object3d(zx_value tag, const char *type) {
     u_attr(node, axes[i], u_bind(read_transform, v, 0, 0));
   }
   bind_transforms(node, defaults);
+  u_set(node, "modelViewMatrix", matrix(4, zxv_array()));
+  u_set(node, "normalMatrix", matrix(3, zxv_array()));
   return node;
 }
 
 zx_value three_group(void) {
   zx_value node = object3d(zxv_string("group"), "Group");
   u_set(node, "isGroup", zxv_boolean(1));
+  bind_copy(node);
   return node;
 }
 
@@ -248,6 +252,7 @@ zx_value three_mesh(zx_value geometry, zx_value material) {
   u_set(obj, "material", material);
   u_push(u_get(obj, "children"), geometry);
   u_push(u_get(obj, "children"), material);
+  bind_mesh(obj);
   return obj;
 }
 
@@ -399,6 +404,7 @@ static zx_value make_scene_item(zx_value which, zx_value args) {
   if (kind == OBJECT_NODE || kind == BONE_NODE) {
     zx_value obj =
         object3d(zxv_string("group"), kind == OBJECT_NODE ? "Object3D" : "Bone");
+    bind_copy(obj);
     if (kind == BONE_NODE) {
       u_set(obj, "isBone", zxv_boolean(1));
     }
@@ -438,6 +444,16 @@ static zx_value make_scene_item(zx_value which, zx_value args) {
     u_set(node, "isPointLight", zxv_boolean(1));
   }
   return node;
+}
+
+static zx_value transform_clone(zx_value obj, zx_value args) {
+  zx_value copy =
+      zxv_truth(u_get(obj, "isGroup"))
+          ? three_group()
+          : make_scene_item(
+                zxv_number(zxv_truth(u_get(obj, "isBone")) ? BONE_NODE : OBJECT_NODE),
+                zxv_array());
+  return zxv_method2(copy, "copy", obj, u_at(args, 0));
 }
 
 zx_value three_scene_items(void) {
