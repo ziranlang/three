@@ -30,8 +30,9 @@ static zx_value source_method(zx_value captured, zx_value args) {
       return zxv_call3(u_get(target, "set"), zxv_number(0), zxv_number(0),
                        zxv_number(0));
     }
+    zx_value depth = u_get(data, "depth");
     return zxv_call3(u_get(target, "set"), u_get(data, "width"), u_get(data, "height"),
-                     zxv_number(u_num(data, "depth")));
+                     zxv_truth(depth) ? depth : zxv_number(0));
   }
   zx_value image = zxv_string("");
   if (zxv_is_array(data)) {
@@ -148,6 +149,15 @@ static zx_value texture_image(zx_value obj, zx_value args) {
     u_set(src, "data", u_is_undefined(image) ? zxv_null() : image);
   }
   return u_get(src, "data");
+}
+
+static zx_value texture_dimension(zx_value captured, zx_value args) {
+  (void)args;
+  zx_value self = u_at(captured, 0), size = vector(3, 0, 0, 0, 0);
+  size = zxv_method1(u_get(self, "source"), "getSize", size);
+  return u_get(size, u_int(captured, 1) == 0   ? "x"
+                     : u_int(captured, 1) == 1 ? "y"
+                                               : "z");
 }
 
 static zx_value independent_image(zx_value texture) {
@@ -408,6 +418,11 @@ static zx_value texture(int kind, zx_value args) {
     u_set(obj, "isVideoTexture", zxv_boolean(1));
   }
   u_set(obj, "source", source(image));
+  const char *dimensions[] = {"width", "height", "depth"};
+  for (int i = 0; i < 3; i++) {
+    zxv_define_property(obj, zxv_string(dimensions[i]),
+                        zxv_record("get", u_bind(texture_dimension, obj, i, 0)));
+  }
   zx_value image_access = zxv_bind(texture_image, obj);
   zx_value descriptor = zxv_record("get", image_access, "set", image_access);
   zxv_define_property(obj, zxv_string("image"), descriptor);

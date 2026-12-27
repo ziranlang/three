@@ -1665,6 +1665,9 @@ export interface Source {
 export const Source = textures.Source as { new (data?: any): Source };
 
 export interface Texture extends EventDispatcher {
+  readonly width: number;
+  readonly height: number;
+  readonly depth: number;
   readonly id: number;
   readonly isTexture: boolean;
   uuid: string;

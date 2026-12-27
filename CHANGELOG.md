@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Texture clones share live image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
+- Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
 - Material copies preserve independent clipping planes and shader settings. Physical features update the program version when switched on or off.
 - Scene objects support property lookup and ancestor traversal, lights expose power and animation groups track cached objects by UUID.
 - Matrix3 inversion matches Three.js r180 rounding and signed zeros for translated and dense matrices.
