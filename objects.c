@@ -361,18 +361,25 @@ static zx_value light(zx_value tag, const char *type, zx_value color,
 zx_value three_directional(zx_value color, zx_value intensity) {
   zx_value node =
       light(zxv_string("directionalLight"), "DirectionalLight", color, intensity);
+  u_set(node, "isDirectionalLight", zxv_boolean(1));
+  u_set(node, "target", make_scene_item(zxv_number(OBJECT_NODE), zxv_array()));
   u_number(u_get(node, "position"), "y", 1);
+  update_local_matrix(node);
   return node;
 }
 
 zx_value three_ambient(zx_value color, zx_value intensity) {
-  return light(zxv_string("ambientLight"), "AmbientLight", color, intensity);
+  zx_value node = light(zxv_string("ambientLight"), "AmbientLight", color, intensity);
+  u_set(node, "isAmbientLight", zxv_boolean(1));
+  return node;
 }
 
 zx_value three_hemisphere(zx_value sky, zx_value ground, zx_value intensity) {
   zx_value node =
       light(zxv_string("hemisphereLight"), "HemisphereLight", sky, intensity);
   u_number(u_get(node, "position"), "y", 1);
+  u_set(node, "isHemisphereLight", zxv_boolean(1));
+  update_local_matrix(node);
   u_attr(node, "groundColor", u_is_undefined(ground) ? zxv_string("#ffffff") : ground);
   return node;
 }

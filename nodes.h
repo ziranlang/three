@@ -867,13 +867,15 @@ static void create_grid(zx_value obj, zx_value args, int kind) {
 }
 
 static zx_value axes_colors(zx_value obj, zx_value args) {
-  zx_value values = zxv_array();
+  zx_value attr = node_attr(u_get(obj, "geometry"), "color");
+  zx_value array = u_get(attr, "array");
+  zx_value color = zxv_call0(u_get(u_get(obj, "_api"), "Color"));
   for (int i = 0; i < 3; i++) {
-    zx_value c = zxv_call1(u_get(u_get(obj, "_api"), "Color"), u_at(args, i));
-    XYZ rgb = xyz(u_num(c, "r"), u_num(c, "g"), u_num(c, "b"));
-    line_pair(values, rgb, rgb);
+    zxv_method1(color, "set", u_at(args, i));
+    zxv_method2(color, "toArray", array, zxv_number(i * 6));
+    zxv_method2(color, "toArray", array, zxv_number(i * 6 + 3));
   }
-  node_buffer(obj, "color", values, 3);
+  u_set(attr, "needsUpdate", zxv_boolean(1));
   return obj;
 }
 
@@ -996,26 +998,31 @@ static void aim_part(zx_value part, XYZ target) {
             zxv_number(target.z));
 }
 
+#include "helper_resources.h"
+
 static zx_value helper_update(zx_value obj, zx_value args) {
-  (void)args;
   int kind = (int)u_num(obj, "_kind");
   zx_value src = u_get(obj, "_source");
   if (kind == BOX_BOUNDS) {
+    src = u_get(obj, "box");
     if (!zxv_truth(zxv_call0(u_get(src, "isEmpty")))) {
       zxv_call1(u_get(src, "getCenter"), u_get(obj, "position"));
       zxv_call1(u_get(src, "getSize"), u_get(obj, "scale"));
       zxv_call1(u_get(u_get(obj, "scale"), "multiplyScalar"), zxv_number(.5));
+      update_object_world(obj, 1, zxv_truth(u_at(args, 0)), 0, 1);
     }
   }
   if (kind == BOX_OBJECT) {
     box_points(obj, src);
   }
   if (kind == PLANE_GUIDE) {
+    src = u_get(obj, "plane");
     double half = u_num(obj, "size") * .5;
     put3(u_get(obj, "scale"), xyz(half, half, 1));
-    put3(u_get(obj, "position"),
-         scale3(unit3(field3(src, "normal")), -u_num(src, "constant")));
-    zxv_call1(u_get(obj, "lookAt"), u_get(src, "normal"));
+    put3(u_get(obj, "position"), xyz(0, 0, 0));
+    zxv_method1(obj, "lookAt", u_get(src, "normal"));
+    zxv_method1(obj, "translateZ", zxv_number(-u_num(src, "constant")));
+    update_object_world(obj, 1, zxv_truth(u_at(args, 0)), 0, 1);
   }
   if (kind == CAMERA_GUIDE) {
     camera_lines(obj, src);
@@ -1041,11 +1048,12 @@ static zx_value helper_update(zx_value obj, zx_value args) {
       u_set(material, "vertexColors", zxv_boolean(!own_color));
     }
     zxv_call1(u_get(u_get(material, "color"), "set"), color);
-    zx_value target = u_get(src, "target");
-    XYZ point = u_is_object(target) ? field3(target, "position") : xyz(0, 0, 0);
+    XYZ point = light_target(obj, src, kind);
     if (kind == DIR_GUIDE) {
+      zx_value origin = zxv_method1(vec3(0, 0, 0), "setFromMatrixPosition",
+                                    u_get(src, "matrixWorld"));
       u_number(u_get(u_get(obj, "targetLine"), "scale"), "z",
-               len3(minus3(point, field3(src, "position"))));
+               len3(minus3(point, coord(origin))));
       aim_part(u_get(obj, "lightPlane"), point);
       aim_part(u_get(obj, "targetLine"), point);
     }
@@ -1452,6 +1460,9 @@ static zx_value node_construct(zx_value cap, zx_value args) {
         "deleteGeometry",     "optimize",           "setGeometryAt"};
     set_node_ops(obj, names, u_count(names), batch_op);
   }
+  if (k >= AXES && k != ARROW && k != PLANE_GUIDE) {
+    u_set(obj, "dispose", zxv_bind(helper_dispose, obj));
+  }
   if (k == AXES || k == GRID || k == POLAR) {
     u_set(mat, "vertexColors", zxv_boolean(1));
     u_set(mat, "toneMapped", zxv_boolean(0));
@@ -1485,7 +1496,15 @@ static zx_value node_construct(zx_value cap, zx_value args) {
   if (k >= BOX_BOUNDS) {
     u_set(obj, "_source", a);
     u_set(obj, "update", zxv_bind(helper_update, obj));
-    u_set(obj, "updateMatrixWorld", zxv_bind(helper_update, obj));
+    if (k == BOX_BOUNDS || k == PLANE_GUIDE || k == BONES_GUIDE) {
+      u_set(obj, "updateMatrixWorld", zxv_bind(helper_update, obj));
+    }
+    if (k == BOX_OBJECT || k >= CAMERA_GUIDE) {
+      u_set(obj, "matrixAutoUpdate", zxv_boolean(0));
+    }
+    if (k >= CAMERA_GUIDE && k < SPOT_GUIDE) {
+      u_set(obj, "matrix", u_get(a, "matrixWorld"));
+    }
     if (k == BOX_BOUNDS) {
       u_set(obj, "box", a);
       unit_box(obj);

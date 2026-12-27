@@ -285,15 +285,31 @@ export const SphereGeometry = function (...args: any[]) {
 export const CircleGeometry = function (...args: any[]) {
   return three_circle(args[0], args[1]);
 } as unknown as { new (radius?: number, segments?: number): Element };
+
+export interface DirectionalLight extends Light {
+  readonly isDirectionalLight: boolean;
+  target: Object3D;
+}
+
+export interface AmbientLight extends Light {
+  readonly isAmbientLight: boolean;
+}
+
+export interface HemisphereLight extends Light {
+  readonly isHemisphereLight: boolean;
+}
+
 export const DirectionalLight = function (...args: any[]) {
   return three_directional(args[0], args[1]);
-} as unknown as { new (color?: string, intensity?: number): Object3D };
+} as unknown as { new (color?: string, intensity?: number): DirectionalLight };
 export const AmbientLight = function (...args: any[]) {
   return three_ambient(args[0], args[1]);
-} as unknown as { new (color?: string, intensity?: number): Object3D };
+} as unknown as { new (color?: string, intensity?: number): AmbientLight };
 export const HemisphereLight = function (...args: any[]) {
   return three_hemisphere(args[0], args[1], args[2]);
-} as unknown as { new (sky?: string, ground?: string, intensity?: number): Object3D };
+} as unknown as {
+  new (sky?: string, ground?: string, intensity?: number): HemisphereLight;
+};
 import {
   three_vector2,
   three_shape,
@@ -3661,6 +3677,8 @@ export const Skeleton = nodes.Skeleton as {
 };
 
 export interface GridHelper extends Object3D {
+  dispose(): void;
+  material: LineBasicMaterial;
   geometry: BufferGeometry;
 }
 
@@ -3716,7 +3734,9 @@ export interface SceneHelper extends GridHelper {
   update(): void;
 }
 
-export interface PlaneHelper extends SceneHelper {
+export interface PlaneHelper extends Object3D {
+  geometry: BufferGeometry;
+  update(): void;
   plane: Plane;
   size: number;
 }
@@ -3726,6 +3746,7 @@ export interface Box3Helper extends SceneHelper {
 }
 
 export interface SkeletonHelper extends SceneHelper {
+  readonly isSkeletonHelper: boolean;
   bones: Bone[];
   root: Object3D;
 }
@@ -3736,13 +3757,18 @@ export interface LightHelper extends SceneHelper {
   material: LineBasicMaterial;
 }
 
+interface HelperLine extends Object3D {
+  material: LineBasicMaterial;
+  geometry: BufferGeometry;
+}
+
 export interface DirectionalLightHelper extends LightHelper {
-  targetLine: Object3D;
-  lightPlane: Object3D;
+  targetLine: HelperLine;
+  lightPlane: HelperLine;
 }
 
 export interface SpotLightHelper extends LightHelper {
-  cone: Object3D;
+  cone: HelperLine;
 }
 
 export const Box3Helper = nodes.Box3Helper as {
@@ -3754,8 +3780,13 @@ export const BoxHelper = nodes.BoxHelper as {
 export const PlaneHelper = nodes.PlaneHelper as {
   new (plane: Plane, size?: number, color?: ColorRepresentation): PlaneHelper;
 };
+
+export interface CameraHelper extends SceneHelper {
+  camera: ProjectionCamera;
+}
+
 export const CameraHelper = nodes.CameraHelper as {
-  new (camera: ProjectionCamera): SceneHelper;
+  new (camera: ProjectionCamera): CameraHelper;
 };
 export const SkeletonHelper = nodes.SkeletonHelper as {
   new (root: Object3D): SkeletonHelper;
