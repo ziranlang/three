@@ -1,6 +1,7 @@
 #ifndef THREE_PLAYBACK_H
 #define THREE_PLAYBACK_H
 #include "action_controls.h"
+#include <stdlib.h>
 #include "../math/ziran_rotation3.h"
 
 /* Bind clip paths to mutable scene values. The binding keeps a reference to
@@ -19,28 +20,135 @@ static zx_value binding_node(zx_value obj, zx_value name) {
   return zxv_null();
 }
 
-static void bind_path(zx_value obj) {
-  zx_value root = u_get(obj, "rootNode"), path = u_get(obj, "path"),
-           keys = zxv_method1(path, "split", zxv_string("."));
-  int n = (int)u_length(keys), i = 0;
-  if (n > 1) {
-    zx_value first = u_at(keys, 0);
-    if (u_length(first)) {
-      root = binding_node(root, first);
+static zx_value find_binding_node(zx_value root, zx_value name) {
+  if (u_is_undefined(name) || u_is(name, "") || u_is(name, ".") ||
+      zxv_equal(name, zxv_number(-1)) || zxv_equal(name, u_get(root, "name")) ||
+      zxv_equal(name, u_get(root, "uuid"))) {
+    return root;
+  }
+  zx_value skeleton = u_get(root, "skeleton");
+  if (zxv_truth(skeleton)) {
+    zx_value bone = zxv_method1(skeleton, "getBoneByName", name);
+    if (!u_is_undefined(bone)) {
+      return bone;
     }
-    i++;
   }
-  for (; i < n - 1; i++) {
-    root = zxv_get(root, u_at(keys, i));
+  return binding_node(root, name);
+}
+
+static zx_value track_field(zx_value text, zx_value offsets, int group) {
+  int at = 2 * group;
+  if (at + 1 >= (int)u_length(offsets) || u_int(offsets, at) < 0) {
+    return zxv_undefined();
   }
-  zx_value key = u_at(keys, n - 1);
-  int bracket = (int)zxv_as_number(zxv_method1(key, "indexOf", zxv_string("[")));
-  if (bracket >= 0) {
-    root = zxv_get(root, zxv_method2(key, "slice", zxv_number(0), zxv_number(bracket)));
-    key = zxv_method2(key, "slice", zxv_number(bracket + 1), zxv_number(-1));
+  int start = u_int(offsets, at);
+  return zxv_units(text, start, u_int(offsets, at + 1) - start);
+}
+
+/* Track names follow the r180 grammar. Directories are discarded, while
+ * dotted node names stay intact unless their suffix names a known object. */
+static zx_value parse_track_name(zx_value path) {
+  zx_value pattern =
+      zxv_pattern_compile(zxv_string("^(?:[^\\[\\].:/]+[/:])*([^\\[\\]:/]+)?"
+                                     "(?:\\.([^\\[\\].:/]+)(?:\\[(.+)\\])?)?"
+                                     "\\.([^\\[\\].:/]+)(?:\\[(.+)\\])?\\z"),
+                          0);
+  if (zxv_is_string(pattern)) {
+    zxv_throw(pattern);
+  }
+  zx_value match = zxv_pattern_match(pattern, path, 0, 0);
+  if (u_is_null(match)) {
+    zxv_throw(
+        zxv_concat(zxv_string("PropertyBinding: Cannot parse trackName: "), path));
+  }
+  zx_value name = track_field(path, match, 1), object = track_field(path, match, 2);
+  if (u_length(name)) {
+    int dot = (int)u_value_number(zxv_method1(name, "lastIndexOf", zxv_string(".")));
+    if (dot >= 0) {
+      zx_value suffix = zxv_units(name, dot + 1, u_length(name) - dot - 1);
+      if (u_is(suffix, "material") || u_is(suffix, "materials") ||
+          u_is(suffix, "bones") || u_is(suffix, "map")) {
+        object = suffix;
+        name = zxv_units(name, 0, dot);
+      }
+    }
+  }
+  return zxv_record("nodeName", name, "objectName", object, "objectIndex",
+                    track_field(path, match, 3), "propertyName",
+                    track_field(path, match, 4), "propertyIndex",
+                    track_field(path, match, 5));
+}
+
+static zx_value binding_static(zx_value op, zx_value args) {
+  zx_value text = u_at(args, 0);
+  if (zxv_as_number(op) == 0) {
+    return parse_track_name(text);
+  }
+  if (zxv_as_number(op) == 1) {
+    return find_binding_node(text, u_at(args, 1));
+  }
+  size_t n = u_length(text), length = 0;
+  unsigned short *units = malloc((n + 1) * sizeof(*units));
+  if (!units) {
+    zxv_throw(zxv_string("Cannot allocate node name"));
+  }
+  for (size_t i = 0; i < n; i++) {
+    unsigned c = u_code(text, i);
+    if (c != '[' && c != ']' && c != '.' && c != ':' && c != '/') {
+      units[length++] = u_length(zxv_method0(zxv_units(text, i, 1), "trim")) ? c : '_';
+    }
+  }
+  zx_value clean = zxv_units_from(units, length);
+  free(units);
+  return clean;
+}
+
+static void bind_path(zx_value obj) {
+  zx_value root = u_get(obj, "node"), parsed = u_get(obj, "parsedPath");
+  if (!zxv_truth(root)) {
+    root = find_binding_node(u_get(obj, "rootNode"), u_get(parsed, "nodeName"));
+    u_set(obj, "node", root);
+  }
+  zx_value object = u_get(parsed, "objectName"), index = u_get(parsed, "objectIndex");
+  if (zxv_truth(object) && u_is_object(root)) {
+    if (u_is(object, "bones")) {
+      zx_value skeleton = u_get(root, "skeleton");
+      root = zxv_truth(skeleton) ? u_get(skeleton, "bones") : zxv_undefined();
+      for (size_t i = 0; i < u_length(root); i++) {
+        if (zxv_equal(u_get(u_at(root, i), "name"), index)) {
+          index = zxv_number(i);
+          break;
+        }
+      }
+    } else if (u_is(object, "materials") ||
+               (u_is(object, "map") && u_is_undefined(u_get(root, "map")))) {
+      zx_value material = u_get(root, "material");
+      root = zxv_truth(material) ? zxv_get(material, object) : zxv_undefined();
+    } else {
+      root = zxv_get(root, object);
+    }
+    if (!u_is_undefined(index) && zxv_truth(root)) {
+      root = zxv_get(root, index);
+    }
   }
   if (!u_is_object(root) && !zxv_is_array(root)) {
     zxv_throw(zxv_string("Cannot find animation binding target"));
+  }
+  u_set(obj, "targetObject", root);
+  zx_value key = u_get(parsed, "propertyName"),
+           element = u_get(parsed, "propertyIndex");
+  if (!u_is_undefined(element)) {
+    if (u_is(key, "morphTargetInfluences")) {
+      zx_value names = u_get(root, "morphTargetDictionary");
+      if (u_is_object(names) && !u_is_undefined(zxv_get(names, element))) {
+        element = zxv_get(names, element);
+      }
+    }
+    root = zxv_get(root, key);
+    key = element;
+    if (!u_is_object(root) && !zxv_is_array(root)) {
+      zxv_throw(zxv_string("Cannot index animation binding target"));
+    }
   }
   u_set(obj, "_target", root);
   u_set(obj, "_key", key);
@@ -50,6 +158,7 @@ static zx_value binding_op(zx_value cap, zx_value args) {
   zx_value obj = u_at(cap, 0), buf = u_at(args, 0);
   int op = u_int(cap, 1), offset = u_int(args, 1);
   if (op == 3) {
+    u_set(obj, "node", zxv_null());
     u_set(obj, "_target", zxv_null());
     return zxv_undefined();
   }
@@ -75,6 +184,14 @@ static zx_value binding_op(zx_value cap, zx_value args) {
     zxv_set(target, key, u_at(buf, offset));
   } else {
     write_index(buf, offset, v);
+  }
+  if (op) {
+    zx_value owner = u_get(obj, "targetObject");
+    if (zxv_truth(u_get(owner, "isMaterial"))) {
+      u_set(owner, "needsUpdate", zxv_boolean(1));
+    } else if (zxv_truth(u_get(owner, "isObject3D"))) {
+      u_set(owner, "matrixWorldNeedsUpdate", zxv_boolean(1));
+    }
   }
   return zxv_undefined();
 }
@@ -530,6 +647,9 @@ static zx_value playback_item(int kind, zx_value args) {
   if (kind == BINDING) {
     u_set(obj, "rootNode", a);
     u_set(obj, "path", b);
+    zx_value parsed = zxv_truth(d) ? d : parse_track_name(b);
+    u_set(obj, "parsedPath", parsed);
+    u_set(obj, "node", find_binding_node(a, u_get(parsed, "nodeName")));
     const char *names[] = {"getValue", "setValue", "bind", "unbind"};
     motion_methods(obj, names, u_count(names), kind, binding_op);
   }

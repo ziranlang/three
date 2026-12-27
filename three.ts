@@ -3139,7 +3139,17 @@ export const AnimationUtils = motion.AnimationUtils as {
   sortedArray(values: any[], stride: number, order: number[]): any[];
 };
 
+export interface TrackPath {
+  nodeName?: string;
+  objectName?: string;
+  objectIndex?: string;
+  propertyName: string;
+  propertyIndex?: string;
+}
+
 export interface PropertyBinding {
+  node: Object3D | null;
+  parsedPath: TrackPath;
   rootNode: Object3D;
   path: string;
   bind(): void;
@@ -3149,7 +3159,10 @@ export interface PropertyBinding {
 }
 
 export const PropertyBinding = motion.PropertyBinding as {
-  new (root: Object3D, path: string): PropertyBinding;
+  new (root: Object3D, path: string, parsedPath?: TrackPath): PropertyBinding;
+  parseTrackName(path: string): TrackPath;
+  sanitizeNodeName(name: string): string;
+  findNode(root: Object3D, nodeName: string | number): Object3D | null;
 };
 
 export interface PropertyMixer {

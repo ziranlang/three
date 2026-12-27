@@ -468,6 +468,10 @@ zx_value three_motion(void) {
       u_set(ctor, "parse", zxv_bind(read_clip, zxv_undefined()));
       u_set(ctor, "toJSON", zxv_bind(clip_data, zxv_undefined()));
       u_set(ctor, "findByName", zxv_bind(clip_by_name, zxv_undefined()));
+    } else if (i == BINDING) {
+      u_set(ctor, "parseTrackName", zxv_bind(binding_static, zxv_number(0)));
+      u_set(ctor, "findNode", zxv_bind(binding_static, zxv_number(1)));
+      u_set(ctor, "sanitizeNodeName", zxv_bind(binding_static, zxv_number(2)));
     } else if (i >= KEY && i <= STRING_KEY) {
       u_set(ctor, "toJSON", zxv_bind(track_data, zxv_undefined()));
     }
