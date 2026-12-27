@@ -3,13 +3,6 @@
 #include "space.h"
 #include "matrices.h"
 
-static void fill4(zx_value matrix4, const double *values) {
-  zx_value elements = u_get(matrix4, "elements");
-  for (int i = 0; i < 16; i++) {
-    zxv_set(elements, zxv_number(i), zxv_number(values[i]));
-  }
-}
-
 static void inverse4(zx_value target, zx_value source) {
   zxv_call1(u_get(target, "copy"), source);
   zxv_call0(u_get(target, "invert"));
@@ -75,26 +68,6 @@ static void world_euler_axes(XYZ r, XYZ *x, XYZ *y, XYZ *z) {
   *x = xyz(c * e, a * f + b * e * d, b * f - a * e * d);
   *y = xyz(-c * f, a * e - b * f * d, b * e + a * f * d);
   *z = xyz(d, -b * c, a * c);
-}
-
-/* Cameras and lights look down their negative Z axis. Other objects point
- * their positive Z axis at the target. */
-static void world_look_axes(XYZ eye, XYZ target, XYZ up, XYZ *x, XYZ *y, XYZ *z) {
-  *z = unit3(minus3(eye, target));
-  if (!len3(*z)) {
-    z->z = 1;
-  }
-  *x = unit3(cross3(up, *z));
-  if (!len3(*x)) {
-    if (fabs(up.z) == 1) {
-      z->x += .0001;
-    } else {
-      z->z += .0001;
-    }
-    *z = unit3(*z);
-    *x = unit3(cross3(up, *z));
-  }
-  *y = cross3(*z, *x);
 }
 
 static void world_local(zx_value node, double *m) {

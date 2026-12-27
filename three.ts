@@ -1156,6 +1156,27 @@ export interface Matrix4 {
     zy: number
   ): Matrix4;
   extractRotation(source: Matrix4Elements): Matrix4;
+  lookAt(eye: Point3, target: Point3, up: Point3): Matrix4;
+  makePerspective(
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+    near: number,
+    far: number,
+    coordinateSystem?: number,
+    reversedDepth?: boolean
+  ): Matrix4;
+  makeOrthographic(
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+    near: number,
+    far: number,
+    coordinateSystem?: number,
+    reversedDepth?: boolean
+  ): Matrix4;
   isMatrix4: boolean;
   elements: number[];
   identity(): Matrix4;

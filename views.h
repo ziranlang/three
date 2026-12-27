@@ -55,28 +55,10 @@ static void projection(zx_value cam, int ortho) {
     w = dx * u_num(view, "width");
     h = dy * u_num(view, "height");
   }
-  double a = (2 * l + w) / w, b = (2 * t - h) / h;
-  int gpu = u_num(cam, "coordinateSystem") == 2001;
-  double c = ortho ? -(gpu ? 1 : 2) / (f - n) : -(gpu ? f : f + n) / (f - n),
-         d = ortho ? -(gpu ? n : f + n) / (f - n) : -(gpu ? 1 : 2) * f * n / (f - n);
-  double m[] = {2 * (ortho ? 1 : n) / w,
-                0,
-                0,
-                0,
-                0,
-                2 * (ortho ? 1 : n) / h,
-                0,
-                0,
-                ortho ? 0 : a,
-                ortho ? 0 : b,
-                c,
-                ortho ? 0 : -1,
-                ortho ? -a : 0,
-                ortho ? -b : 0,
-                d,
-                ortho ? 1 : 0};
   zx_value proj = u_get(cam, "projectionMatrix");
-  fill4(proj, m);
+  matrix_projection(proj, ortho, l, l + w, t, t - h, n, f,
+                    u_get(cam, "coordinateSystem"),
+                    zxv_truth(u_get(cam, "_reversedDepth")));
   inverse4(u_get(cam, "projectionMatrixInverse"), proj);
 }
 

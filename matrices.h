@@ -1,7 +1,77 @@
 #ifndef THREE_MATRICES_H
 #define THREE_MATRICES_H
 #include "../ui/components.h"
-#include "../math/ziran_vector3.h"
+#include "space.h"
+
+static void fill4(zx_value matrix4, const double *values) {
+  zx_value elements = u_get(matrix4, "elements");
+  for (int i = 0; i < 16; i++) {
+    zxv_set(elements, zxv_number(i), zxv_number(values[i]));
+  }
+}
+
+/* Cameras and lights look down their negative Z axis. Other objects point
+ * their positive Z axis at the target. */
+static void world_look_axes(XYZ eye, XYZ target, XYZ up, XYZ *x, XYZ *y, XYZ *z) {
+  *z = unit3(minus3(eye, target));
+  if (!len3(*z)) {
+    z->z = 1;
+  }
+  *x = unit3(cross3(up, *z));
+  if (!len3(*x)) {
+    if (fabs(up.z) == 1) {
+      z->x += .0001;
+    } else {
+      z->z += .0001;
+    }
+    *z = unit3(*z);
+    *x = unit3(cross3(up, *z));
+  }
+  *y = cross3(*z, *x);
+}
+
+/* Three r180 uses a zero-to-one clip depth for WebGPU and for both
+ * reversed-depth projections. Keep the public elements array in place. */
+static void matrix_projection(zx_value target, int ortho, double l, double r, double t,
+                              double b, double n, double f, zx_value system,
+                              int reversed) {
+  int gpu = zxv_equal(system, zxv_number(2001));
+  if (!reversed && !gpu && !u_is_undefined(system) &&
+      !zxv_equal(system, zxv_number(2000))) {
+    zxv_throw(zxv_concat(
+        zxv_string(
+            ortho ? "THREE.Matrix4.makeOrthographic(): Invalid coordinate system: "
+                  : "THREE.Matrix4.makePerspective(): Invalid coordinate system: "),
+        zxv_to_string(system)));
+    return;
+  }
+  double width = r - l, height = t - b, depth = f - n;
+  double a = (r + l) / width, y = (t + b) / height, c, d;
+  if (reversed) {
+    c = (ortho ? 1 : n) / depth;
+    d = (ortho ? f : f * n) / depth;
+  } else {
+    c = ortho ? -(gpu ? 1 : 2) / depth : -(gpu ? f : f + n) / depth;
+    d = ortho ? -(gpu ? n : f + n) / depth : -(gpu ? 1 : 2) * f * n / depth;
+  }
+  double values[16] = {2 * (ortho ? 1 : n) / width,
+                       0,
+                       0,
+                       0,
+                       0,
+                       2 * (ortho ? 1 : n) / height,
+                       0,
+                       0,
+                       ortho ? 0 : a,
+                       ortho ? 0 : y,
+                       c,
+                       ortho ? 0 : -1,
+                       ortho ? -a : 0,
+                       ortho ? -y : 0,
+                       d,
+                       ortho ? 1 : 0};
+  fill4(target, values);
+}
 
 static zx_value matrix(int rank, zx_value args);
 
@@ -232,7 +302,10 @@ enum {
   MAT_AXIS_SCALE,
   MAT_MAX_SCALE,
   MAT_SHEAR,
-  MAT_ROTATION
+  MAT_ROTATION,
+  MAT_LOOK_AT,
+  MAT_PERSPECTIVE,
+  MAT_ORTHOGRAPHIC
 };
 
 static zx_value matrix_extra(zx_value capture, zx_value args) {
@@ -316,6 +389,20 @@ static zx_value matrix_extra(zx_value capture, zx_value args) {
     for (int i = 0; i < 6; i++) {
       zxv_set(e, zxv_number(indices[i]), u_at(args, i));
     }
+  } else if (op == MAT_PERSPECTIVE || op == MAT_ORTHOGRAPHIC) {
+    matrix_projection(self, op == MAT_ORTHOGRAPHIC, u_at_number(args, 0),
+                      u_at_number(args, 1), u_at_number(args, 2), u_at_number(args, 3),
+                      u_at_number(args, 4), u_at_number(args, 5), u_at(args, 6),
+                      zxv_truth(u_at(args, 7)));
+  } else if (op == MAT_LOOK_AT) {
+    XYZ axes[3];
+    world_look_axes(coord(first), coord(u_at(args, 1)), coord(u_at(args, 2)), &axes[0],
+                    &axes[1], &axes[2]);
+    for (int i = 0; i < 3; i++) {
+      zxv_set(e, zxv_number(4 * i), zxv_number(axes[i].x));
+      zxv_set(e, zxv_number(4 * i + 1), zxv_number(axes[i].y));
+      zxv_set(e, zxv_number(4 * i + 2), zxv_number(axes[i].z));
+    }
   } else if (op == MAT_ROTATION) {
     zx_value other = u_get(first, "elements");
     for (int i = 0; i < 12; i += 4) {
@@ -376,8 +463,11 @@ static zx_value matrix(int n, zx_value args) {
                            "scale",
                            "getMaxScaleOnAxis",
                            "makeShear",
-                           "extractRotation"};
-    for (int i = 0; i <= MAT_ROTATION; i++) {
+                           "extractRotation",
+                           "lookAt",
+                           "makePerspective",
+                           "makeOrthographic"};
+    for (int i = 0; i <= MAT_ORTHOGRAPHIC; i++) {
       if (i <= MAT_BASIS || (n == 3 ? i < MAT_FROM3 : i >= MAT_FROM3)) {
         u_set(obj, extra[i], u_bind(matrix_extra, obj, i, n));
       }
