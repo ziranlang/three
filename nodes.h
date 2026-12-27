@@ -1490,8 +1490,10 @@ static zx_value node_construct(zx_value cap, zx_value args) {
       node_buffer(obj, "position", number_list(outline, 24), 3);
       zxv_call1(u_get(u_get(mat, "color"), "set"), three_option(d, 0xffff00));
       u_set(mat, "toneMapped", zxv_boolean(0));
-      zxv_call1(u_get(obj, "add"),
-                tinted_mesh(obj, three_plane(zxv_number(2), zxv_number(2)), .2));
+      zxv_call1(u_get(obj, "add"), tinted_mesh(obj,
+                                               zxv_call2(u_get(api, "PlaneGeometry"),
+                                                         zxv_number(2), zxv_number(2)),
+                                               .2));
     }
     if (k == CAMERA_GUIDE) {
       u_set(obj, "camera", a);

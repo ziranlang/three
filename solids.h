@@ -16,7 +16,11 @@ enum {
   KNOT,
   TUBE,
   EDGES,
-  WIRE
+  WIRE,
+  SOLID_PLANE,
+  SOLID_BOX,
+  SOLID_SPHERE,
+  SOLID_CIRCLE
 };
 
 typedef struct {
@@ -28,7 +32,9 @@ static const char *solid_name(int k) {
       "PolyhedronGeometry",  "TetrahedronGeometry",  "OctahedronGeometry",
       "IcosahedronGeometry", "DodecahedronGeometry", "LatheGeometry",
       "CapsuleGeometry",     "TorusGeometry",        "TorusKnotGeometry",
-      "TubeGeometry",        "EdgesGeometry",        "WireframeGeometry"};
+      "TubeGeometry",        "EdgesGeometry",        "WireframeGeometry",
+      "PlaneGeometry",       "BoxGeometry",          "SphereGeometry",
+      "CircleGeometry"};
   return names[k];
 }
 
@@ -54,10 +60,11 @@ static void vertex3(SurfaceData s, XYZ point, XYZ normal, double u, double v) {
   u_push(s.uv, zxv_number(v));
 }
 
-static void grid_faces(SurfaceData s, int rows, int cols, int orientation) {
+static void grid_faces_at(SurfaceData s, int rows, int cols, int orientation,
+                          int offset) {
   for (int i = 0; i < rows; i++) {
     for (int j = 0; j < cols; j++) {
-      int a = i * (cols + 1) + j, b = a + cols + 1, c = b + 1, d = a + 1;
+      int a = offset + i * (cols + 1) + j, b = a + cols + 1, c = b + 1, d = a + 1;
       if (orientation == 1) {
         int t = b;
         b = a;
@@ -76,6 +83,12 @@ static void grid_faces(SurfaceData s, int rows, int cols, int orientation) {
     }
   }
 }
+
+static void grid_faces(SurfaceData s, int rows, int cols, int orientation) {
+  grid_faces_at(s, rows, cols, orientation, 0);
+}
+
+#include "primitives.h"
 
 static void polygon_face(SurfaceData s, XYZ a, XYZ b, XYZ c, double radius,
                          int smooth) {
@@ -370,7 +383,9 @@ static void surface_attribute(zx_value geo, const char *key, zx_value array, int
  * Keep the supplied values here, before tessellation rounds segment counts. */
 static zx_value solid_parameters(zx_value curves, int kind, zx_value args, int json) {
   zx_value fields = zxv_object();
-  if (kind <= DODECA) {
+  if (kind >= SOLID_PLANE) {
+    primitive_defaults(fields, kind);
+  } else if (kind <= DODECA) {
     if (kind == POLY) {
       u_set(fields, "vertices", zxv_array());
       u_set(fields, "indices", zxv_array());
@@ -484,7 +499,15 @@ static zx_value build_solid(zx_value cap, zx_value input) {
     u_set(geo, "toJSON", zxv_bind(tube_json, geo));
   }
   SurfaceData s = {zxv_array(), zxv_array(), zxv_array(), zxv_array()};
-  if (kind <= DODECA) {
+  if (kind >= SOLID_PLANE) {
+    if (kind == SOLID_CIRCLE) {
+      circle_faces(s, params);
+    } else if (kind == SOLID_SPHERE) {
+      sphere_faces(s, params);
+    } else {
+      rectangular_faces(geo, s, params, kind == SOLID_BOX);
+    }
+  } else if (kind <= DODECA) {
     poly_faces(s, kind, args);
   } else if (kind == LATHE) {
     lathe_faces(s, args);
@@ -513,9 +536,9 @@ static zx_value build_solid(zx_value cap, zx_value input) {
 
 zx_value three_solids(void) {
   zx_value api = zxv_object();
-  for (int i = 0; i <= WIRE; i++) {
+  for (int i = 0; i <= SOLID_CIRCLE; i++) {
     zx_value ctor = u_bind(build_solid, api, i, 0);
-    if (i <= TUBE) {
+    if (i <= TUBE || i >= SOLID_PLANE) {
       u_set(ctor, "fromJSON", u_bind(build_solid, api, i, 1));
     }
     u_set(api, solid_name(i), ctor);

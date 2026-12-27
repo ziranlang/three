@@ -327,26 +327,6 @@ static zx_value dimension(zx_value value, double default_value) {
   return u_is_undefined(value) ? zxv_number(default_value) : value;
 }
 
-zx_value three_plane(zx_value w, zx_value h) {
-  return geometry(zxv_string("planeGeometry"),
-                  zxv_list(dimension(w, 1), dimension(h, 1)));
-}
-
-zx_value three_box(zx_value w, zx_value h, zx_value d) {
-  return geometry(zxv_string("boxGeometry"),
-                  zxv_list(dimension(w, 1), dimension(h, 1), dimension(d, 1)));
-}
-
-zx_value three_sphere(zx_value r, zx_value w, zx_value h) {
-  return geometry(zxv_string("sphereGeometry"),
-                  zxv_list(dimension(r, 1), dimension(w, 32), dimension(h, 16)));
-}
-
-zx_value three_circle(zx_value r, zx_value segments) {
-  return geometry(zxv_string("circleGeometry"),
-                  zxv_list(dimension(r, 1), dimension(segments, 32)));
-}
-
 static zx_value light(zx_value tag, const char *type, zx_value color,
                       zx_value intensity) {
   zx_value node = object3d(tag, type);

@@ -238,9 +238,9 @@ static void render_surface(zx_value obj) {
     if (u_is_undefined(zxv_get(obj, key))) {
       continue;
     }
-    zxv_define_property(props, key,
-                        zxv_record("get", zxv_bind(surface_value, zxv_list(obj, key)),
-                                   "enumerable", zxv_boolean(1)));
+    /* Scene traversal enumerates element data slots and calls bound values
+     * on each frame. Accessor properties are not element slots. */
+    zxv_set(props, key, zxv_bind(surface_value, zxv_list(obj, key)));
   }
 }
 

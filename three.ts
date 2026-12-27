@@ -113,10 +113,6 @@ import {
   three_basic,
   three_standard,
   three_lambert,
-  three_plane,
-  three_box,
-  three_sphere,
-  three_circle,
   three_directional,
   three_ambient,
   three_hemisphere
@@ -259,7 +255,7 @@ export interface Mesh extends Object3D, MorphTargets {
   readonly isMesh: true;
   count: number;
   geometry: Element | BufferGeometry | RadialGeometry;
-  material: Element | ShaderMaterial;
+  material: Element | MaterialProperties;
   getVertexPosition(index: number, target: Vector3): Vector3;
   copy(source: Mesh, recursive?: boolean): Mesh;
   clone(recursive?: boolean): Mesh;
@@ -268,23 +264,9 @@ export interface Mesh extends Object3D, MorphTargets {
 export const Mesh = three_mesh as unknown as {
   new (
     geometry: Element | BufferGeometry | RadialGeometry,
-    material: Element | ShaderMaterial
+    material: Element | MaterialProperties
   ): Mesh;
 };
-export const PlaneGeometry = function (...args: any[]) {
-  return three_plane(args[0], args[1]);
-} as unknown as { new (width?: number, height?: number): Element };
-export const BoxGeometry = function (...args: any[]) {
-  return three_box(args[0], args[1], args[2]);
-} as unknown as { new (width?: number, height?: number, depth?: number): Element };
-export const SphereGeometry = function (...args: any[]) {
-  return three_sphere(args[0], args[1], args[2]);
-} as unknown as {
-  new (radius?: number, widthSegments?: number, heightSegments?: number): Element;
-};
-export const CircleGeometry = function (...args: any[]) {
-  return three_circle(args[0], args[1]);
-} as unknown as { new (radius?: number, segments?: number): Element };
 
 export interface DirectionalLight extends Light {
   readonly isDirectionalLight: boolean;
@@ -3462,6 +3444,53 @@ export interface SolidGeometry extends BufferGeometry {
   copy(source: SolidGeometry): SolidGeometry;
 }
 
+export interface PrimitiveGeometry extends SolidGeometry, Element {
+  clone(): PrimitiveGeometry;
+  copy(source: SolidGeometry): PrimitiveGeometry;
+}
+
+export const PlaneGeometry = solids.PlaneGeometry as {
+  fromJSON(data: Record<string, any>): PrimitiveGeometry;
+  new (
+    width?: number,
+    height?: number,
+    widthSegments?: number,
+    heightSegments?: number
+  ): PrimitiveGeometry;
+};
+export const BoxGeometry = solids.BoxGeometry as {
+  fromJSON(data: Record<string, any>): PrimitiveGeometry;
+  new (
+    width?: number,
+    height?: number,
+    depth?: number,
+    widthSegments?: number,
+    heightSegments?: number,
+    depthSegments?: number
+  ): PrimitiveGeometry;
+};
+export const SphereGeometry = solids.SphereGeometry as {
+  fromJSON(data: Record<string, any>): PrimitiveGeometry;
+  new (
+    radius?: number,
+    widthSegments?: number,
+    heightSegments?: number,
+    phiStart?: number,
+    phiLength?: number,
+    thetaStart?: number,
+    thetaLength?: number
+  ): PrimitiveGeometry;
+};
+export const CircleGeometry = solids.CircleGeometry as {
+  fromJSON(data: Record<string, any>): PrimitiveGeometry;
+  new (
+    radius?: number,
+    segments?: number,
+    thetaStart?: number,
+    thetaLength?: number
+  ): PrimitiveGeometry;
+};
+
 export interface TubeGeometry extends SolidGeometry {
   clone(): TubeGeometry;
   tangents: Vector3[];
@@ -3546,6 +3575,7 @@ export const WireframeGeometry = solids.WireframeGeometry as {
 import { three_nodes } from "./objects.c";
 
 const nodes: any = three_nodes({
+  PlaneGeometry,
   InterleavedBuffer,
   InterleavedBufferAttribute,
   InstancedBufferAttribute,
