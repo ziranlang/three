@@ -61,6 +61,24 @@ static double scale(zx_value attr, int format) {
   return modulus(format) / (is_signed(format) ? 2 : 1) - 1;
 }
 
+/* An attribute array can be passed to another view or instanced buffer.
+ * Keep its storage format separate from a Float16 attribute's decoding. */
+static void describe_storage(zx_value array, int format) {
+  zxv_define_property(array, zxv_string("_threeStorage"),
+                      zxv_record("value", zxv_number(format == F16 ? U16 : format)));
+}
+
+static int storage_format(zx_value array) {
+  zx_value value = u_get(array, "_threeStorage");
+  return zxv_is_number(value) ? (int)zxv_as_number(value) : RAW;
+}
+
+static zx_value duplicate_array(zx_value array) {
+  zx_value copy = zxv_method0(array, "slice");
+  describe_storage(copy, storage_format(array));
+  return copy;
+}
+
 static double read_component(zx_value attr, int index) {
   int format = (int)u_num(attr, "_format");
   double value = u_at_number(u_get(attr, "array"), index);
@@ -109,6 +127,8 @@ static zx_value access_component(zx_value captures, zx_value args) {
   return attr;
 }
 
+#include "attribute_ops.h"
+
 enum Operation { USAGE, RANGE, CLEAR, SET, GL_BUFFER, GL_TYPE, GL_SIZE, GL_COUNT };
 
 static zx_value modify_buffer(zx_value captures, zx_value args) {
@@ -156,6 +176,7 @@ static zx_value modify_buffer(zx_value captures, zx_value args) {
 zx_value three_gl_attribute(zx_value args) {
   zx_value a = zxv_record("isGLBufferAttribute", zxv_boolean(1), "name", zxv_string(""),
                           "version", zxv_number(0));
+  bind_dirty(a);
   u_set(a, "buffer", u_at(args, 0));
   u_set(a, "type", u_at(args, 1));
   u_set(a, "itemSize", u_at(args, 2));
@@ -170,6 +191,9 @@ zx_value three_gl_attribute(zx_value args) {
 }
 
 static void bind_storage(zx_value attr) {
+  bind_dirty(attr);
+  u_set(attr, "copy", zxv_bind(storage_copy, attr));
+  u_set(attr, "copyAt", zxv_bind(storage_row, attr));
   u_number(attr, "version", 0);
   u_number(attr, "usage", 35044);
   u_set(attr, "updateRanges", zxv_array());
@@ -197,6 +221,7 @@ static zx_value typed_copy(zx_value input, int format) {
       u_push(copy, zxv_number(stored(u_at_number(input, i), format)));
     }
   }
+  describe_storage(copy, format);
   return copy;
 }
 
@@ -205,18 +230,29 @@ static zx_value make_attribute(zx_value format_value, zx_value args) {
   zx_value attr = zxv_object(), source = u_at(args, 0), size = u_at(args, 1);
   int interleaved =
       u_is_object(source) && zxv_truth(u_get(source, "isInterleavedBuffer"));
-  zx_value array = interleaved ? u_get(source, "array") : typed_copy(source, format);
+  bind_row_transforms(attr, interleaved);
   u_set(attr, "name", zxv_string(""));
-  u_set(attr, "array", array);
   u_set(attr, "itemSize", size);
-  u_set(attr, "_format", format_value);
   u_set(attr, "normalized", zxv_boolean(u_int(args, interleaved ? 3 : 2)));
   if (interleaved) {
     u_set(attr, "isInterleavedBufferAttribute", zxv_boolean(1));
     u_set(attr, "data", source);
     u_set(attr, "offset", u_at(args, 2));
-    u_set(attr, "count", u_get(source, "count"));
+    link_view_field(attr, "_format");
+    link_view_field(attr, "array");
+    link_view_field(attr, "count");
+    bind_dirty(attr);
   } else {
+    static unsigned next_attribute_id;
+    zxv_define_property(attr, zxv_string("id"),
+                        zxv_record("value", zxv_number(next_attribute_id++)));
+    zx_value array = typed_copy(source, format);
+    u_set(attr, "array", array);
+    u_number(attr, "_format", format == RAW ? storage_format(array) : format);
+    u_number(attr, "gpuType", 1015);
+    u_set(attr, "copyArray", u_bind(modify_buffer, attr, SET, 0));
+    u_set(attr, "clone", zxv_bind(attribute_clone, attr));
+    u_set(attr, "toJSON", zxv_bind(attribute_json, attr));
     u_set(attr, "isBufferAttribute", zxv_boolean(1));
     u_number(attr, "count",
              u_value_number(size) > 0 ? u_length(array) / u_value_number(size) : 0);
@@ -242,8 +278,10 @@ static zx_value make_attribute(zx_value format_value, zx_value args) {
 
 static zx_value interleaved_buffer(zx_value instanced, zx_value args) {
   zx_value data = zxv_object();
+  u_set(data, "uuid", three_uuid());
   u_set(data, "isInterleavedBuffer", zxv_boolean(1));
   u_set(data, "array", u_at(args, 0));
+  u_number(data, "_format", storage_format(u_at(args, 0)));
   u_set(data, "stride", u_at(args, 1));
   u_number(data, "count",
            u_at_number(args, 1) > 0 ? u_length(u_at(args, 0)) / u_at_number(args, 1)
@@ -358,7 +396,7 @@ static zx_value copy_attribute(zx_value attr, zx_value buffers) {
       }
     }
     if (!u_is_object(clone)) {
-      zx_value array = zxv_method0(u_get(source, "array"), "slice");
+      zx_value array = duplicate_array(u_get(source, "array"));
       clone = interleaved_buffer(
           u_get(source, "isInstancedInterleavedBuffer"),
           zxv_list(array, u_get(source, "stride"), u_get(source, "meshPerAttribute")));
@@ -379,6 +417,7 @@ static zx_value copy_attribute(zx_value attr, zx_value buffers) {
           : make_attribute(format, zxv_list(data, size, norm));
   u_set(copy, "name", u_get(attr, "name"));
   u_set(copy, "usage", u_get(attr, "usage"));
+  u_set(copy, "gpuType", u_get(attr, "gpuType"));
   return copy;
 }
 

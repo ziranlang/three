@@ -581,6 +581,7 @@ export const DataUtils = three_data_utils() as {
 };
 
 export interface BufferStorage {
+  set needsUpdate(value: boolean);
   array: number[];
   count: number;
   usage: number;
@@ -618,13 +619,50 @@ export interface AttributeComponents {
   setComponent(index: number, component: number, value: number): AttributeComponents;
 }
 
-export interface BufferAttribute extends AttributeComponents, BufferStorage {}
+interface AttributeTransform<T> {
+  applyMatrix4(matrix: Matrix4Elements): T;
+  applyNormalMatrix(matrix: Matrix3Elements): T;
+  transformDirection(matrix: Matrix4Elements): T;
+}
+
+export interface BufferAttribute
+  extends AttributeComponents, BufferStorage, AttributeTransform<BufferAttribute> {
+  setUsage(usage: number): BufferAttribute;
+  readonly id: number;
+  name: string;
+  gpuType: number;
+  copy(source: BufferAttribute): BufferAttribute;
+  copyAt(index: number, source: BufferAttribute, sourceIndex: number): BufferAttribute;
+  copyArray(array: ArrayLike<number>): BufferAttribute;
+  clone(): BufferAttribute;
+  toJSON(): {
+    itemSize: number;
+    type: string;
+    array: number[];
+    normalized: boolean;
+    name?: string;
+    usage?: number;
+    meshPerAttribute?: number;
+    isInstancedBufferAttribute?: boolean;
+  };
+  applyMatrix3(matrix: Matrix3Elements): BufferAttribute;
+}
 
 export interface InterleavedBuffer extends BufferStorage {
+  setUsage(usage: number): InterleavedBuffer;
+  readonly uuid: string;
+  copy(source: InterleavedBuffer): InterleavedBuffer;
+  copyAt(
+    index: number,
+    source: InterleavedBuffer,
+    sourceIndex: number
+  ): InterleavedBuffer;
   stride: number;
 }
 
-export interface InterleavedBufferAttribute extends AttributeComponents {
+export interface InterleavedBufferAttribute
+  extends AttributeComponents, AttributeTransform<InterleavedBufferAttribute> {
+  set needsUpdate(value: boolean);
   data: InterleavedBuffer;
   offset: number;
 }
@@ -635,10 +673,15 @@ export interface InstancedBufferAttribute extends BufferAttribute {
 }
 
 export interface InstancedInterleavedBuffer extends InterleavedBuffer {
+  readonly isInstancedInterleavedBuffer: boolean;
   meshPerAttribute: number;
 }
 
 export interface GLBufferAttribute {
+  readonly isGLBufferAttribute: boolean;
+  name: string;
+  readonly version: number;
+  set needsUpdate(value: boolean);
   buffer: unknown;
   type: number;
   itemSize: number;
