@@ -2151,6 +2151,8 @@ import { three_views } from "./objects.c";
 const views: any = three_views(SphericalHarmonics3);
 
 export interface Camera extends Object3D {
+  readonly isCamera: true;
+  readonly reversedDepth: boolean;
   up: Vector3;
   matrixWorld: Matrix4;
   matrixWorldInverse: Matrix4;
@@ -2162,6 +2164,15 @@ export interface Camera extends Object3D {
 }
 
 export interface ProjectionCamera extends Camera {
+  view: {
+    enabled: boolean;
+    fullWidth: number;
+    fullHeight: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    height: number;
+  } | null;
   near: number;
   far: number;
   zoom: number;
@@ -2178,6 +2189,8 @@ export interface ProjectionCamera extends Camera {
 }
 
 export interface PerspectiveCamera extends ProjectionCamera {
+  readonly isPerspectiveCamera: true;
+  getViewBounds(distance: number, min: Vector2, max: Vector2): void;
   fov: number;
   aspect: number;
   focus: number;
@@ -2192,6 +2205,7 @@ export interface PerspectiveCamera extends ProjectionCamera {
 }
 
 export interface OrthographicCamera extends ProjectionCamera {
+  readonly isOrthographicCamera: true;
   left: number;
   right: number;
   top: number;
@@ -2199,10 +2213,13 @@ export interface OrthographicCamera extends ProjectionCamera {
 }
 
 export interface ArrayCamera extends PerspectiveCamera {
+  readonly isArrayCamera: true;
+  isMultiViewCamera: boolean;
   cameras: PerspectiveCamera[];
 }
 
 export interface StereoCamera {
+  type: string;
   aspect: number;
   eyeSep: number;
   cameraL: PerspectiveCamera;
@@ -2240,6 +2257,9 @@ export const CubeCamera = views.CubeCamera as {
 };
 
 export interface Controls extends EventDispatcher {
+  keys: Record<string, string>;
+  mouseButtons: { LEFT: number | null; MIDDLE: number | null; RIGHT: number | null };
+  touches: { ONE: number | null; TWO: number | null };
   object: Object3D;
   enabled: boolean;
   domElement: any;
@@ -2255,14 +2275,19 @@ export interface WebXRController {
   getHandSpace(): Object3D;
   getGripSpace(): Object3D;
   getTargetRaySpace(): Object3D;
-  connect(input: any): void;
-  disconnect(input: any): void;
-  dispatchEvent(event: any): void;
+  connect(input: any): WebXRController;
+  disconnect(input: any): WebXRController;
+  dispatchEvent(event: any): WebXRController;
 }
 
 export const WebXRController = views.WebXRController as { new (): WebXRController };
 
 export interface LOD extends Object3D {
+  readonly isLOD: true;
+  matrixWorld: Matrix4;
+  updateMatrixWorld(force?: boolean): void;
+  update(camera: ProjectionCamera): void;
+  getCurrentLevel(): number;
   levels: { object: Object3D; distance: number; hysteresis: number }[];
   autoUpdate: boolean;
   addLevel(object: Object3D, distance?: number, hysteresis?: number): LOD;
@@ -2273,6 +2298,8 @@ export interface LOD extends Object3D {
 export const LOD = views.LOD as { new (): LOD };
 
 export interface RectAreaLight extends Light {
+  readonly isRectAreaLight: true;
+  power: number;
   width: number;
   height: number;
   clone(): RectAreaLight;
@@ -2288,6 +2315,7 @@ export const RectAreaLight = views.RectAreaLight as {
 };
 
 export interface LightProbe extends Light {
+  readonly isLightProbe: true;
   sh: SphericalHarmonics3;
   fromJSON(json: { intensity: number; sh: number[] }): LightProbe;
 }

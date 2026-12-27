@@ -1,6 +1,6 @@
 #ifndef THREE_VIEWS_H
 #define THREE_VIEWS_H
-#include "space.h"
+#include "world.h"
 #include "matrices.h"
 
 #define HALF_DEG 0.008726646259971648
@@ -42,40 +42,8 @@ static void inverse4(zx_value target, zx_value source) {
 }
 
 static void camera_world(zx_value obj) {
-  XYZ p = field3(obj, "position"), r = field3(obj, "rotation"),
-      s = field3(obj, "scale");
-  zx_value point = u_get(u_get(obj, "props"), "lookAt");
-  XYZ x, y, z;
-  if (zxv_is_array(point)) {
-    z = unit3(minus3(
-        p, xyz(u_at_number(point, 0), u_at_number(point, 1), u_at_number(point, 2))));
-    if (!len3(z)) {
-      z.z = 1;
-    }
-    XYZ up = field3(obj, "up");
-    x = unit3(cross3(up, z));
-    if (!len3(x)) {
-      if (fabs(up.z) == 1) {
-        z.x += .0001;
-      } else {
-        z.z += .0001;
-      }
-      z = unit3(z);
-      x = unit3(cross3(up, z));
-    }
-    y = cross3(z, x);
-  } else {
-    double a = cos(r.x), b = sin(r.x), c = cos(r.y), d = sin(r.y), e = cos(r.z),
-           f = sin(r.z);
-    x = xyz(c * e, a * f + b * e * d, b * f - a * e * d);
-    y = xyz(-c * f, a * e - b * f * d, b * e + a * f * d);
-    z = xyz(d, -b * c, a * c);
-  }
-  x = scale3(x, s.x);
-  y = scale3(y, s.y);
-  z = scale3(z, s.z);
-  double values[] = {x.x, x.y, x.z, 0, y.x, y.y, y.z, 0,
-                     z.x, z.y, z.z, 0, p.x, p.y, p.z, 1};
+  double values[16];
+  world_matrix(obj, values);
   zx_value world = u_get(obj, "matrixWorld");
   fill4(world, values);
   inverse4(u_get(obj, "matrixWorldInverse"), world);
@@ -132,6 +100,18 @@ static void projection(zx_value cam, int ortho) {
   inverse4(u_get(cam, "projectionMatrixInverse"), proj);
 }
 
+static zx_value reversed_depth(zx_value camera, zx_value args) {
+  (void)args;
+  return u_get(camera, "_reversedDepth");
+}
+
+/* Unproject both corners, retaining off-axis shifts and custom projections. */
+static XYZ view_corner(zx_value inverse, double sign, double distance) {
+  zx_value point = vec3(sign, sign, .5);
+  zxv_method1(point, "applyMatrix4", inverse);
+  return scale3(coord(point), -distance / u_num(point, "z"));
+}
+
 static zx_value camera_op(zx_value cap, zx_value args) {
   zx_value self = u_at(cap, 0), a = u_at(args, 0);
   int op = u_int(cap, 1), ortho = u_int(cap, 2) == CAM_ORTHO;
@@ -149,11 +129,15 @@ static zx_value camera_op(zx_value cap, zx_value args) {
   if (op == 3) {
     const char *keys[] = {"fullWidth", "fullHeight", "offsetX",
                           "offsetY",   "width",      "height"};
-    zx_value v = zxv_record("enabled", zxv_boolean(1));
+    zx_value v = u_get(self, "view");
+    if (!u_is_object(v)) {
+      v = zxv_object();
+      u_set(self, "view", v);
+    }
+    u_set(v, "enabled", zxv_boolean(1));
     for (int i = 0; i < 6; i++) {
       u_set(v, keys[i], u_at(args, i));
     }
-    u_set(self, "view", v);
     if (!ortho) {
       u_number(self, "aspect", u_at_number(args, 0) / u_at_number(args, 1));
     }
@@ -176,12 +160,17 @@ static zx_value camera_op(zx_value cap, zx_value args) {
   if (op == 9) {
     return zxv_number(atan(slope / u_num(self, "zoom")) / HALF_DEG);
   }
-  if (op == 10) {
-    zx_value e = u_get(u_get(self, "projectionMatrix"), "elements"),
-             target = u_at(args, 1);
-    double size = 2 * u_at_number(args, 0);
-    return zxv_call2(u_get(target, "set"), zxv_number(size / u_at_number(e, 0)),
-                     zxv_number(size / u_at_number(e, 5)));
+  if (op == 10 || op == 11) {
+    zx_value inverse = u_get(self, "projectionMatrixInverse"), target = u_at(args, 1);
+    double distance = u_at_number(args, 0);
+    XYZ lower = view_corner(inverse, -1, distance),
+        upper = view_corner(inverse, 1, distance);
+    if (op == 10) {
+      return put3(target, minus3(upper, lower));
+    }
+    put3(target, lower);
+    put3(u_at(args, 2), upper);
+    return zxv_undefined();
   }
   projection(self, ortho);
   return zxv_undefined();
@@ -192,6 +181,9 @@ static zx_value camera(int k, zx_value args) {
   zx_value obj = object3d(
       zxv_string(ortho ? "orthographicCamera" : "perspectiveCamera"), view_name(k));
   u_set(obj, "isCamera", zxv_boolean(1));
+  u_set(obj, "_reversedDepth", zxv_boolean(0));
+  zxv_define_property(obj, zxv_string("reversedDepth"),
+                      zxv_record("get", zxv_bind(reversed_depth, obj)));
   u_set(obj, "up", vec3(0, 1, 0));
   u_number(obj, "coordinateSystem", 2000);
   const char *matrixKeys[] = {"projectionMatrix", "projectionMatrixInverse",
@@ -203,14 +195,15 @@ static zx_value camera(int k, zx_value args) {
       "updateMatrixWorld", "getWorldDirection", "updateProjectionMatrix",
       "setViewOffset",     "clearViewOffset",   "getFilmWidth",
       "getFilmHeight",     "getFocalLength",    "setFocalLength",
-      "getEffectiveFOV",   "getViewSize"};
-  for (int i = 0; i < (k == CAM_BASE ? 2 : ortho ? 5 : 11); i++) {
+      "getEffectiveFOV",   "getViewSize",       "getViewBounds"};
+  for (int i = 0; i < (k == CAM_BASE ? 2 : ortho ? 5 : 12); i++) {
     u_set(obj, names[i], u_bind(camera_op, obj, i, k));
   }
   if (k == CAM_BASE) {
     return obj;
   }
   if (k == CAM_ARRAY) {
+    u_set(obj, "isMultiViewCamera", zxv_boolean(0));
     u_set(obj, "isArrayCamera", zxv_boolean(1));
     u_set(obj, "cameras", zxv_is_array(u_at(args, 0)) ? u_at(args, 0) : zxv_array());
     args = zxv_array();
@@ -274,7 +267,9 @@ static zx_value orient_cube(zx_value obj, zx_value args) {
 }
 
 static zx_value control_connect(zx_value obj, zx_value args) {
-  u_set(obj, "domElement", u_at(args, 0));
+  if (!u_is_undefined(u_at(args, 0))) {
+    u_set(obj, "domElement", u_at(args, 0));
+  }
   return zxv_undefined();
 }
 
@@ -309,7 +304,12 @@ static zx_value xr_op(zx_value cap, zx_value args) {
     zx_value space = u_get(obj, keys[i]);
     if (u_is_object(space)) {
       zxv_call1(u_get(space, "dispatchEvent"), event);
-      if (op == 5) {
+    }
+  }
+  if (op == 5) {
+    for (int i = 0; i < 3; i++) {
+      zx_value space = u_get(obj, keys[i]);
+      if (u_is_object(space)) {
         u_set(space, "visible", zxv_boolean(0));
       }
     }
@@ -321,7 +321,7 @@ static zx_value lod_op(zx_value cap, zx_value args) {
   zx_value obj = u_at(cap, 0), levels = u_get(obj, "levels"), arg = u_at(args, 0);
   int op = u_int(cap, 1), count = (int)u_length(levels);
   if (op == 0) {
-    double d = fabs(u_at_number(args, 1));
+    double d = u_is_undefined(u_at(args, 1)) ? 0 : fabs(u_at_number(args, 1));
     int i = 0;
     while (i < count && u_num(u_at(levels, i), "distance") <= d) {
       i++;
@@ -334,29 +334,61 @@ static zx_value lod_op(zx_value cap, zx_value args) {
   }
   if (op == 1) {
     for (int i = 0; i < count; i++) {
-      if (u_num(u_at(levels, i), "distance") == fabs(u_value_number(arg))) {
-        zxv_call1(u_get(obj, "remove"), u_get(u_at(levels, i), "object"));
+      if (zxv_equal(u_get(u_at(levels, i), "distance"), arg)) {
+        zx_value child = u_get(u_at(levels, i), "object");
         three_remove(levels, i);
+        zxv_call1(u_get(obj, "remove"), child);
         return zxv_boolean(1);
       }
     }
     return zxv_boolean(0);
   }
+  if (op == 3) {
+    return u_get(obj, "_currentLevel");
+  }
+  if (op == 4 && count <= 1) {
+    return zxv_undefined();
+  }
   if (!count) {
     return zxv_null();
+  }
+  double distance;
+  if (op == 4) {
+    zx_value e = u_get(u_get(arg, "matrixWorld"), "elements");
+    XYZ eye = xyz(u_at_number(e, 12), u_at_number(e, 13), u_at_number(e, 14));
+    zx_value m = u_get(u_get(obj, "matrixWorld"), "elements");
+    XYZ center = xyz(u_at_number(m, 12), u_at_number(m, 13), u_at_number(m, 14));
+    distance = len3(minus3(eye, center)) / u_num(arg, "zoom");
+  } else {
+    distance = u_value_number(arg);
   }
   int i = 1;
   for (; i < count; i++) {
     zx_value l = u_at(levels, i);
     double d = u_num(l, "distance");
     if (zxv_truth(u_get(u_get(l, "object"), "visible"))) {
-      d *= 1 - u_num(l, "hysteresis");
+      d -= d * u_num(l, "hysteresis");
     }
-    if (u_value_number(arg) < d) {
+    if (distance < d) {
       break;
     }
   }
+  if (op == 4) {
+    u_number(obj, "_currentLevel", i - 1);
+    for (int j = 0; j < count; ++j) {
+      u_set(u_get(u_at(levels, j), "object"), "visible", zxv_boolean(j == i - 1));
+    }
+    return zxv_undefined();
+  }
   return u_get(u_at(levels, i - 1), "object");
+}
+
+static zx_value lod_world(zx_value obj, zx_value args) {
+  (void)args;
+  double m[16];
+  world_matrix(obj, m);
+  fill4(u_get(obj, "matrixWorld"), m);
+  return zxv_undefined();
 }
 
 static zx_value probe_read(zx_value self, zx_value args) {
@@ -415,6 +447,10 @@ static zx_value make_view(zx_value context, zx_value args) {
     u_set(obj, "object", arg);
     u_set(obj, "enabled", zxv_boolean(1));
     u_number(obj, "state", -1);
+    u_set(obj, "keys", zxv_object());
+    u_set(obj, "mouseButtons",
+          zxv_record("LEFT", zxv_null(), "MIDDLE", zxv_null(), "RIGHT", zxv_null()));
+    u_set(obj, "touches", zxv_record("ONE", zxv_null(), "TWO", zxv_null()));
     u_set(obj, "domElement",
           u_is_undefined(u_at(args, 1)) ? zxv_null() : u_at(args, 1));
     u_set(obj, "connect", zxv_bind(control_connect, obj));
@@ -428,10 +464,15 @@ static zx_value make_view(zx_value context, zx_value args) {
   }
   if (k == LOD_NODE) {
     obj = object3d(zxv_string("group"), "LOD");
+    u_set(obj, "isLOD", zxv_boolean(1));
+    u_number(obj, "_currentLevel", 0);
+    u_set(obj, "matrixWorld", matrix(4, zxv_array()));
+    u_set(obj, "updateMatrixWorld", zxv_bind(lod_world, obj));
     u_set(obj, "levels", zxv_array());
     u_set(obj, "autoUpdate", zxv_boolean(1));
-    const char *names[] = {"addLevel", "removeLevel", "getObjectForDistance"};
-    for (int i = 0; i < 3; i++) {
+    const char *names[] = {"addLevel", "removeLevel", "getObjectForDistance",
+                           "getCurrentLevel", "update"};
+    for (int i = 0; i < 5; i++) {
       u_set(obj, names[i], u_bind(lod_op, obj, i, 0));
     }
   }
@@ -439,11 +480,17 @@ static zx_value make_view(zx_value context, zx_value args) {
     obj = light(zxv_string("group"), "RectAreaLight", arg, u_at(args, 1));
     u_set(obj, "width", three_option(u_at(args, 2), 10));
     u_set(obj, "height", three_option(u_at(args, 3), 10));
+    u_set(obj, "isRectAreaLight", zxv_boolean(1));
+    zx_value power =
+        zxv_bind(light_power, zxv_list(obj, zxv_number(3.141592653589793)));
+    zxv_define_property(obj, zxv_string("power"),
+                        zxv_record("get", power, "set", power));
     u_set(obj, "clone", zxv_bind(clone_area, obj));
   }
   if (k == PROBE_LIGHT) {
     obj = light(zxv_string("group"), "LightProbe", zxv_undefined(), u_at(args, 1));
     u_set(obj, "sh", u_is_undefined(arg) ? zxv_call0(u_at(context, 1)) : arg);
+    u_set(obj, "isLightProbe", zxv_boolean(1));
     u_set(obj, "fromJSON", zxv_bind(probe_read, obj));
   }
   return obj;

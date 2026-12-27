@@ -4,6 +4,7 @@
 
 - Texture sizes follow the current source, clones share image updates, copied render targets own their attachments, and video disposal cancels the pending frame request.
 - Material copies preserve independent clipping planes and shader settings. Physical features update the program version when switched on or off.
+- Cameras honor parent transforms and off-axis bounds. LOD switches with zoom and hysteresis, area light power follows size, and XR spaces hide after disconnect events.
 - Scene objects support property lookup and ancestor traversal, lights expose power and animation groups track cached objects by UUID.
 - Matrix3 inversion matches Three.js r180 rounding and signed zeros for translated and dense matrices.
 - Open 3D scenes with AVIF textures on older Android devices and report unreadable textures without aborting.
@@ -47,8 +48,7 @@
   materials. Apply ambient light outside the fragment light loop and skip
   unused joint lookups when skinning animated meshes.
 
-- Upload camera, lighting and fog values once per shader program per frame.
-  Preserve per-object transforms, material changes and custom uniform overrides.
+- Upload camera, lighting and fog values once per shader program per frame. Preserve per-object transforms, material changes and custom uniform overrides.
 
 - Read Android GLES frames directly into the presentation bitmap, preserving
   row stride and existing Canvas composition without an extra frame copy.

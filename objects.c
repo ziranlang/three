@@ -351,11 +351,17 @@ static zx_value radial_geometry(int kind, zx_value args) {
 
 static zx_value update_bones(zx_value root, zx_value args);
 
-/* Point and spot lights expose luminous intensity through the renderer's
- * live intensity property. Their luminous power uses different solid angles. */
+/* The area light uses its current emitting surface for both conversions. */
 static zx_value light_power(zx_value captures, zx_value args) {
   zx_value node = u_at(captures, 0);
   double solid_angle = u_at_number(captures, 1);
+  if (zxv_truth(u_get(node, "isRectAreaLight"))) {
+    double width = u_num(node, "width"), height = u_num(node, "height");
+    if (!u_length(args)) {
+      return zxv_number(u_num(node, "intensity") * width * height * solid_angle);
+    }
+    solid_angle = width * height * solid_angle;
+  }
   if (u_length(args)) {
     u_number(node, "intensity", u_at_number(args, 0) / solid_angle);
     return zxv_undefined();
