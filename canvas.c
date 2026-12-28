@@ -8,12 +8,14 @@ enum {
   CANVAS_ORTHOGRAPHIC,
   CANVAS_FLAT,
   CANVAS_LINEAR,
+  CANVAS_DPR,
   CANVAS_CHILDREN,
   CANVAS_FRAME
 };
 
 static const char *const bindings[] = {
-    "id", "className", "style", "camera", "orthographic", "flat", "linear", "children"};
+    "id", "className", "style", "camera", "orthographic", "flat", "linear",
+    "dpr", "children"};
 
 /* The callbacks of one children render pass. Each useFrame call during a
  * render registers here, and the canvas dispatches them every frame like the

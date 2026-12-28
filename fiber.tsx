@@ -59,6 +59,8 @@ export interface CanvasProps {
   flat?: boolean;
   /** Disable sRGB color management and output encoding. */
   linear?: boolean;
+  /** Positive render pixels per logical unit on native GLES. Omit for display scale. */
+  dpr?: number;
   /**
    * Monotonic milliseconds for animation. Return { scene: true } to update
    * live 3D bindings without rebuilding surrounding UI; return true (or void)
