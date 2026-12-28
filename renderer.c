@@ -127,6 +127,8 @@ struct ThreeRenderer {
   unsigned frame;
   int viewport[4];
   SkinPalette *palettes;
+  float (*joint_rows)[3][4];
+  size_t joint_capacity;
   uint64_t shader_ns, upload_ns, decode_ns;
 };
 
@@ -202,12 +204,11 @@ static const char *const standard_vertex =
     "out vec3 vColor;\n"
     "out float vFogDepth;\n"
     "#ifdef USE_SKINNING\n"
-    "mat4 jointMatrix(uint joint) {\n"
+    "mat3x4 jointRows(uint joint) {\n"
     "  int row = int(joint);\n"
-    "  return mat4(texelFetch(skinPalette, ivec2(0, row), 0),\n"
-    "              texelFetch(skinPalette, ivec2(1, row), 0),\n"
-    "              texelFetch(skinPalette, ivec2(2, row), 0),\n"
-    "              texelFetch(skinPalette, ivec2(3, row), 0));\n"
+    "  return mat3x4(texelFetch(skinPalette, ivec2(0, row), 0),\n"
+    "                texelFetch(skinPalette, ivec2(1, row), 0),\n"
+    "                texelFetch(skinPalette, ivec2(2, row), 0));\n"
     "}\n"
     "#endif\n"
     "void main() {\n"
@@ -219,12 +220,14 @@ static const char *const standard_vertex =
     "  }\n"
     "#ifdef USE_SKINNING\n"
     /* Keep influence order. A zero in one slot does not end the list. */
-    "  mat4 skin = jointMatrix(skinJoints.x) * skinWeights.x;\n"
-    "  if (skinWeights.y != 0.0) skin += jointMatrix(skinJoints.y) * skinWeights.y;\n"
-    "  if (skinWeights.z != 0.0) skin += jointMatrix(skinJoints.z) * skinWeights.z;\n"
-    "  if (skinWeights.w != 0.0) skin += jointMatrix(skinJoints.w) * skinWeights.w;\n"
-    "  local = skin * local;\n"
-    "  mat3 linear = mat3(skin);\n"
+    "  mat3x4 skin = jointRows(skinJoints.x) * skinWeights.x;\n"
+    "  if (skinWeights.y != 0.0) skin += jointRows(skinJoints.y) * skinWeights.y;\n"
+    "  if (skinWeights.z != 0.0) skin += jointRows(skinJoints.z) * skinWeights.z;\n"
+    "  if (skinWeights.w != 0.0) skin += jointRows(skinJoints.w) * skinWeights.w;\n"
+    /* The implicit affine row blends to the sum of the normalized weights. */
+    "  float w = skinWeights.x + skinWeights.y + skinWeights.z + skinWeights.w;\n"
+    "  local = vec4(local * skin, w);\n"
+    "  mat3 linear = transpose(mat3(skin));\n"
     "  localNormal = abs(determinant(linear)) > 1e-10\n"
     "      ? transpose(inverse(linear)) * localNormal : linear * localNormal;\n"
     "#endif\n"
@@ -1107,12 +1110,31 @@ static void use_skin_palette(ThreeRenderer *r, const ModelMaterial *model) {
     if (!size || size % row || size / row > 1024) {
       fail("invalid glTF joint palette size");
     }
+    size_t count = size / row;
+    if (count > r->joint_capacity) {
+      r->joint_rows = realloc(r->joint_rows, count * sizeof *r->joint_rows);
+      if (!r->joint_rows) {
+        fail("out of memory");
+      }
+      r->joint_capacity = count;
+    }
+    /* glTF joint transforms are affine. Pack their three rows once per pose
+     * so each vertex fetches translation alongside the linear transform. */
+    for (size_t i = 0; i < count; i++) {
+      float matrix[16];
+      memcpy(matrix, data + i * row, row);
+      for (int j = 0; j < 3; j++) {
+        for (int k = 0; k < 4; k++) {
+          r->joint_rows[i][j][k] = matrix[4 * k + j];
+        }
+      }
+    }
     if (fresh) {
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, (GLsizei)(size / row), 0, GL_RGBA,
-                   GL_FLOAT, data);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 3, (GLsizei)count, 0, GL_RGBA,
+                   GL_FLOAT, r->joint_rows);
     } else {
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, (GLsizei)(size / row), GL_RGBA,
-                      GL_FLOAT, data);
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 3, (GLsizei)count, GL_RGBA, GL_FLOAT,
+                      r->joint_rows);
     }
     p->revision = model->revision;
   }
@@ -1848,5 +1870,6 @@ void three_renderer_destroy(ThreeRenderer *r) {
       glDeleteProgram(r->standard[i].program);
     }
   }
+  free(r->joint_rows);
   free(r);
 }
