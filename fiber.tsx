@@ -93,6 +93,10 @@ export interface SkinnedModelProps {
   hiddenMeshes?: string[];
   /** Missing bones retain their rest-local rotation. */
   pose?: HumanoidPose | (() => HumanoidPose);
+  /** VRM blink weight from 0 (rest) to 1 (closed). */
+  blink?: number | (() => number);
+  /** Whole-model opacity from 0 to 1. Defaults to 1. */
+  opacity?: number;
   position?: Vector3 | (() => Vector3);
   rotation?: Vector3 | (() => Vector3);
   scale?: number | Vector3 | (() => number | Vector3);

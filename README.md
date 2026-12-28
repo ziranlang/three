@@ -272,9 +272,12 @@ import model from "./figure.bin";
 The shared renderer updates a floating-point joint palette and applies the
 four vertex influences to positions and normals in the vertex shader. It draws
 the selected scene with base-color factors, embedded PNG base textures, and
-opaque, masked, or blended materials. This interface supports skeletal poses.
-Morph expressions, VRM-specific materials, and picking against deformed meshes
-are outside its current scope.
+opaque, masked, or blended materials. Set `blink={1}` to close the eyes or pass a
+callback returning a weight from 0 to 1. The renderer combines the VRM blink
+binds once and applies position and normal deltas on the GPU before skinning.
+Models without a blink expression retain their authored appearance. `opacity`
+defaults to 1. Lower values blend over the scene after a depth pass hides rear
+surfaces of opaque and masked primitives. Authored blend layers remain translucent.
 
 ## Platforms
 

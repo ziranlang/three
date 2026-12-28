@@ -68,6 +68,8 @@ struct ThreeModel {
   size_t count, capacity;
   int first, image_first;
   unsigned revision;
+  int has_blink;
+  float blink, opacity;
 };
 
 /* Avoid reusing IDs after collection: a renderer may still cache their VBOs. */
@@ -201,7 +203,7 @@ static void register_model(ZxRuntime *r, ThreeModel *model, ZxValue images,
       }
     }
   }
-  model->capacity = (size_t)asset->skin_count + 128;
+  model->capacity = (size_t)asset->skin_count + (model->has_blink ? 256 : 128);
   model->first = reserve_handles(model->capacity);
   model->buffers = allocate(model->capacity, sizeof *model->buffers);
   Models *owner = NULL;
@@ -535,16 +537,26 @@ static UI_NATIVE(model_uniform) {
   UI_CONTEXT;
   ThreeModel *model = zx_userdata_data(context, &model_class);
   if (op) {
-    return zx_number(model->revision);
+    return zx_number(op == 2 ? model->blink : model->revision);
   }
   UI_SCOPE;
   UI_RETURN(vector(s, model->world[index], 16));
+}
+
+static float model_factor(ZxValue value) {
+  if (value.type != ZX_NUMBER || !isfinite(value.number)) {
+    zx_error("three: blink and opacity need finite numbers");
+  }
+  return (float)fmin(1, fmax(0, value.number));
 }
 
 static UI_NATIVE(model_children) {
   UI_SCOPE;
   ZxValue *captures = self.heap->items;
   ThreeModel *model = zx_userdata_data(captures[0], &model_class);
+  if (model->has_blink) {
+    model->blink = model_factor(u_eval(s, captures[4]));
+  }
   update_pose(r, model, u_eval(s, captures[1]), captures[3]);
   UI_RETURN(captures[2]);
 }
@@ -637,6 +649,51 @@ static int skin_attributes(ThreeModel *model, const ZxGltfPrimitive *primitive) 
   return id;
 }
 
+/* Combine authored binds once. The shader scales the result before skinning. */
+static int blink_attributes(ThreeModel *model, int mesh,
+                            const ZxGltfPrimitive *primitive) {
+  const ZxGltfModel *asset = model->asset;
+  size_t count =
+      asset->accessors[primitive->attributes[ZX_GLTF_ATTRIBUTE_POSITION]].count;
+  ThreeBlinkVertex *vertices = NULL;
+  int id = 0;
+  for (int i = 0; i < asset->vrm.blink_count; i++) {
+    const ZxGltfMorphBind *bind = &asset->morph_binds[asset->vrm.blink_first + i];
+    if (bind->mesh != mesh || !bind->weight) {
+      continue;
+    }
+    const ZxGltfTarget *target =
+        &asset->targets[primitive->target_first + bind->target];
+    for (int normal = 0; normal <= 1; normal++) {
+      int accessor = target->attributes[normal ? ZX_GLTF_ATTRIBUTE_NORMAL
+                                               : ZX_GLTF_ATTRIBUTE_POSITION];
+      if (accessor < 0) {
+        continue;
+      }
+      if (!vertices) {
+        vertices = allocate(count, sizeof *vertices);
+        id = add_buffer(model,
+                        (ModelBuffer){(const unsigned char *)vertices,
+                                      count * sizeof *vertices, THREE_MODEL_BLINK, 1});
+      }
+      for (size_t j = 0; j < count; j++) {
+        float delta[3];
+        float *out = normal ? vertices[j].normal : vertices[j].position;
+        if (!zx_gltf_read_float(asset, accessor, j, delta, 3)) {
+          zx_error("three: cannot read VRM blink target");
+        }
+        for (int k = 0; k < 3; k++) {
+          out[k] += bind->weight * delta[k];
+          if (!isfinite(out[k])) {
+            zx_error("three: invalid VRM blink delta");
+          }
+        }
+      }
+    }
+  }
+  return id;
+}
+
 static ZxValue primitive_element(UiScope *s, ZxValue state, ThreeModel *model,
                                  int node_index, const ZxGltfPrimitive *primitive) {
   const ZxGltfModel *asset = model->asset;
@@ -677,12 +734,23 @@ static ZxValue primitive_element(UiScope *s, ZxValue state, ThreeModel *model,
   } else {
     uniform(s, uniforms, "nodeMatrix", u_bind(s, model_uniform, state, 0, node_index));
   }
+  if (model->has_blink) {
+    int id = blink_attributes(model, node->mesh, primitive);
+    if (id) {
+      uniform(s, uniforms, "blinkAttributes", handle(s, id));
+      uniform(s, uniforms, "blink", u_bind(s, model_uniform, state, 2, 0));
+    }
+  }
+  if (model->opacity < 1) {
+    uniform(s, uniforms, "fadeGroup", zx_number(model->first));
+  }
   int blend = material->alpha_mode == ZX_GLTF_ALPHA_BLEND;
   ZxUiProperty props[] = {{"vertexShader", u_text(s, THREE_MODEL_MATERIAL)},
                           {"fragmentShader", u_text(s, THREE_MODEL_MATERIAL)},
                           {"uniforms", uniforms},
                           {"side", zx_number(material->double_sided ? 2 : 0)},
-                          {"transparent", zx_boolean(blend)},
+                          {"opacity", zx_number(model->opacity)},
+                          {"transparent", zx_boolean(blend || model->opacity < 1)},
                           {"depthWrite", zx_boolean(!blend)}};
   ZxValue shader = u_keep(s, zx_ui_element(s->runtime, "shaderMaterial", props,
                                            sizeof props / sizeof *props, NULL, 0));
@@ -760,6 +828,10 @@ UI_NATIVE(zx_three_skinned_model) {
       allocate((size_t)asset->node_count, sizeof *model->next_rotations);
   model->world = allocate((size_t)asset->node_count, sizeof *model->world);
   model->palette = allocate((size_t)asset->joint_count, sizeof *model->palette);
+  ZxValue blink = u_get(s, props, "blink");
+  ZxValue opacity = u_get(s, props, "opacity");
+  model->has_blink = blink.type != ZX_VOID && asset->vrm.blink_count;
+  model->opacity = opacity.type == ZX_VOID ? 1 : model_factor(opacity);
   register_model(r, model, self.heap->items[0], resource);
   for (int i = 0; i < asset->skin_count; i++) {
     const ZxGltfSkin *skin = &asset->skins[i];
@@ -787,8 +859,8 @@ UI_NATIVE(zx_three_skinned_model) {
     zx_error("three: glTF scene has no mesh primitives");
   }
   ZxValue pose = u_get(s, props, "pose");
-  ZxValue captures[] = {state, pose, meshes, pose_keys(s, asset, pose)};
-  ZxValue children = u_keep(s, zx_native_closure(r, model_children, captures, 4));
+  ZxValue captures[] = {state, pose, meshes, pose_keys(s, asset, pose), blink};
+  ZxValue children = u_keep(s, zx_native_closure(r, model_children, captures, 5));
   ZxUiProperty group[] = {{"position", u_get(s, props, "position")},
                           {"rotation", u_get(s, props, "rotation")},
                           {"scale", u_get(s, props, "scale")},

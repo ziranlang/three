@@ -41,13 +41,15 @@ enum {
   AttributeSkinJoints,
   AttributeSkinWeights,
   AttributeLineDistance,
+  AttributeBlinkPosition,
+  AttributeBlinkNormal,
   GeometryBufferCount,
 };
 
 typedef struct GeometryBuffer {
   uint64_t key;
   GLuint array, buffers[GeometryBufferCount + 1];
-  int skin_resource;
+  int skin_resource, blink_resource;
   GLsizei count;
   int indexed, has_normal, has_uv, has_color;
   unsigned last_used;
@@ -88,7 +90,7 @@ typedef struct {
       fog_near, fog_far, view_direction;
   GLint ambient_light, light_count, light_kind, light_color, light_ground,
       light_position, light_direction, light_params;
-  GLint skin_palette, model_alpha, standard_material;
+  GLint skin_palette, model_alpha, model_opacity, blink, standard_material;
   GLint point_size, point_scale, point_map, dash;
 } StandardProgram;
 
@@ -124,12 +126,13 @@ typedef struct {
   const Scene3dDraw *draw;
   float depth;
   size_t order;
+  float fade_group;
 } Item;
 
 typedef struct {
-  const AppImage *vertices, *palette, *map;
+  const AppImage *vertices, *palette, *map, *blink_vertices;
   const float *node_matrix, *color;
-  float revision, alpha_cutoff;
+  float revision, alpha_cutoff, blink, fade_group;
   int unlit, alpha, vertex_colors;
 } ModelMaterial;
 
@@ -178,6 +181,9 @@ static const char *const standard_vertex =
     "layout(location = 5) in vec4 skinWeights;\n"
     "uniform highp sampler2D skinPalette;\n"
     "#endif\n"
+    "layout(location = 7) in vec3 blinkPosition;\n"
+    "layout(location = 8) in vec3 blinkNormal;\n"
+    "uniform float blink;\n"
     "layout(location = 6) in float lineDistance;\n"
     "out float vLineDistance;\n"
     "uniform float pointSize;\n"
@@ -199,6 +205,10 @@ static const char *const standard_vertex =
     "void main() {\n"
     "  vec4 local = vec4(position, 1.0);\n"
     "  vec3 localNormal = normal;\n"
+    "  if (blink > 0.0) {\n"
+    "    local.xyz += blink * blinkPosition;\n"
+    "    localNormal += blink * blinkNormal;\n"
+    "  }\n"
     "#ifdef USE_SKINNING\n"
     /* Keep influence order. A zero in one slot does not end the list. */
     "  mat4 skin = jointMatrix(skinJoints.x) * skinWeights.x;\n"
@@ -208,7 +218,7 @@ static const char *const standard_vertex =
     "  local = skin * local;\n"
     "  mat3 linear = mat3(skin);\n"
     "  localNormal = abs(determinant(linear)) > 1e-10\n"
-    "      ? transpose(inverse(linear)) * normal : linear * normal;\n"
+    "      ? transpose(inverse(linear)) * localNormal : linear * localNormal;\n"
     "#endif\n"
     "  vec4 world = modelMatrix * local;\n"
     "  vWorldPosition = world.xyz;\n"
@@ -235,6 +245,7 @@ static const char *const standard_fragment_head =
     "uniform float roughness;\n"
     "uniform float metalness;\n"
     "uniform float alphaTest;\n"
+    "uniform float modelOpacity;\n"
     "uniform int modelAlpha;\n"
     "uniform bool pointMap;\n"
     "uniform vec3 dash;\n"
@@ -327,6 +338,7 @@ static const char *const standard_fragment_body =
     "  if (modelAlpha == 1 || modelAlpha == 2) {\n"
     "    diffuseColor.a = 1.0;\n"
     "  }\n"
+    "  diffuseColor.a *= modelOpacity;\n"
     "  vec3 outgoing = diffuseColor.rgb;\n"
     "  if (lit) {\n"
     "    vec3 normal = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);\n"
@@ -598,6 +610,8 @@ static void create_standard(StandardProgram *p, int kind) {
   p->roughness = glGetUniformLocation(program, "roughness");
   p->metalness = glGetUniformLocation(program, "metalness");
   p->alpha_test = glGetUniformLocation(program, "alphaTest");
+  p->blink = glGetUniformLocation(program, "blink");
+  p->model_opacity = glGetUniformLocation(program, "modelOpacity");
   p->model_alpha = glGetUniformLocation(program, "modelAlpha");
   p->standard_material = glGetUniformLocation(program, "standardMaterial");
   p->skin_palette = glGetUniformLocation(program, "skinPalette");
@@ -787,10 +801,12 @@ static const unsigned char *model_buffer(const AppImage *source, const char *mim
 }
 
 static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *g,
-                                       const AppImage *skin) {
+                                       const AppImage *skin, const AppImage *blink) {
+  int blink_resource = blink ? blink->resource : 0;
   int skin_resource = skin ? skin->resource : 0;
   for (GeometryBuffer *b = r->geometries; b; b = b->next) {
-    if (b->key == g->key && b->skin_resource == skin_resource) {
+    if (b->key == g->key && b->skin_resource == skin_resource &&
+        b->blink_resource == blink_resource) {
       b->last_used = r->frame;
       return b;
     }
@@ -801,6 +817,7 @@ static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *
   }
   b->key = g->key;
   b->skin_resource = skin_resource;
+  b->blink_resource = blink_resource;
   glGenVertexArrays(1, &b->array);
   glGenBuffers(GeometryBufferCount + 1, b->buffers);
   glBindVertexArray(b->array);
@@ -838,6 +855,22 @@ static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *
     glVertexAttribPointer(AttributeSkinWeights, 4, GL_FLOAT, GL_FALSE,
                           sizeof(ThreeSkinVertex),
                           (const void *)offsetof(ThreeSkinVertex, weights));
+  }
+  if (blink) {
+    size_t size;
+    const unsigned char *data = model_buffer(blink, THREE_MODEL_BLINK, &size);
+    if (size != g->vertex_count * sizeof(ThreeBlinkVertex)) {
+      fail("VRM blink attributes do not match the mesh");
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, b->buffers[AttributeBlinkPosition]);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)size, data, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(AttributeBlinkPosition);
+    glVertexAttribPointer(AttributeBlinkPosition, 3, GL_FLOAT, GL_FALSE,
+                          sizeof(ThreeBlinkVertex), NULL);
+    glEnableVertexAttribArray(AttributeBlinkNormal);
+    glVertexAttribPointer(AttributeBlinkNormal, 3, GL_FLOAT, GL_FALSE,
+                          sizeof(ThreeBlinkVertex),
+                          (const void *)offsetof(ThreeBlinkVertex, normal));
   }
   if (g->index_count) {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->buffers[GeometryBufferCount]);
@@ -972,7 +1005,9 @@ static ModelMaterial model_material(const Scene3dMaterial *material) {
   for (size_t index = 0; index < material->uniform_count; index++) {
     const Scene3dUniform *u = &material->uniforms[index];
     if (u->type == Scene3dUniformTexture) {
-      if (!strcmp(u->name, "jointAttributes")) {
+      if (!strcmp(u->name, "blinkAttributes")) {
+        model.blink_vertices = &u->image;
+      } else if (!strcmp(u->name, "jointAttributes")) {
         model.vertices = &u->image;
       } else if (!strcmp(u->name, "jointPalette")) {
         model.palette = &u->image;
@@ -984,7 +1019,11 @@ static ModelMaterial model_material(const Scene3dMaterial *material) {
     } else if (u->count == 4 && !strcmp(u->name, "baseColor")) {
       model.color = u->values;
     } else if (u->count == 1) {
-      if (!strcmp(u->name, "poseRevision")) {
+      if (!strcmp(u->name, "blink")) {
+        model.blink = u->values[0];
+      } else if (!strcmp(u->name, "fadeGroup")) {
+        model.fade_group = u->values[0];
+      } else if (!strcmp(u->name, "poseRevision")) {
         model.revision = u->values[0];
       } else if (!strcmp(u->name, "unlit")) {
         model.unlit = u->values[0] != 0;
@@ -1395,6 +1434,8 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   if (params.lit && !model->palette) {
     glUniform1i(p->standard_material, m->kind == Scene3dMaterialStandard);
   }
+  glUniform1f(p->blink, model->blink);
+  glUniform1f(p->model_opacity, model->fade_group ? m->opacity : 1);
   glUniform1i(p->model_alpha, model->alpha);
   glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
   glUniform1i(p->tone_mapped, params.tone_mapped);
@@ -1526,7 +1567,8 @@ static void set_line_width(const ThreeRenderer *r, const Scene3d *scene, float w
 static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw *d) {
   const Scene3dMaterial *m = d->material;
   ModelMaterial model = model_material(m);
-  GeometryBuffer *g = geometry_buffer(r, d->geometry, model.vertices);
+  GeometryBuffer *g =
+      geometry_buffer(r, d->geometry, model.vertices, model.blink_vertices);
   float transformed[16];
   const float *world = d->world;
   if (model.node_matrix) {
@@ -1613,8 +1655,14 @@ void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
     float x = w[12], y = w[13], z = w[14];
     float clip_z = m[2] * x + m[6] * y + m[10] * z + m[14];
     float clip_w = m[3] * x + m[7] * y + m[11] * z + m[15];
-    Item item = {d, clip_w != 0 ? clip_z / clip_w : clip_z, i};
+    Item item = {d, clip_w != 0 ? clip_z / clip_w : clip_z, i, 0};
     if (d->material->transparent) {
+      if (d->material->opacity < 1) {
+        item.fade_group = model_material(d->material).fade_group;
+        if (item.fade_group && !d->material->opacity) {
+          continue;
+        }
+      }
       transparent[transparent_count++] = item;
     } else {
       opaque[opaque_count++] = item;
@@ -1626,8 +1674,27 @@ void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   for (size_t i = 0; i < opaque_count; i++) {
     draw_item(r, scene, opaque[i].draw);
   }
-  for (size_t i = 0; i < transparent_count; i++) {
-    draw_item(r, scene, transparent[i].draw);
+  for (size_t i = 0; i < transparent_count;) {
+    size_t end = i + 1;
+    float group = transparent[i].fade_group;
+    if (group) {
+      /* Model primitives share a transform and stay adjacent in scene order.
+       * Resolve solid surfaces and cutouts before blending over the scene.
+       * Authored BLEND layers never occlude the surfaces behind them. */
+      while (end < transparent_count && transparent[end].fade_group == group) {
+        end++;
+      }
+      glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+      for (size_t j = i; j < end; j++) {
+        if (transparent[j].draw->material->depth_write) {
+          draw_item(r, scene, transparent[j].draw);
+        }
+      }
+      glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
+    for (; i < end; i++) {
+      draw_item(r, scene, transparent[i].draw);
+    }
   }
   free(opaque);
   free(transparent);
