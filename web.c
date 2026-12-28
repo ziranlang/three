@@ -132,7 +132,8 @@ static int image_value(void *host, ZxValue value, AppImage *out) {
     if (!app_load_image(&source)) {
       zx_error("three: glTF buffer is unavailable");
     }
-    if (!strncmp(source.mime, THREE_MODEL_MIME_PREFIX,
+    if (!strcmp(source.mime, "image/webp") ||
+        !strncmp(source.mime, THREE_MODEL_MIME_PREFIX,
                  sizeof THREE_MODEL_MIME_PREFIX - 1)) {
       *out = source;
       return 1;

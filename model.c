@@ -771,8 +771,9 @@ static ZxValue primitive_element(UiScope *s, ThreeModel *model, int node_index,
     if (primitive->attributes[uv] < 0) {
       zx_error("three: glTF base texture needs its UV attribute");
     }
-    if (strcmp(asset->images[image].mime, "image/png")) {
-      zx_error("three: glTF base textures must be embedded PNG images");
+    if (strcmp(asset->images[image].mime, "image/png") &&
+        strcmp(asset->images[image].mime, "image/webp")) {
+      zx_error("three: glTF base textures must be embedded PNG or WebP images");
     }
     uniform(s, uniforms, "baseTexture",
             handle(s, model->owner->base + model->image_first + image));

@@ -271,7 +271,7 @@ import model from "./figure.bin";
 
 The shared renderer updates a floating-point joint palette and applies the
 four vertex influences to positions and normals in the vertex shader. It draws
-the selected scene with base-color factors, embedded PNG base textures, and
+the selected scene with base-color factors, embedded PNG or EXT_texture_webp base textures, and
 opaque, masked, or blended materials. Set `blink={1}` to close the eyes or pass a
 callback returning a weight from 0 to 1. The renderer combines the VRM blink
 binds once and applies position and normal deltas on the GPU before skinning.

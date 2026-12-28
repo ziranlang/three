@@ -6,11 +6,10 @@ static ThreeModel *instance(ZxRuntime *r, ZxValue cache, ZxValue resource) {
   static const unsigned char pixel[] = {1, 2, 3, 4};
   static ZxGltfImage images[] = {
       {.data = pixel, .length = sizeof pixel, .mime = "image/png"},
-      {.data = pixel, .length = sizeof pixel, .mime = "image/png"}};
+      {.data = pixel, .length = sizeof pixel, .mime = "image/webp"}};
   ThreeModel *model = allocate(1, sizeof *model);
-  model->asset = allocate(1, sizeof *model->asset);
-  model->asset->images = images;
-  model->asset->image_count = 2;
+  static const ZxGltfModel asset = {.images = images, .image_count = 2};
+  model->asset = &asset;
   register_model(r, model, cache, resource);
   return model;
 }
@@ -46,6 +45,8 @@ int main(void) {
   assert(provider &&
          provider->load(provider->host, shared_image, &data, &length, &mime, &edge));
   assert(length == 4 && data[0] == 1 && !strcmp(mime, "image/png"));
+  assert(provider->load(provider->host, shared_image + 1, &data, &length, &mime, &edge));
+  assert(length == 4 && !strcmp(mime, "image/webp"));
   zx_collect(&first_runtime);
   ThreeModel *after_gc = instance(&first_runtime, cache, zx_number(7));
   assert(after_gc->image_first == same->image_first);
