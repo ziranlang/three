@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Animated canvases reuse unchanged material settings, geometry bindings and shader bindings and avoid querying the GPU for each frame’s viewport. Web canvases can resolve all four samples during composition. Materials can limit shading to a rectangle without moving geometry.
+- Animated canvases reuse unchanged material settings, geometry bindings and shader bindings and avoid querying the GPU for each frame’s viewport. Web canvases can resolve all four samples during composition. Materials can limit shading to a rectangle without moving geometry. Canvas supports `gl={{ samples: 4 }}` for hardware multisampling with one shader run per pixel, and materials support `alphaToCoverage` for antialiased cutouts. Both are off by default.
 - Android distinguishes canvases awaiting textures from intentionally empty scenes. Android reuses finished 3D frames when sliding between cards. Canvas supports `dpr` and `gl.antialias`. Single-sample scenes draw directly into the destination texture. Animated models use fewer joint texture reads.
 - Shaders with multiple textures show the correct images on their first frame.
 - Planes, boxes, spheres and circles expose indexed vertex buffers, support segment and arc settings, and preserve independent buffers on copy and JSON reconstruction. Shapes share path sampling, preserve holes in JSON and copy contours independently. Paths support arcs, ellipses and splines. Curves and parametric solids round-trip through JSON. Geometry supports indexed expansion, independent buffer copies, morph bounds and transforms that update normals, tangents and cached bounds. Attribute views track storage replacements and version changes.
@@ -22,7 +22,6 @@
 - Decode large PNG textures on Android beside the program, so a page with a 3D scene opens at once and the scene follows. Decoded textures of scenes out of view go when memory is low.
 - Show WebP, AVIF and JPEG textures in the browser, and keep the last frame until they are decoded.
 - Pin `ui b7a9c34d`, `math 4039659b`.
-
 - Cache embedded glTF image handles in a runtime-owned array indexed by validated resource IDs, without runtime Lua table helpers.
 - Draw Android 3D views in the GPU presenter's GLES 3 context from shared, refcounted frame snapshots, with no offscreen context or pixel readback.
 

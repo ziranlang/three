@@ -134,6 +134,7 @@ zx_value zx_three_canvas(zx_value props) {
   zx_value gl = u_get(props, "gl");
   if (u_is_object(gl)) {
     u_attr(node, "antialias", u_get(gl, "antialias"));
+    u_attr(node, "samples", u_get(gl, "samples"));
   }
   static const char *const events[] = {
       "onClick",         "onPointerDown",  "onPointerMove",  "onPointerUp",

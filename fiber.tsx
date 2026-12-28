@@ -61,8 +61,12 @@ export interface CanvasProps {
   linear?: boolean;
   /** Positive render pixels per logical unit on native GLES. Omit for display scale. */
   dpr?: number;
-  /** Turn off the native 2×2 sample grid to render one sample per target pixel. */
-  gl?: { antialias?: boolean };
+  /**
+   * Turn off the native 2×2 sample grid to render one sample per target pixel.
+   * With `samples: 4` the GPU keeps four coverage samples per pixel and shades each
+   * pixel once. Set `alphaToCoverage` on materials whose alpha cuts out a shape.
+   */
+  gl?: { antialias?: boolean; samples?: 0 | 4 };
   /**
    * Monotonic milliseconds for animation. Return { scene: true } to update
    * live 3D bindings without rebuilding surrounding UI; return true (or void)

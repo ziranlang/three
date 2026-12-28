@@ -145,6 +145,7 @@ struct ThreeRenderer {
   GLuint active_program, active_array;
   DrawState state;
   int state_valid;
+  int coverage;
   GeometryBuffer *geometries;
   Texture *textures;
   ShaderProgram *shaders;
@@ -358,7 +359,20 @@ static const char *const standard_fragment_body =
     "  if (dash.z > 0.0 && mod(vLineDistance * dash.x, dash.z) > dash.y) discard;\n"
     "  if (hasMap) {\n"
     "    vec2 coord = pointMap ? vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y) : vUv;\n"
-    "    diffuseColor *= texture(map, coord);\n"
+    "    if (alphaTest < 0.0) {\n"
+    /* Test each point before averaging. Averaged alpha would close small gaps. */
+    "      vec2 dx = dFdx(coord) * 0.25, dy = dFdy(coord) * 0.25;\n"
+    "      vec4 sum = vec4(0.0);\n"
+    "      for (int i = 0; i < 4; i++) {\n"
+    "        vec2 at = coord + ((i & 1) == 0 ? dx : -dx) + (i < 2 ? dy : -dy);\n"
+    "        vec4 texel = texture(map, at, -1.0);\n"
+    "        if (texel.a * opacity >= -alphaTest) sum += vec4(texel.rgb, 1.0);\n"
+    "      }\n"
+    "      if (sum.a == 0.0) discard;\n"
+    "      diffuseColor = vec4(diffuseColor.rgb * sum.rgb / sum.a, sum.a * 0.25);\n"
+    "    } else {\n"
+    "      diffuseColor *= texture(map, coord);\n"
+    "    }\n"
     "  }\n"
     "#endif\n"
     "  if (useVertexColors) {\n"
@@ -368,6 +382,9 @@ static const char *const standard_fragment_body =
     "#ifndef SOLID_COLOR\n"
     "  if (alphaTest > 0.0 && diffuseColor.a < alphaTest) {\n"
     "    discard;\n"
+    "  } else if (alphaTest < 0.0 && !hasMap) {\n"
+    "    if (diffuseColor.a < -alphaTest) discard;\n"
+    "    diffuseColor.a = 1.0;\n"
     "  }\n"
     "#endif\n"
     "  if (modelAlpha == 1 || modelAlpha == 2) {\n"
@@ -1283,6 +1300,29 @@ static int compare_transparent(const void *left, const void *right) {
   return a->order < b->order ? -1 : a->order > b->order;
 }
 
+/* Alpha becomes a sample mask only where the canvas has samples to mask.
+ * Blended materials already fade their own edges. */
+static int covers(const Scene3d *scene, const Scene3dMaterial *m) {
+  return scene->multisample && m->alpha_to_coverage && !m->transparent;
+}
+
+/* Covered samples of a solid material are opaque. Over a solid background the
+ * mask must not leave its fraction in the canvas's own alpha. */
+static void set_coverage(ThreeRenderer *r, const Scene3d *scene, int coverage) {
+  if (r->coverage == coverage) {
+    return;
+  }
+  r->coverage = coverage;
+  if (coverage) {
+    glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+  } else {
+    glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+  }
+  if (scene->has_background) {
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, coverage ? GL_FALSE : GL_TRUE);
+  }
+}
+
 static void apply_state(ThreeRenderer *r, const Scene3dMaterial *m,
                         const float world[16]) {
   DrawState next = {m->side,     determinant3(world) < 0, m->depth_test, m->depth_write,
@@ -1431,6 +1471,10 @@ static StandardDraw standard_draw(const Scene3d *scene, const Scene3dDraw *d,
   const Scene3dMaterial *m = d->material;
   const AppImage *map_image = model->color ? model->map : m->has_map ? &m->map : NULL;
   float alpha_test = model->alpha == 2 ? model->alpha_cutoff : m->alpha_test;
+  /* The sign turns the same threshold into sample coverage. */
+  if (covers(scene, m) && model->alpha != 2) {
+    alpha_test = -alpha_test;
+  }
   float dash_period = m->dash_size + m->gap_size;
   int lit = model->color ? !model->unlit
                          : m->kind == Scene3dMaterialLambert ||
@@ -1453,7 +1497,7 @@ static StandardDraw standard_draw(const Scene3d *scene, const Scene3dDraw *d,
     kind = RigidBasic;
   } else {
     /* Only omit the sampler and discard paths when neither can run. */
-    kind = !map_image && alpha_test <= 0 && dash_period <= 0 ? RigidLitSolid : RigidLit;
+    kind = !map_image && alpha_test == 0 && dash_period <= 0 ? RigidLitSolid : RigidLit;
   }
   return (StandardDraw){map_image, alpha_test,  dash_period, lit,
                         use_fog,   tone_mapped, kind};
@@ -1873,8 +1917,10 @@ void three_renderer_draw_viewport(ThreeRenderer *r, const Scene3d *scene, int wi
   qsort(transparent, transparent_count, sizeof *transparent, compare_transparent);
 
   for (size_t i = 0; i < opaque_count; i++) {
+    set_coverage(r, scene, covers(scene, opaque[i].draw->material));
     draw_item(r, scene, opaque[i].draw);
   }
+  set_coverage(r, scene, 0);
   for (size_t i = 0; i < transparent_count;) {
     size_t end = i + 1;
     float group = transparent[i].fade_group;

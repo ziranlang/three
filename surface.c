@@ -1,4 +1,5 @@
-/* Shared GLES 3/WebGL 2 frame with a 2x2 sample grid unless the canvas opts out. */
+/* Shared GLES 3/WebGL 2 frame with a 2x2 sample grid, or with multisampled edges
+ * when the canvas asks for them. */
 #include "surface.h"
 #include <GLES3/gl3.h>
 #include <limits.h>
@@ -18,7 +19,7 @@ struct ThreeSurface {
   ThreeRenderer *renderer;
   GLuint sample_framebuffer, resolve_framebuffer;
   GLuint sample_color, sample_depth, resolve_color;
-  int width, height, scale;
+  int width, height, scale, samples;
   unsigned char *pixels;
   size_t pixel_capacity;
   Still stills[STILLS];
@@ -40,9 +41,10 @@ ThreeSurface *three_surface_create(ThreeImageDecoder decode) {
   return surface;
 }
 
-static void resize_framebuffers(ThreeSurface *surface, int width, int height,
-                                int scale) {
-  if (width == surface->width && height == surface->height && scale == surface->scale) {
+static void resize_framebuffers(ThreeSurface *surface, int width, int height, int scale,
+                                int samples) {
+  if (width == surface->width && height == surface->height && scale == surface->scale &&
+      samples == surface->samples) {
     return;
   }
   if (surface->sample_framebuffer) {
@@ -61,11 +63,12 @@ static void resize_framebuffers(ThreeSurface *surface, int width, int height,
   }
   glGenRenderbuffers(1, &surface->sample_color);
   glBindRenderbuffer(GL_RENDERBUFFER, surface->sample_color);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width * scale, height * scale);
+  glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, width * scale,
+                                   height * scale);
   glGenRenderbuffers(1, &surface->sample_depth);
   glBindRenderbuffer(GL_RENDERBUFFER, surface->sample_depth);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width * scale,
-                        height * scale);
+  glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24,
+                                   width * scale, height * scale);
   glGenFramebuffers(1, &surface->sample_framebuffer);
   glBindFramebuffer(GL_FRAMEBUFFER, surface->sample_framebuffer);
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
@@ -77,6 +80,7 @@ static void resize_framebuffers(ThreeSurface *surface, int width, int height,
   }
 
   surface->scale = scale;
+  surface->samples = samples;
   surface->width = width;
   surface->height = height;
 }
@@ -152,8 +156,8 @@ static void draw_samples(ThreeSurface *surface, const Scene3d *scene, int width,
   if (scene->width <= 0 || scene->height <= 0 || width <= 0 || height <= 0) {
     fail("3D surface dimensions must be positive");
   }
-  int scale = scene->single_sample ? 1 : 2;
-  resize_framebuffers(surface, width, height, scale);
+  int scale = scene->single_sample || scene->multisample ? 1 : 2;
+  resize_framebuffers(surface, width, height, scale, scene->multisample ? 4 : 0);
   glBindFramebuffer(GL_FRAMEBUFFER, surface->sample_framebuffer);
   glViewport(0, 0, width * scale, height * scale);
   three_renderer_draw_viewport(surface->renderer, scene, width * scale, height * scale);
@@ -167,7 +171,13 @@ static void resolve(ThreeSurface *surface, GLuint framebuffer) {
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
   glBlitFramebuffer(0, 0, surface->width * surface->scale,
                     surface->height * surface->scale, 0, 0, surface->width,
-                    surface->height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                    surface->height, GL_COLOR_BUFFER_BIT,
+                    surface->samples ? GL_NEAREST : GL_LINEAR);
+  if (surface->samples) {
+    /* A tile GPU need not keep the four samples once they are averaged. */
+    const GLenum color = GL_COLOR_ATTACHMENT0;
+    glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 1, &color);
+  }
 }
 
 void three_surface_draw(ThreeSurface *surface, const Scene3d *scene) {

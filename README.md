@@ -296,6 +296,11 @@ retain their original precision. Fragment coordinates and derivatives use
 the sampling surface's dimensions. The maximum canvas dimension is half
 the driver's maximum renderbuffer dimension.
 
+`<Canvas gl={{ samples: 4 }}>` replaces the grid with four hardware coverage
+samples per pixel and runs each fragment shader once per pixel. Geometry edges
+stay antialiased. Set `alphaToCoverage` on opaque materials whose shape comes
+from `alphaTest` or from the alpha a shader returns. The default is unchanged.
+
 Materials can specify `fragmentBounds={[left, bottom, right, top]}` when
 only a rectangle of the canvas can contribute pixels. Coordinates run from
 zero to one from the lower left, and are clipped to the viewport and rounded
