@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Animated canvases reuse shader bindings and avoid querying the GPU for each frame’s viewport.
 - Android distinguishes canvases awaiting textures from intentionally empty scenes. Android reuses finished 3D frames when sliding between cards. Canvas supports `dpr` and `gl.antialias`. Single-sample scenes draw directly into the destination texture. Animated models use fewer joint texture reads.
 - Shaders with multiple textures show the correct images on their first frame.
 - Planes, boxes, spheres and circles expose indexed vertex buffers, support segment and arc settings, and preserve independent buffers on copy and JSON reconstruction. Shapes share path sampling, preserve holes in JSON and copy contours independently. Paths support arcs, ellipses and splines. Curves and parametric solids round-trip through JSON. Geometry supports indexed expansion, independent buffer copies, morph bounds and transforms that update normals, tangents and cached bounds. Attribute views track storage replacements and version changes.

@@ -156,7 +156,7 @@ static void draw_samples(ThreeSurface *surface, const Scene3d *scene, int width,
   resize_framebuffers(surface, width, height, scale);
   glBindFramebuffer(GL_FRAMEBUFFER, surface->sample_framebuffer);
   glViewport(0, 0, width * scale, height * scale);
-  three_renderer_draw(surface->renderer, scene);
+  three_renderer_draw_viewport(surface->renderer, scene, width * scale, height * scale);
   /* Only color is resolved. A tile GPU can discard depth before the blit. */
   const GLenum depth = GL_DEPTH_ATTACHMENT;
   glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &depth);
@@ -182,7 +182,7 @@ void three_surface_draw_into(ThreeSurface *surface, const Scene3d *scene,
   if (scene->single_sample) {
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glViewport(0, 0, width, height);
-    three_renderer_draw(surface->renderer, scene);
+    three_renderer_draw_viewport(surface->renderer, scene, width, height);
     const GLenum discard[] = {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT};
     glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, discard);
     return;

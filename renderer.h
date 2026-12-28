@@ -29,6 +29,9 @@ ThreeRenderer *three_renderer_create(ThreeImageDecoder decode);
 
 /* Draws into the bound framebuffer; the caller sets the viewport. */
 void three_renderer_draw(ThreeRenderer *, const Scene3d *);
+/* When the caller just set the viewport, avoid querying the GPU for its size. */
+void three_renderer_draw_viewport(ThreeRenderer *, const Scene3d *, int width,
+                                  int height);
 
 /* Whether every texture of the scene is complete. Those that lack parts get them from
  * three_renderer_step, or all at once when the scene is drawn. */

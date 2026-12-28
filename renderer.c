@@ -80,7 +80,15 @@ typedef struct {
   GLint model, view, projection, model_view, normal, camera, orthographic, viewport;
 } MatrixUniforms;
 
+typedef struct {
+  char name[64];
+  GLint location;
+  GLenum type;
+} UniformBinding;
+
 typedef struct ShaderProgram {
+  UniformBinding bindings[32];
+  size_t binding_count;
   uint64_t key;
   GLuint program;
   MatrixUniforms matrices;
@@ -895,8 +903,9 @@ static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *
       for (size_t i = 0; i < g->index_count; i++) {
         indices[i] = (uint16_t)g->indices[i];
       }
-      glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(g->index_count * sizeof *indices),
-                   indices, GL_STATIC_DRAW);
+      glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                   (GLsizeiptr)(g->index_count * sizeof *indices), indices,
+                   GL_STATIC_DRAW);
       free(indices);
       b->index_type = GL_UNSIGNED_SHORT;
     } else {
@@ -1523,7 +1532,8 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform1f(p->model_opacity, model->fade_group ? m->opacity : 1);
   glUniform1i(p->model_alpha, model->alpha);
   if (params.kind != SkinnedBasicMap) {
-    glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
+    glUniform1i(p->vertex_colors,
+                model->color ? model->vertex_colors : m->vertex_colors);
     glUniform1i(p->tone_mapped, params.tone_mapped);
 
     /* Sizes are canvas pixels. A perspective view shrinks points with distance,
@@ -1552,12 +1562,40 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   }
 }
 
+/* Reflection is fixed for the lifetime of a linked program. Cache by exact
+ * name, since materials can change order or address individual array elements. */
+static UniformBinding uniform_binding(ShaderProgram *s, const char *name) {
+  for (size_t i = 0; i < s->binding_count; i++) {
+    if (!strcmp(s->bindings[i].name, name)) {
+      return s->bindings[i];
+    }
+  }
+  UniformBinding binding = {.location = glGetUniformLocation(s->program, name)};
+  if (binding.location >= 0) {
+    GLuint index = GL_INVALID_INDEX;
+    glGetUniformIndices(s->program, 1, &name, &index);
+    if (index != GL_INVALID_INDEX) {
+      GLint size;
+      char ignored[8];
+      glGetActiveUniform(s->program, index, sizeof ignored, NULL, &size, &binding.type,
+                         ignored);
+    }
+  }
+  if (s->binding_count < sizeof s->bindings / sizeof *s->bindings &&
+      strlen(name) < sizeof binding.name) {
+    strcpy(binding.name, name);
+    s->bindings[s->binding_count++] = binding;
+  }
+  return binding;
+}
+
 static void set_shader_uniforms(ThreeRenderer *r, ShaderProgram *s,
                                 const Scene3dMaterial *m) {
   int unit = 0;
   for (size_t i = 0; i < m->uniform_count; i++) {
     const Scene3dUniform *u = &m->uniforms[i];
-    GLint location = glGetUniformLocation(s->program, u->name);
+    UniformBinding binding = uniform_binding(s, u->name);
+    GLint location = binding.location;
     if (location < 0) {
       continue;
     }
@@ -1578,16 +1616,10 @@ static void set_shader_uniforms(ThreeRenderer *r, ShaderProgram *s,
       continue;
     }
 
-    GLint size = 0;
-    GLenum type = 0;
-    GLuint index = GL_INVALID_INDEX;
-    const GLchar *names[] = {u->name};
-    glGetUniformIndices(s->program, 1, names, &index);
-    if (index == GL_INVALID_INDEX) {
+    GLenum type = binding.type;
+    if (!type) {
       continue;
     }
-    char ignored[8];
-    glGetActiveUniform(s->program, index, sizeof ignored, NULL, &size, &type, ignored);
     int expected = type == GL_FLOAT_VEC2   ? 2
                    : type == GL_FLOAT_VEC3 ? 3
                    : type == GL_FLOAT_VEC4 ? 4
@@ -1704,11 +1736,19 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
 }
 
 void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
+  GLint bounds[4];
+  glGetIntegerv(GL_VIEWPORT, bounds);
+  three_renderer_draw_viewport(r, scene, bounds[2], bounds[3]);
+}
+
+void three_renderer_draw_viewport(ThreeRenderer *r, const Scene3d *scene, int width,
+                                  int height) {
   r->frame++;
   for (int i = 0; i < StandardProgramCount; i++) {
     r->standard[i].scene_ready = 0;
   }
-  glGetIntegerv(GL_VIEWPORT, r->viewport);
+  r->viewport[2] = width;
+  r->viewport[3] = height;
   glDisable(GL_DITHER);
   glDepthMask(GL_TRUE);
   if (scene->has_background) {
