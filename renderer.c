@@ -1728,17 +1728,36 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
   if (mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) {
     set_line_width(r, scene, m->line_width);
   }
+  if (m->has_fragment_bounds) {
+    /* Clip raster work without changing interpolation, derivatives or the
+     * sample grid. Round outwards at the actual framebuffer resolution. */
+    const float *b = m->fragment_bounds;
+    int w = r->viewport[2], h = r->viewport[3];
+    int x = (int)floor((double)b[0] * w), y = (int)floor((double)b[1] * h);
+    int right = (int)ceil((double)b[2] * w), top = (int)ceil((double)b[3] * h);
+    if (b[0] >= b[2] || b[1] >= b[3]) {
+      return;
+    }
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(r->viewport[0] + x, r->viewport[1] + y, right - x, top - y);
+  }
   if (g->index_type) {
     glDrawElements(mode, g->count, g->index_type, NULL);
   } else {
     glDrawArrays(mode, 0, g->count);
+  }
+  if (m->has_fragment_bounds) {
+    glDisable(GL_SCISSOR_TEST);
   }
 }
 
 void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   GLint bounds[4];
   glGetIntegerv(GL_VIEWPORT, bounds);
+  r->viewport[0] = bounds[0];
+  r->viewport[1] = bounds[1];
   three_renderer_draw_viewport(r, scene, bounds[2], bounds[3]);
+  r->viewport[0] = r->viewport[1] = 0;
 }
 
 void three_renderer_draw_viewport(ThreeRenderer *r, const Scene3d *scene, int width,

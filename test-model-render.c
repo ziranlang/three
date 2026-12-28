@@ -150,6 +150,19 @@ int main(void) {
   rear_uniforms[4].image.bytes = (const unsigned char *)rear_palette;
   ThreeRenderer *renderer = three_renderer_create(NULL);
   pixel(renderer, &scene, 128, 0, 128);
+  /* A clip on the front mesh applies to depth and color alike. At 16px,
+   * 0.5 ends before pixel 8 and 0.51 rounds outward to include it. */
+  front.has_fragment_bounds = 1;
+  front.fragment_bounds[2] = .5f;
+  front.fragment_bounds[3] = 1;
+  pixel(renderer, &scene, 0, 128, 128);
+  assert(!glIsEnabled(GL_SCISSOR_TEST));
+  front.fragment_bounds[2] = .51f;
+  pixel(renderer, &scene, 128, 0, 128);
+  front.fragment_bounds[0] = .51f;
+  pixel(renderer, &scene, 0, 128, 128);
+  front.has_fragment_bounds = 0;
+  pixel(renderer, &scene, 128, 0, 128);
   int first = uploads;
   uniforms[7].values[0] = 1;
   pixel(renderer, &scene, 0, 128, 128);

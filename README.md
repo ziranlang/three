@@ -296,6 +296,12 @@ retain their original precision. Fragment coordinates and derivatives use
 the sampling surface's dimensions. The maximum canvas dimension is half
 the driver's maximum renderbuffer dimension.
 
+Materials can specify `fragmentBounds={[left, bottom, right, top]}` when
+only a rectangle of the canvas can contribute pixels. Coordinates run from
+zero to one from the lower left, and are clipped to the viewport and rounded
+outward to sample boundaries. This is a raster optimization. Keep the shader's
+exact coverage test inside the rectangle. Geometry and picking are unchanged.
+
 PNG textures use libpng's simplified RGBA decoder on every host, including
 its treatment of 16-bit PNG color. Other image formats use the host's decoder.
 Linux uses a surfaceless EGL context and composites the frame into the X11
