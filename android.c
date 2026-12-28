@@ -27,6 +27,7 @@
 static struct {
   jclass presentation;
   jmethodID decode;
+  JavaVM *vm;
   JNIEnv *env;
   GpuThreeCache *cache;
   ThreeSurface *surface;
@@ -188,20 +189,8 @@ int android_scene3d_ready(void) {
   return 0;
 }
 
-static unsigned char *decode_image(const AppImage *source, int *width, int *height) {
-  JNIEnv *env = three.env;
-  AppImage image = *source;
-  if (!app_load_image(&image)) {
-    return NULL;
-  }
-#ifdef ZIRAN_ANDROID_AVIF
-  if (avifPeekCompatibleFileType(&(avifROData){image.bytes, image.length})) {
-    return picture_pixels(&image, avif_pixels, width, height);
-  }
-#endif
-  if (!strcmp(image.mime, "image/png")) {
-    return picture_pixels(&image, three_png_pixels, width, height);
-  }
+static unsigned char *bitmap_pixels(JNIEnv *env, AppImage image, int *width,
+                                    int *height) {
   if (image.length > INT_MAX) {
     fail("texture resource is too large");
   }
@@ -258,11 +247,55 @@ static unsigned char *decode_image(const AppImage *source, int *width, int *heig
   (*env)->DeleteLocalRef(env, bitmap);
   *width = (int)info.width;
   *height = (int)info.height;
-  app_image_result(&image, 1);
+  return rgba;
+}
+
+/* The executor owns its threads. Never borrow the render thread's JNI environment. */
+static unsigned char *webp_pixels(const AppImage *source, int *width, int *height) {
+  JNIEnv *env = NULL;
+  jint state = (*three.vm)->GetEnv(three.vm, (void **)&env, JNI_VERSION_1_6);
+  if (state == JNI_EDETACHED) {
+    if ((*three.vm)->AttachCurrentThread(three.vm, &env, NULL) != JNI_OK) {
+      return NULL;
+    }
+  } else if (state != JNI_OK) {
+    return NULL;
+  }
+  AppImage image = *source;
+  image.mime = "image/webp";
+  unsigned char *rgba = bitmap_pixels(env, image, width, height);
+  if (state == JNI_EDETACHED) {
+    (*three.vm)->DetachCurrentThread(three.vm);
+  }
+  return rgba;
+}
+
+static unsigned char *decode_image(const AppImage *source, int *width, int *height) {
+  AppImage image = *source;
+  if (!app_load_image(&image)) {
+    return NULL;
+  }
+#ifdef ZIRAN_ANDROID_AVIF
+  if (avifPeekCompatibleFileType(&(avifROData){image.bytes, image.length})) {
+    return picture_pixels(&image, avif_pixels, width, height);
+  }
+#endif
+  if (!strcmp(image.mime, "image/png")) {
+    return picture_pixels(&image, three_png_pixels, width, height);
+  }
+  unsigned char *rgba = !strcmp(image.mime, "image/webp")
+                            ? picture_pixels(&image, webp_pixels, width, height)
+                            : bitmap_pixels(three.env, image, width, height);
+  if (rgba) {
+    app_image_result(&image, 1);
+  }
   return rgba;
 }
 
 static void load_presentation(JNIEnv *env) {
+  if ((*env)->GetJavaVM(env, &three.vm) != JNI_OK) {
+    fail("cannot access Java VM for texture decoding");
+  }
   jclass presentation = (*env)->FindClass(env, "com/ziran/app/ThreeSurface");
   if (!presentation) {
     fail("ThreeSurface presentation host is unavailable");
