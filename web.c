@@ -867,9 +867,8 @@ void web_scene3d_release(void *frame) {
   gpu_three_frame_release(frame);
 }
 
-int web_scene3d_draw(void *user, void *frame, unsigned framebuffer, int width,
-                     int height) {
-  (void)user;
+static int draw_canvas(void *frame, unsigned framebuffer, int width, int height,
+                       int samples) {
   if (!gpu_three_frame_usable(frame)) {
     three_surface_empty(framebuffer); /* the page is drawn again with a new context */
     return 1;
@@ -880,9 +879,27 @@ int web_scene3d_draw(void *user, void *frame, unsigned framebuffer, int width,
                            (ThreePictures){.wanted = gpu_three_picture_wanted,
                                            .gone = gpu_three_picture_gone});
   }
-  three_surface_draw_frame(presented, gpu_three_frame_scene(frame),
-                           gpu_three_frame_serial(frame), framebuffer, width, height);
+  const Scene3d *scene = gpu_three_frame_scene(frame);
+  if (samples) {
+    /* The compositor supplied the full sampling dimensions and depth buffer. */
+    three_surface_draw_grid(presented, scene, framebuffer, width, height);
+  } else {
+    three_surface_draw_frame(presented, scene, gpu_three_frame_serial(frame),
+                             framebuffer, width, height);
+  }
   return 1;
+}
+
+int web_scene3d_draw(void *user, void *frame, unsigned framebuffer, int width,
+                     int height) {
+  (void)user;
+  return draw_canvas(frame, framebuffer, width, height, 0);
+}
+
+int web_scene3d_samples(void *user, void *frame, unsigned framebuffer, int width,
+                        int height) {
+  (void)user;
+  return draw_canvas(frame, framebuffer, width, height, 1);
 }
 
 /* What the surface had on the graphics chip went with the context. */

@@ -177,14 +177,19 @@ void three_surface_draw(ThreeSurface *surface, const Scene3d *scene) {
   glBindFramebuffer(GL_READ_FRAMEBUFFER, surface->resolve_framebuffer);
 }
 
+void three_surface_draw_grid(ThreeSurface *surface, const Scene3d *scene,
+                             unsigned framebuffer, int width, int height) {
+  glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  glViewport(0, 0, width, height);
+  three_renderer_draw_viewport(surface->renderer, scene, width, height);
+  const GLenum discard[] = {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT};
+  glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, discard);
+}
+
 void three_surface_draw_into(ThreeSurface *surface, const Scene3d *scene,
                              unsigned framebuffer, int width, int height) {
   if (scene->single_sample) {
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, width, height);
-    three_renderer_draw_viewport(surface->renderer, scene, width, height);
-    const GLenum discard[] = {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT};
-    glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, discard);
+    three_surface_draw_grid(surface, scene, framebuffer, width, height);
     return;
   }
   draw_samples(surface, scene, width, height);
