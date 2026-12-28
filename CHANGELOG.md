@@ -1,8 +1,7 @@
 # Changelog
 
 ## Unreleased
-
-- Canvas accepts a numeric `dpr` to set native GLES resolution independently of layout.
+- Android reuses finished 3D frames when sliding between cards. Canvas accepts a numeric `dpr` to set native GLES resolution independently of layout.
 - Shaders with multiple textures show the correct images on their first frame.
 - Planes, boxes, spheres and circles expose indexed vertex buffers, support segment and arc settings, and preserve independent buffers on copy and JSON reconstruction. Shapes share path sampling, preserve holes in JSON and copy contours independently. Paths support arcs, ellipses and splines. Curves and parametric solids round-trip through JSON. Geometry supports indexed expansion, independent buffer copies, morph bounds and transforms that update normals, tangents and cached bounds. Attribute views track storage replacements and version changes.
 - Loaders route URL handlers, wait for work added during progress callbacks, remove cache keys and restore animation and material references.

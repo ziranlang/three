@@ -5,6 +5,7 @@
 #include <avif/avif.h>
 #endif
 #include "platform/android/gpu.h"
+#include "platform/gpu/renderer.h"
 #include "platform/gpu/three_snapshot.h"
 #include "runtime/threading.h"
 #include <EGL/egl.h>
@@ -477,6 +478,10 @@ static int programs_ready(const Scene3d *scene) {
   return 1;
 }
 
+uint64_t android_scene3d_gpu_serial(void *frame) {
+  return gpu_three_frame_usable(frame) ? gpu_three_frame_serial(frame) : 0;
+}
+
 int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width,
                         int height) {
   (void)user;
@@ -526,7 +531,7 @@ int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width
     }
   }
   trace_end();
-  return 1;
+  return linked && uploaded ? GPU_THREE_COMPLETE : 1;
 }
 
 int android_scene3d_gpu_step(void) {
