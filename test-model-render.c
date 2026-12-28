@@ -1,4 +1,6 @@
 /* Link renderer.c with -Wl,--wrap,glBufferData -lEGL -lGLESv2 -lm.
+ * Add -DTRACK_STATE -Wl,--wrap,glDepthFunc,--wrap,glUniform1f,--wrap,glFrontFace
+ * to check state reuse across draws and invalidation on mirror and frame changes.
  * Add -DTRACK_PALETTES -Wl,--wrap,glTexImage2D,--wrap,glTexSubImage2D
  * to count allocations and pose updates across depth and color passes. */
 #include "model.h"
@@ -8,6 +10,25 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef TRACK_STATE
+static int depths, scalars, windings;
+void __real_glDepthFunc(GLenum);
+void __wrap_glDepthFunc(GLenum func) {
+  depths++;
+  __real_glDepthFunc(func);
+}
+void __real_glFrontFace(GLenum);
+void __wrap_glFrontFace(GLenum face) {
+  windings++;
+  __real_glFrontFace(face);
+}
+void __real_glUniform1f(GLint, GLfloat);
+void __wrap_glUniform1f(GLint location, GLfloat value) {
+  scalars++;
+  __real_glUniform1f(location, value);
+}
+#endif
 
 #ifdef TRACK_PALETTES
 static int allocations, updates;
@@ -150,6 +171,28 @@ int main(void) {
   rear_uniforms[4].image.bytes = (const unsigned char *)rear_palette;
   ThreeRenderer *renderer = three_renderer_create(NULL);
   pixel(renderer, &scene, 128, 0, 128);
+#ifdef TRACK_STATE
+  /* Two depth draws and two color draws share the same scalar settings.
+   * Their colors and joint palettes still differ. */
+  assert(depths == 1 && windings == 1 && scalars > 0);
+  int one_material = scalars;
+  glDisable(GL_DEPTH_TEST);
+  glFrontFace(GL_CW);
+  depths = scalars = windings = 0;
+  pixel(renderer, &scene, 128, 0, 128);
+  assert(glIsEnabled(GL_DEPTH_TEST));
+  assert(depths == 1 && windings == 1 && scalars == one_material);
+  draws[1].world[0] = -1;
+  windings = 0;
+  pixel(renderer, &scene, 128, 0, 128);
+  assert(windings == 4);
+  draws[1].world[0] = 1;
+  front.opacity = .25f;
+  scalars = 0;
+  pixel(renderer, &scene, 64, 0, 191);
+  assert(scalars > one_material);
+  front.opacity = .5f;
+#endif
   /* A clip on the front mesh applies to depth and color alike. At 16px,
    * 0.5 ends before pixel 8 and 0.51 rounds outward to include it. */
   front.has_fragment_bounds = 1;

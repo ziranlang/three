@@ -98,11 +98,25 @@ typedef struct ShaderProgram {
   struct ShaderProgram *next;
 } ShaderProgram;
 
+/* Effective values, not material pointers. A single material may be tinted,
+ * faded or paired with different model primitives in the same scene. */
+typedef struct {
+  float opacity, emissive[3], roughness, metalness, alpha_test, blink, model_opacity;
+  float point_size, point_scale, dash[3];
+  int standard_material, model_alpha, vertex_colors, tone_mapped, point_map, use_fog;
+} MaterialValues;
+
+typedef struct {
+  int side, clockwise, depth_test, depth_write, blending, transparent;
+} DrawState;
+
 typedef struct {
   GLuint program;
   MatrixUniforms matrices;
   int scene_ready;
   float world[16];
+  MaterialValues values;
+  int mapped;
   GLint diffuse, opacity, emissive, roughness, metalness, alpha_test;
   GLint has_map, map, vertex_colors, tone_mapped, output_srgb, use_fog, fog_color,
       fog_near, fog_far, view_direction;
@@ -128,7 +142,9 @@ struct ThreeRenderer {
   ThreeImageDecoder decode;
   ThreePictures pictures;
   StandardProgram standard[StandardProgramCount];
-  GLuint active_program;
+  GLuint active_program, active_array;
+  DrawState state;
+  int state_valid;
   GeometryBuffer *geometries;
   Texture *textures;
   ShaderProgram *shaders;
@@ -919,6 +935,7 @@ static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *
     b->count = (GLsizei)g->vertex_count;
   }
   glBindVertexArray(0);
+  r->active_array = 0;
 
   b->last_used = r->frame;
   b->next = r->geometries;
@@ -1266,14 +1283,22 @@ static int compare_transparent(const void *left, const void *right) {
   return a->order < b->order ? -1 : a->order > b->order;
 }
 
-static void apply_state(const Scene3dMaterial *m, const float world[16]) {
+static void apply_state(ThreeRenderer *r, const Scene3dMaterial *m,
+                        const float world[16]) {
+  DrawState next = {m->side,     determinant3(world) < 0, m->depth_test, m->depth_write,
+                    m->blending, m->transparent};
+  if (r->state_valid && !memcmp(&r->state, &next, sizeof next)) {
+    return;
+  }
+  r->state = next;
+  r->state_valid = 1;
   if (m->side == Scene3dDoubleSide) {
     glDisable(GL_CULL_FACE);
   } else {
     glEnable(GL_CULL_FACE);
     glCullFace(m->side == Scene3dBackSide ? GL_FRONT : GL_BACK);
   }
-  glFrontFace(determinant3(world) < 0 ? GL_CW : GL_CCW);
+  glFrontFace(next.clockwise ? GL_CW : GL_CCW);
 
   if (m->depth_test) {
     glEnable(GL_DEPTH_TEST);
@@ -1496,7 +1521,8 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
     }
   }
   use_program(r, p->program);
-  if (!p->scene_ready || memcmp(p->world, world, sizeof p->world)) {
+  int first = !p->scene_ready;
+  if (first || memcmp(p->world, world, sizeof p->world)) {
     set_object_matrices(&p->matrices, scene, world, 0);
     memcpy(p->world, world, sizeof p->world);
   }
@@ -1514,38 +1540,59 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
     color = tinted;
   }
   glUniform3fv(p->diffuse, 1, color);
-  glUniform1f(p->opacity, model->color ? model->color[3] : m->opacity);
+  /* A run of meshes often changes only diffuse color and transform. Uniforms
+   * belong to the linked program, so switching programs preserves this cache. */
+  MaterialValues v = {.opacity = model->color ? model->color[3] : m->opacity,
+                      .alpha_test = params.alpha_test,
+                      .blink = model->blink,
+                      .model_opacity = model->fade_group ? m->opacity : 1,
+                      .model_alpha = model->alpha};
   if (params.lit) {
-    float emissive[3];
     for (int i = 0; i < 3; i++) {
-      emissive[i] = m->emissive[i] * m->emissive_intensity;
+      v.emissive[i] = m->emissive[i] * m->emissive_intensity;
     }
-    glUniform3fv(p->emissive, 1, emissive);
-    glUniform1f(p->roughness, m->roughness);
-    glUniform1f(p->metalness, m->metalness);
+    v.roughness = m->roughness;
+    v.metalness = m->metalness;
+    v.standard_material = m->kind == Scene3dMaterialStandard;
   }
-  glUniform1f(p->alpha_test, params.alpha_test);
-  if (params.lit && !model->palette) {
-    glUniform1i(p->standard_material, m->kind == Scene3dMaterialStandard);
-  }
-  glUniform1f(p->blink, model->blink);
-  glUniform1f(p->model_opacity, model->fade_group ? m->opacity : 1);
-  glUniform1i(p->model_alpha, model->alpha);
   if (params.kind != SkinnedBasicMap) {
-    glUniform1i(p->vertex_colors,
-                model->color ? model->vertex_colors : m->vertex_colors);
-    glUniform1i(p->tone_mapped, params.tone_mapped);
-
-    /* Sizes are canvas pixels. A perspective view shrinks points with distance,
-     * as three.js does with half the drawing height as the reference. */
+    v.vertex_colors = model->color ? model->vertex_colors : m->vertex_colors;
+    v.tone_mapped = params.tone_mapped;
+    /* Perspective attenuation uses half the drawing height as reference. */
     float sampling = scene->height > 0 ? r->viewport[3] / (float)scene->height : 1;
     int attenuate = m->size_attenuation && !scene->orthographic;
-    glUniform1f(p->point_size, attenuate ? m->size : m->size * sampling);
-    glUniform1f(p->point_scale, attenuate ? r->viewport[3] * .5f : 0);
-    glUniform1i(p->point_map, d->primitive == Scene3dPointList);
-    glUniform3f(p->dash, m->dash_scale, m->dash_size, params.dash_period);
-
-    glUniform1i(p->use_fog, params.use_fog);
+    v.point_size = attenuate ? m->size : m->size * sampling;
+    v.point_scale = attenuate ? r->viewport[3] * .5f : 0;
+    v.point_map = d->primitive == Scene3dPointList;
+    v.dash[0] = m->dash_scale;
+    v.dash[1] = m->dash_size;
+    v.dash[2] = params.dash_period;
+    v.use_fog = params.use_fog;
+  }
+  if (first || memcmp(&p->values, &v, sizeof v)) {
+    p->values = v;
+    glUniform1f(p->opacity, v.opacity);
+    if (params.lit) {
+      glUniform3fv(p->emissive, 1, v.emissive);
+      glUniform1f(p->roughness, v.roughness);
+      glUniform1f(p->metalness, v.metalness);
+      if (!model->palette) {
+        glUniform1i(p->standard_material, v.standard_material);
+      }
+    }
+    glUniform1f(p->alpha_test, v.alpha_test);
+    glUniform1f(p->blink, v.blink);
+    glUniform1f(p->model_opacity, v.model_opacity);
+    glUniform1i(p->model_alpha, v.model_alpha);
+    if (params.kind != SkinnedBasicMap) {
+      glUniform1i(p->vertex_colors, v.vertex_colors);
+      glUniform1i(p->tone_mapped, v.tone_mapped);
+      glUniform1f(p->point_size, v.point_size);
+      glUniform1f(p->point_scale, v.point_scale);
+      glUniform1i(p->point_map, v.point_map);
+      glUniform3fv(p->dash, 1, v.dash);
+      glUniform1i(p->use_fog, v.use_fog);
+    }
   }
 
   if (model->palette) {
@@ -1557,8 +1604,9 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
     fail("cannot decode glTF base texture");
   }
   glBindTexture(GL_TEXTURE_2D, map);
-  if (p->has_map >= 0) {
-    glUniform1i(p->has_map, map != 0);
+  if (p->has_map >= 0 && (first || p->mapped != (map != 0))) {
+    p->mapped = map != 0;
+    glUniform1i(p->has_map, p->mapped);
   }
 }
 
@@ -1696,7 +1744,7 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
     multiply(transformed, d->world, model.node_matrix);
     world = transformed;
   }
-  apply_state(m, world);
+  apply_state(r, m, world);
 
   if (!model.color &&
       (m->kind == Scene3dMaterialShader || m->kind == Scene3dMaterialRawShader)) {
@@ -1714,15 +1762,18 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
     draw_standard(r, scene, d, &model, world);
   }
 
-  glBindVertexArray(g->array);
-  if (!g->has_normal) {
-    glVertexAttrib3f(AttributeNormal, 0, 0, 1);
-  }
-  if (!g->has_uv) {
-    glVertexAttrib2f(AttributeUv, 0, 0);
-  }
-  if (!g->has_color) {
-    glVertexAttrib3f(AttributeColor, 1, 1, 1);
+  if (r->active_array != g->array) {
+    r->active_array = g->array;
+    glBindVertexArray(g->array);
+    if (!g->has_normal) {
+      glVertexAttrib3f(AttributeNormal, 0, 0, 1);
+    }
+    if (!g->has_uv) {
+      glVertexAttrib2f(AttributeUv, 0, 0);
+    }
+    if (!g->has_color) {
+      glVertexAttrib3f(AttributeColor, 1, 1, 1);
+    }
   }
   GLenum mode = draw_mode(d->primitive);
   if (mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) {
@@ -1763,6 +1814,9 @@ void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
 void three_renderer_draw_viewport(ThreeRenderer *r, const Scene3d *scene, int width,
                                   int height) {
   r->frame++;
+  /* The compositor and other canvases share this context between scenes. */
+  r->state_valid = 0;
+  r->active_array = 0;
   for (int i = 0; i < StandardProgramCount; i++) {
     r->standard[i].scene_ready = 0;
   }
