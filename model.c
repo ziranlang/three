@@ -54,6 +54,14 @@ typedef struct {
   int base;
 } Models;
 
+/* A material can outlive its model during scene replacement. Keep the last
+ * published values alive independently of the model's working matrices. */
+typedef struct ModelUniform {
+  Scene3dUniformSource source;
+  const float *input;
+  struct ModelUniform *next;
+} ModelUniform;
+
 struct ThreeModel {
   Models *owner;
   ThreeModel *next;
@@ -67,7 +75,8 @@ struct ThreeModel {
   ModelBuffer *buffers;
   size_t count, capacity;
   int first, image_first;
-  unsigned revision;
+  ModelUniform *uniforms;
+  float revision;
   int has_blink;
   float blink, opacity;
 };
@@ -153,6 +162,11 @@ static void dispose_model(void *data) {
   free(model->buffers);
   free(model->rotations);
   free(model->next_rotations);
+  while (model->uniforms) {
+    ModelUniform *item = model->uniforms;
+    model->uniforms = item->next;
+    scene3d_uniform_release(&item->source);
+  }
   free(model->world);
   free(model->palette);
   asset_release(model->shared);
@@ -509,7 +523,7 @@ static void update_pose(ZxRuntime *r, ThreeModel *model, ZxValue pose, ZxValue k
     }
   }
   memcpy(model->rotations, model->next_rotations, bytes);
-  model->revision = model->revision % 0xffffff + 1;
+  model->revision = (unsigned)model->revision % 0xffffff + 1;
 }
 
 static ZxValue vector(UiScope *s, const float *data, int count) {
@@ -533,14 +547,26 @@ static void uniform(UiScope *s, ZxValue uniforms, const char *name, ZxValue valu
   u_set(s, uniforms, name, entry);
 }
 
-static UI_NATIVE(model_uniform) {
-  UI_CONTEXT;
-  ThreeModel *model = zx_userdata_data(context, &model_class);
-  if (op) {
-    return zx_number(op == 2 ? model->blink : model->revision);
+extern const ZxClass zx_scene3d_uniform_class;
+
+static ZxValue model_uniform(UiScope *s, ThreeModel *model, const float *input,
+                             int count) {
+  /* Primitives sharing a skin or node read the same published value. */
+  ModelUniform *item = model->uniforms;
+  while (item && item->input != input) {
+    item = item->next;
   }
-  UI_SCOPE;
-  UI_RETURN(vector(s, model->world[index], 16));
+  if (!item) {
+    item = allocate(1, sizeof *item);
+    item->source.references = 1; /* model */
+    item->source.count = count;
+    item->input = input;
+    item->next = model->uniforms;
+    model->uniforms = item;
+  }
+  item->source.references++; /* userdata */
+  return u_keep(
+      s, zx_userdata(s->runtime, &zx_scene3d_uniform_class, &item->source, zx_void()));
 }
 
 static float model_factor(ZxValue value) {
@@ -558,6 +584,9 @@ static UI_NATIVE(model_children) {
     model->blink = model_factor(u_eval(s, captures[4]));
   }
   update_pose(r, model, u_eval(s, captures[1]), captures[3]);
+  for (ModelUniform *item = model->uniforms; item; item = item->next) {
+    memcpy(item->source.values, item->input, item->source.count * sizeof(float));
+  }
   UI_RETURN(captures[2]);
 }
 
@@ -694,8 +723,8 @@ static int blink_attributes(ThreeModel *model, int mesh,
   return id;
 }
 
-static ZxValue primitive_element(UiScope *s, ZxValue state, ThreeModel *model,
-                                 int node_index, const ZxGltfPrimitive *primitive) {
+static ZxValue primitive_element(UiScope *s, ThreeModel *model, int node_index,
+                                 const ZxGltfPrimitive *primitive) {
   const ZxGltfModel *asset = model->asset;
   const ZxGltfNode *node = &asset->nodes[node_index];
   const ZxGltfMaterial white = {.base_color = {1, 1, 1, 1}, .base_texture = -1};
@@ -730,15 +759,16 @@ static ZxValue primitive_element(UiScope *s, ZxValue state, ThreeModel *model,
             handle(s, skin_attributes(model, primitive)));
     uniform(s, uniforms, "jointPalette",
             handle(s, model->owner->base + model->first + node->skin));
-    uniform(s, uniforms, "poseRevision", u_bind(s, model_uniform, state, 1, 0));
+    uniform(s, uniforms, "poseRevision", model_uniform(s, model, &model->revision, 1));
   } else {
-    uniform(s, uniforms, "nodeMatrix", u_bind(s, model_uniform, state, 0, node_index));
+    uniform(s, uniforms, "nodeMatrix",
+            model_uniform(s, model, model->world[node_index], 16));
   }
   if (model->has_blink) {
     int id = blink_attributes(model, node->mesh, primitive);
     if (id) {
       uniform(s, uniforms, "blinkAttributes", handle(s, id));
-      uniform(s, uniforms, "blink", u_bind(s, model_uniform, state, 2, 0));
+      uniform(s, uniforms, "blink", model_uniform(s, model, &model->blink, 1));
     }
   }
   if (model->opacity < 1) {
@@ -755,7 +785,10 @@ static ZxValue primitive_element(UiScope *s, ZxValue state, ThreeModel *model,
   ZxValue shader = u_keep(s, zx_ui_element(s->runtime, "shaderMaterial", props,
                                            sizeof props / sizeof *props, NULL, 0));
   ZxValue children[] = {geometry, shader};
-  return u_keep(s, zx_ui_element(s->runtime, "mesh", NULL, 0, children, 2));
+  /* Only the uniform sources change. The parent still evaluates the pose,
+   * blink and group transforms on every scene refresh. */
+  ZxUiProperty immutable = {"sceneImmutable", zx_boolean(1)};
+  return u_keep(s, zx_ui_element(s->runtime, "mesh", &immutable, 1, children, 2));
 }
 
 static int mesh_hidden(UiScope *s, ZxValue hidden, const char *name) {
@@ -775,8 +808,8 @@ static int mesh_hidden(UiScope *s, ZxValue hidden, const char *name) {
   return 0;
 }
 
-static int add_nodes(UiScope *s, ZxValue state, ThreeModel *model, ZxValue meshes,
-                     ZxValue hidden, int index) {
+static int add_nodes(UiScope *s, ThreeModel *model, ZxValue meshes, ZxValue hidden,
+                     int index) {
   const ZxGltfModel *asset = model->asset;
   const ZxGltfNode *node = &asset->nodes[index];
   int has_mesh = node->mesh >= 0;
@@ -788,14 +821,14 @@ static int add_nodes(UiScope *s, ZxValue state, ThreeModel *model, ZxValue meshe
           zx_error("three: glTF scene exceeds the model primitive limit");
         }
         u_push(s, meshes,
-               primitive_element(s, state, model, index,
+               primitive_element(s, model, index,
                                  &asset->primitives[mesh->primitive_first + i]));
       }
     }
   }
   for (int i = 0; i < node->child_count; i++) {
-    has_mesh |= add_nodes(s, state, model, meshes, hidden,
-                          asset->children[node->child_first + i]);
+    has_mesh |=
+        add_nodes(s, model, meshes, hidden, asset->children[node->child_first + i]);
   }
   return has_mesh;
 }
@@ -845,13 +878,13 @@ UI_NATIVE(zx_three_skinned_model) {
   if (asset->scene_count) {
     const ZxGltfScene *scene = &asset->scenes[asset->scene < 0 ? 0 : asset->scene];
     for (int i = 0; i < scene->node_count; i++) {
-      has_mesh |= add_nodes(s, state, model, meshes, hidden,
+      has_mesh |= add_nodes(s, model, meshes, hidden,
                             asset->scene_nodes[scene->node_first + i]);
     }
   } else {
     for (int i = 0; i < asset->node_count; i++) {
       if (asset->nodes[i].parent < 0) {
-        has_mesh |= add_nodes(s, state, model, meshes, hidden, i);
+        has_mesh |= add_nodes(s, model, meshes, hidden, i);
       }
     }
   }
