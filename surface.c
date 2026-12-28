@@ -1,5 +1,4 @@
-/* Shared GLES 3/WebGL 2 frame with the same fixed 2x2 sample grid on every host, used
- * by every Three host. */
+/* Shared GLES 3/WebGL 2 frame with a 2x2 sample grid unless the canvas opts out. */
 #include "surface.h"
 #include <GLES3/gl3.h>
 #include <limits.h>
@@ -19,7 +18,7 @@ struct ThreeSurface {
   ThreeRenderer *renderer;
   GLuint sample_framebuffer, resolve_framebuffer;
   GLuint sample_color, sample_depth, resolve_color;
-  int width, height;
+  int width, height, scale;
   unsigned char *pixels;
   size_t pixel_capacity;
   Still stills[STILLS];
@@ -41,8 +40,9 @@ ThreeSurface *three_surface_create(ThreeImageDecoder decode) {
   return surface;
 }
 
-static void resize_framebuffers(ThreeSurface *surface, int width, int height) {
-  if (width == surface->width && height == surface->height) {
+static void resize_framebuffers(ThreeSurface *surface, int width, int height,
+                                int scale) {
+  if (width == surface->width && height == surface->height && scale == surface->scale) {
     return;
   }
   if (surface->sample_framebuffer) {
@@ -56,15 +56,16 @@ static void resize_framebuffers(ThreeSurface *surface, int width, int height) {
 
   GLint limit = 0;
   glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &limit);
-  if (width > limit / 2 || height > limit / 2) {
+  if (width > limit / scale || height > limit / scale) {
     fail("the 3D canvas exceeds the shared sampling surface limit");
   }
   glGenRenderbuffers(1, &surface->sample_color);
   glBindRenderbuffer(GL_RENDERBUFFER, surface->sample_color);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width * 2, height * 2);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width * scale, height * scale);
   glGenRenderbuffers(1, &surface->sample_depth);
   glBindRenderbuffer(GL_RENDERBUFFER, surface->sample_depth);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width * 2, height * 2);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width * scale,
+                        height * scale);
   glGenFramebuffers(1, &surface->sample_framebuffer);
   glBindFramebuffer(GL_FRAMEBUFFER, surface->sample_framebuffer);
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
@@ -75,6 +76,7 @@ static void resize_framebuffers(ThreeSurface *surface, int width, int height) {
     fail("the sampled 3D framebuffer is incomplete");
   }
 
+  surface->scale = scale;
   surface->width = width;
   surface->height = height;
 }
@@ -150,9 +152,10 @@ static void draw_samples(ThreeSurface *surface, const Scene3d *scene, int width,
   if (scene->width <= 0 || scene->height <= 0 || width <= 0 || height <= 0) {
     fail("3D surface dimensions must be positive");
   }
-  resize_framebuffers(surface, width, height);
+  int scale = scene->single_sample ? 1 : 2;
+  resize_framebuffers(surface, width, height, scale);
   glBindFramebuffer(GL_FRAMEBUFFER, surface->sample_framebuffer);
-  glViewport(0, 0, width * 2, height * 2);
+  glViewport(0, 0, width * scale, height * scale);
   three_renderer_draw(surface->renderer, scene);
   /* Only color is resolved. A tile GPU can discard depth before the blit. */
   const GLenum depth = GL_DEPTH_ATTACHMENT;
@@ -162,7 +165,8 @@ static void draw_samples(ThreeSurface *surface, const Scene3d *scene, int width,
 
 static void resolve(ThreeSurface *surface, GLuint framebuffer) {
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
-  glBlitFramebuffer(0, 0, surface->width * 2, surface->height * 2, 0, 0, surface->width,
+  glBlitFramebuffer(0, 0, surface->width * surface->scale,
+                    surface->height * surface->scale, 0, 0, surface->width,
                     surface->height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 }
 
@@ -175,6 +179,14 @@ void three_surface_draw(ThreeSurface *surface, const Scene3d *scene) {
 
 void three_surface_draw_into(ThreeSurface *surface, const Scene3d *scene,
                              unsigned framebuffer, int width, int height) {
+  if (scene->single_sample) {
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glViewport(0, 0, width, height);
+    three_renderer_draw(surface->renderer, scene);
+    const GLenum discard[] = {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT};
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, discard);
+    return;
+  }
   draw_samples(surface, scene, width, height);
   resolve(surface, framebuffer);
 }

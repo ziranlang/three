@@ -13,9 +13,9 @@ enum {
   CANVAS_FRAME
 };
 
-static const char *const bindings[] = {
-    "id", "className", "style", "camera", "orthographic", "flat", "linear",
-    "dpr", "children"};
+static const char *const bindings[] = {"id",     "className",    "style",
+                                       "camera", "orthographic", "flat",
+                                       "linear", "dpr",          "children"};
 
 /* The callbacks of one children render pass. Each useFrame call during a
  * render registers here, and the canvas dispatches them every frame like the
@@ -130,6 +130,10 @@ zx_value zx_three_canvas(zx_value props) {
   u_set(node, "children", zxv_array());
   for (int i = CANVAS_ID; i < CANVAS_CHILDREN; i++) {
     u_attr(node, bindings[i], u_bind(canvas_binding, props, i, 0));
+  }
+  zx_value gl = u_get(props, "gl");
+  if (u_is_object(gl)) {
+    u_attr(node, "antialias", u_get(gl, "antialias"));
   }
   static const char *const events[] = {
       "onClick",         "onPointerDown",  "onPointerMove",  "onPointerUp",

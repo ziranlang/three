@@ -309,7 +309,8 @@ void android_scene3d_window(int open) {
 static GpuThreeFrame *unfinished(GpuThreeFrame *earlier, const Scene3d *scene) {
   const Scene3d *old = earlier ? gpu_three_frame_scene(earlier) : NULL;
   if (old && old->width == scene->width && old->height == scene->height &&
-      old->dpr == scene->dpr && gpu_three_frame_usable(earlier)) {
+      old->dpr == scene->dpr && old->single_sample == scene->single_sample &&
+      gpu_three_frame_usable(earlier)) {
     return gpu_three_frame_retain(earlier);
   }
   Scene3d empty = *scene;
