@@ -7,6 +7,19 @@
 #include <float.h>
 #include <stdint.h>
 
+#if defined(__ANDROID__) && ZIRAN_ANDROID_FRAME_TIMING
+#include "runtime/threading.h"
+#include <android/log.h>
+#define MODEL_START double model_start = zx_executor_clock()
+#define MODEL_SPAN(stage, length) \
+  __android_log_print(ANDROID_LOG_INFO, "ZX_MODEL", \
+                      "stage=%s bytes=%zu start=%.0f end=%.0f", stage, (size_t)(length), \
+                      model_start * 1e6, zx_executor_clock() * 1e6)
+#else
+#define MODEL_START ((void)0)
+#define MODEL_SPAN(stage, length) ((void)0)
+#endif
+
 /* A page in a browser has no thread for reading a model beside the program. */
 #if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
 #define MODEL_THREADS 1
@@ -256,7 +269,9 @@ static int add_buffer(ThreeModel *model, ModelBuffer buffer) {
 static void *read_run(void *data) {
   ReadAhead *ahead = data;
   char error[256];
+  MODEL_START;
   ahead->gltf = zx_gltf_load(ahead->copy, ahead->size, error, sizeof error);
+  MODEL_SPAN("worker", ahead->size);
   __atomic_store_n(&ahead->done, 1, __ATOMIC_RELEASE);
   return NULL;
 }
@@ -271,7 +286,9 @@ static void point_back(const unsigned char **data, const ReadAhead *ahead) {
 /* Waits for the thread. A file that it could not read is parsed again by the model that
  * needs it, which reports the fault. */
 static void read_end(ReadAhead *ahead) {
+  MODEL_START;
   pthread_join(ahead->thread, NULL);
+  MODEL_SPAN("join", ahead->size);
   ahead->reading = 0;
   ZxGltfModel *gltf = ahead->gltf;
   ahead->gltf = NULL;
@@ -358,9 +375,11 @@ UI_NATIVE(zx_three_model_ready) {
   ahead->bytes = resource->bytes;
   ahead->size = resource->length;
   ahead->done = 0;
+  MODEL_START;
   ahead->copy = malloc(resource->length ? resource->length : 1);
   if (ahead->copy) {
     memcpy(ahead->copy, resource->bytes, resource->length);
+    MODEL_SPAN("copy", resource->length);
     ahead->reading = !pthread_create(&ahead->thread, NULL, read_run, ahead);
   }
   if (!ahead->reading) {
@@ -409,8 +428,10 @@ static ZxValue load_asset(UiScope *s, ThreeModel *model, ZxValue data, ZxValue r
     const ZxResource *resource = model_resource(s, data, &resource_id);
     bytes = resource->bytes;
     size = resource->length;
+    MODEL_START;
     model->shared = asset_ready(s, reads, resource_id, bytes);
     if (model->shared) {
+      MODEL_SPAN("reuse", size);
       model->asset = model->shared->gltf;
       return resource_id;
     }
@@ -434,7 +455,9 @@ static ZxValue load_asset(UiScope *s, ThreeModel *model, ZxValue data, ZxValue r
     zx_error("three: model bytes must be a resource, byte string or byte array");
   }
   char error[256];
+  MODEL_START;
   ZxGltfModel *gltf = zx_gltf_load(bytes, size, error, sizeof error);
+  MODEL_SPAN("sync", size);
   if (!gltf) {
     zx_error("three: %s", error);
   }

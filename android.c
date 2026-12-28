@@ -84,7 +84,16 @@ static void picture_decode(void *payload) {
   Picture *p = payload;
   AppImage image = {.bytes = p->bytes, .length = p->length};
   if (!__atomic_load_n(&pictures.stopping, __ATOMIC_RELAXED)) {
+#if ZIRAN_ANDROID_FRAME_TIMING
+    double start = zx_executor_clock();
+#endif
     p->rgba = p->decode(&image, &p->width, &p->height);
+#if ZIRAN_ANDROID_FRAME_TIMING
+    __android_log_print(ANDROID_LOG_INFO, "ZX_MODEL",
+                        "stage=decode bytes=%zu size=%dx%d start=%.0f end=%.0f",
+                        p->length, p->width, p->height, start * 1e6,
+                        zx_executor_clock() * 1e6);
+#endif
   }
   __atomic_store_n(&p->done, 1, __ATOMIC_RELEASE);
 }
@@ -306,19 +315,19 @@ void android_scene3d_window(int open) {
   shown.open = open;
 }
 
-static GpuThreeFrame *unfinished(GpuThreeFrame *earlier, const Scene3d *scene) {
+/* An outstanding decode has no frame identity. Keep it distinct from a
+ * legitimately empty canvas, which is immediately presentable. This token
+ * never enters the snapshot cache or the list of retained canvas frames. */
+static char decoding_frame;
+
+static void *unfinished(GpuThreeFrame *earlier, const Scene3d *scene) {
   const Scene3d *old = earlier ? gpu_three_frame_scene(earlier) : NULL;
   if (old && old->width == scene->width && old->height == scene->height &&
       old->dpr == scene->dpr && old->single_sample == scene->single_sample &&
       gpu_three_frame_usable(earlier)) {
     return gpu_three_frame_retain(earlier);
   }
-  Scene3d empty = *scene;
-  empty.draws = NULL;
-  empty.lights = NULL;
-  empty.draw_count = empty.light_count = 0;
-  empty.has_background = 0;
-  return gpu_three_frame(three.cache, &empty);
+  return &decoding_frame;
 }
 
 void *android_scene3d_capture(JNIEnv *env, const AppImage *image) {
@@ -332,7 +341,7 @@ void *android_scene3d_capture(JNIEnv *env, const AppImage *image) {
   }
   three.env = env;
   pictures.missing = 0;
-  GpuThreeFrame *frame = gpu_three_frame(three.cache, image->scene3d);
+  void *frame = gpu_three_frame(three.cache, image->scene3d);
   GpuThreeFrame **canvas = next_canvas();
   if (frame && canvas) {
     gpu_three_frame_release(*canvas);
@@ -346,7 +355,9 @@ void *android_scene3d_capture(JNIEnv *env, const AppImage *image) {
 }
 
 void android_scene3d_release(void *frame) {
-  gpu_three_frame_release(frame);
+  if (frame != &decoding_frame) {
+    gpu_three_frame_release(frame);
+  }
 }
 
 /* Memory is low: only what a visible scene shows stays. */
@@ -480,12 +491,19 @@ static int programs_ready(const Scene3d *scene) {
 }
 
 uint64_t android_scene3d_gpu_serial(void *frame) {
-  return gpu_three_frame_usable(frame) ? gpu_three_frame_serial(frame) : 0;
+  return frame != &decoding_frame && gpu_three_frame_usable(frame)
+             ? gpu_three_frame_serial(frame)
+             : 0;
 }
 
 int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width,
                         int height) {
   (void)user;
+  if (frame == &decoding_frame) {
+    /* The runtime requests a new capture when the pictures finish. */
+    three_surface_empty(framebuffer);
+    return 1;
+  }
   if (!gpu_three_frame_usable(frame)) {
     /* The context took its textures along. Empty until the scene is there again. */
     three_surface_empty(framebuffer);
@@ -504,6 +522,14 @@ int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width
   const Scene3d *scene = gpu_three_frame_scene(frame);
   int linked = programs_ready(scene);
   int uploaded = three_surface_ready(three.surface, scene);
+#if ZIRAN_ANDROID_FRAME_TIMING
+  if (!linked || !uploaded) {
+    __android_log_print(ANDROID_LOG_INFO, "ZX_MODEL",
+                        "stage=prepare serial=%" PRIu64 " size=%dx%d linked=%d uploaded=%d at=%.0f",
+                        gpu_three_frame_serial(frame), width, height, linked, uploaded,
+                        zx_executor_clock() * 1e6);
+  }
+#endif
   if (linked && uploaded) {
     three_surface_draw_frame(three.surface, scene, gpu_three_frame_serial(frame),
                              framebuffer, width, height);
