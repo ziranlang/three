@@ -1,4 +1,6 @@
-/* Link renderer.c with -Wl,--wrap,glBufferData -lEGL -lGLESv2 -lm. */
+/* Link renderer.c with -Wl,--wrap,glBufferData -lEGL -lGLESv2 -lm.
+ * Add -DTRACK_PALETTES -Wl,--wrap,glTexImage2D,--wrap,glTexSubImage2D
+ * to count allocations and pose updates across depth and color passes. */
 #include "model.h"
 #include "renderer.h"
 #include <EGL/egl.h>
@@ -7,11 +9,33 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef TRACK_PALETTES
+static int allocations, updates;
+void __real_glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum,
+                         GLenum, const void *);
+void __wrap_glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei width,
+                         GLsizei height, GLint border, GLenum format, GLenum type,
+                         const void *data) {
+  allocations++;
+  __real_glTexImage2D(target, level, internal, width, height, border, format, type, data);
+}
+void __real_glTexSubImage2D(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum,
+                            GLenum, const void *);
+void __wrap_glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei width,
+                            GLsizei height, GLenum format, GLenum type, const void *data) {
+  updates++;
+  __real_glTexSubImage2D(target, level, x, y, width, height, format, type, data);
+}
+#endif
+
 static int uploads;
 void __real_glBufferData(GLenum, GLsizeiptr, const void *, GLenum);
 
 void __wrap_glBufferData(GLenum target, GLsizeiptr size, const void *data,
                          GLenum usage) {
+  if (target == GL_ELEMENT_ARRAY_BUFFER) {
+    assert(size == 3 * sizeof(uint16_t));
+  }
   uploads++;
   __real_glBufferData(target, size, data, usage);
 }
@@ -59,7 +83,11 @@ int main(void) {
     skin[i].weights[0] = 1;
     blink[i].position[0] = 1;
   }
-  Scene3dGeometry geometry = {.key = 1, .positions = positions, .vertex_count = 3};
+  /* Exercise a non-contiguous blend. */
+  skin[1].weights[0] = skin[1].weights[2] = .5f;
+  uint32_t indices[] = {0, 1, 2};
+  Scene3dGeometry geometry = {.key = 1, .positions = positions, .vertex_count = 3,
+                              .indices = indices, .index_count = 3};
   Scene3dUniform uniforms[] = {
       {.name = "baseColor", .count = 4, .values = {1, 0, 0, 1}},
       {.name = "alphaMode", .count = 1, .values = {1}},
@@ -93,13 +121,14 @@ int main(void) {
                            .depth_write = 1,
                            .depth_test = 1,
                            .blending = Scene3dNormalBlending};
-  Scene3dUniform rear_uniforms[6];
+  Scene3dUniform rear_uniforms[7];
   memcpy(rear_uniforms, uniforms, sizeof rear_uniforms);
   rear_uniforms[0].values[0] = 0;
   rear_uniforms[0].values[1] = 1;
   Scene3dMaterial rear = front;
   rear.uniforms = rear_uniforms;
-  rear.uniform_count = 6;
+  rear_uniforms[6] = (Scene3dUniform){.name = "poseRevision", .count = 1};
+  rear.uniform_count = 7;
   Scene3dDraw draws[2] = {
       {.geometry = &geometry, .material = &rear, .primitive = Scene3dTriangles},
       {.geometry = &geometry, .material = &front, .primitive = Scene3dTriangles}};
@@ -127,6 +156,22 @@ int main(void) {
   uniforms[7].values[0] = 0;
   pixel(renderer, &scene, 128, 0, 128);
   assert(first && uploads == first);
+#ifdef TRACK_PALETTES
+  assert(allocations == 2 && updates == 0);
+#endif
+  rear_palette[14] = -.5f;
+  rear_uniforms[6].values[0] = 1;
+  pixel(renderer, &scene, 0, 128, 128);
+  assert(uploads == first);
+#ifdef TRACK_PALETTES
+  assert(allocations == 2 && updates == 1);
+#endif
+  three_renderer_trim(renderer);
+  pixel(renderer, &scene, 0, 128, 128);
+  assert(uploads == 2 * first);
+#ifdef TRACK_PALETTES
+  assert(allocations == 4 && updates == 1);
+#endif
   front.opacity = rear.opacity = 0;
   pixel(renderer, &scene, 0, 0, 255);
   three_renderer_destroy(renderer);

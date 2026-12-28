@@ -51,10 +51,19 @@ typedef struct GeometryBuffer {
   GLuint array, buffers[GeometryBufferCount + 1];
   int skin_resource, blink_resource;
   GLsizei count;
-  int indexed, has_normal, has_uv, has_color;
+  GLenum index_type;
+  int has_normal, has_uv, has_color;
   unsigned last_used;
   struct GeometryBuffer *next;
 } GeometryBuffer;
+
+typedef struct SkinPalette {
+  int resource;
+  float revision;
+  GLuint texture;
+  unsigned last_used;
+  struct SkinPalette *next;
+} SkinPalette;
 
 typedef struct Texture {
   const unsigned char *bytes;
@@ -85,6 +94,7 @@ typedef struct {
   GLuint program;
   MatrixUniforms matrices;
   int scene_ready;
+  float world[16];
   GLint diffuse, opacity, emissive, roughness, metalness, alpha_test;
   GLint has_map, map, vertex_colors, tone_mapped, output_srgb, use_fog, fog_color,
       fog_near, fog_far, view_direction;
@@ -116,9 +126,7 @@ struct ThreeRenderer {
   ShaderProgram *shaders;
   unsigned frame;
   int viewport[4];
-  GLuint palette;
-  int palette_resource;
-  float palette_revision;
+  SkinPalette *palettes;
   uint64_t shader_ns, upload_ns, decode_ns;
 };
 
@@ -874,10 +882,26 @@ static GeometryBuffer *geometry_buffer(ThreeRenderer *r, const Scene3dGeometry *
   }
   if (g->index_count) {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->buffers[GeometryBufferCount]);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                 (GLsizeiptr)(g->index_count * sizeof *g->indices), g->indices,
-                 GL_STATIC_DRAW);
-    b->indexed = 1;
+    /* GLES reserves 0xffff for fixed-index primitive restart. Keep larger
+     * meshes in their original format and narrow small meshes only once. */
+    if (g->vertex_count <= UINT16_MAX) {
+      uint16_t *indices = malloc(g->index_count * sizeof *indices);
+      if (!indices) {
+        fail("out of memory");
+      }
+      for (size_t i = 0; i < g->index_count; i++) {
+        indices[i] = (uint16_t)g->indices[i];
+      }
+      glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(g->index_count * sizeof *indices),
+                   indices, GL_STATIC_DRAW);
+      free(indices);
+      b->index_type = GL_UNSIGNED_SHORT;
+    } else {
+      glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                   (GLsizeiptr)(g->index_count * sizeof *g->indices), g->indices,
+                   GL_STATIC_DRAW);
+      b->index_type = GL_UNSIGNED_INT;
+    }
     b->count = (GLsizei)g->index_count;
   } else {
     b->count = (GLsizei)g->vertex_count;
@@ -1049,19 +1073,33 @@ static ModelMaterial model_material(const Scene3dMaterial *material) {
 
 static void use_skin_palette(ThreeRenderer *r, const ModelMaterial *model) {
   glActiveTexture(GL_TEXTURE1);
-  int fresh = !r->palette;
-  if (fresh) {
-    glGenTextures(1, &r->palette);
+  /* Meshes revisit the same skin across opaque, cutout and blended draws.
+   * Keep each palette resident so switching skins never rewrites a texture
+   * that earlier draws in this frame may still be sampling. */
+  SkinPalette *p = r->palettes;
+  while (p && p->resource != model->palette->resource) {
+    p = p->next;
   }
-  glBindTexture(GL_TEXTURE_2D, r->palette);
+  int fresh = !p;
+  if (fresh) {
+    p = calloc(1, sizeof *p);
+    if (!p) {
+      fail("out of memory");
+    }
+    p->resource = model->palette->resource;
+    p->next = r->palettes;
+    r->palettes = p;
+    glGenTextures(1, &p->texture);
+  }
+  p->last_used = r->frame;
+  glBindTexture(GL_TEXTURE_2D, p->texture);
   if (fresh) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   }
-  if (fresh || model->palette->resource != r->palette_resource ||
-      model->revision != r->palette_revision) {
+  if (fresh || model->revision != p->revision) {
     size_t size;
     const unsigned char *data =
         model_buffer(model->palette, THREE_MODEL_PALETTE, &size);
@@ -1069,14 +1107,28 @@ static void use_skin_palette(ThreeRenderer *r, const ModelMaterial *model) {
     if (!size || size % row || size / row > 1024) {
       fail("invalid glTF joint palette size");
     }
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, (GLsizei)(size / row), 0, GL_RGBA,
-                 GL_FLOAT, data);
-    r->palette_resource = model->palette->resource;
-    r->palette_revision = model->revision;
+    if (fresh) {
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, (GLsizei)(size / row), 0, GL_RGBA,
+                   GL_FLOAT, data);
+    } else {
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, (GLsizei)(size / row), GL_RGBA,
+                      GL_FLOAT, data);
+    }
+    p->revision = model->revision;
   }
 }
 
 static void prune(ThreeRenderer *r, int closing) {
+  for (SkinPalette **at = &r->palettes; *at;) {
+    SkinPalette *p = *at;
+    if (closing || r->frame - p->last_used > CACHE_FRAMES) {
+      *at = p->next;
+      glDeleteTextures(1, &p->texture);
+      free(p);
+    } else {
+      at = &p->next;
+    }
+  }
   for (GeometryBuffer **at = &r->geometries; *at;) {
     GeometryBuffer *b = *at;
     if (r->frame - b->last_used > CACHE_FRAMES) {
@@ -1291,7 +1343,9 @@ static void set_lights(const StandardProgram *p, const Scene3d *scene) {
 static void set_standard_scene(const ThreeRenderer *r, const Scene3d *scene,
                                const StandardProgram *p) {
   set_camera(r, &p->matrices, scene);
-  set_lights(p, scene);
+  if (p->light_count >= 0) {
+    set_lights(p, scene);
+  }
   glUniform1i(p->output_srgb, scene->output_srgb);
   glUniform1i(p->map, 0);
   glUniform1i(p->skin_palette, 1);
@@ -1411,25 +1465,34 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
     }
   }
   use_program(r, p->program);
+  if (!p->scene_ready || memcmp(p->world, world, sizeof p->world)) {
+    set_object_matrices(&p->matrices, scene, world, 0);
+    memcpy(p->world, world, sizeof p->world);
+  }
   if (!p->scene_ready) {
     set_standard_scene(r, scene, p);
     p->scene_ready = 1;
   }
-  set_object_matrices(&p->matrices, scene, world, 0);
 
-  float emissive[3];
-  for (int i = 0; i < 3; i++) {
-    emissive[i] = m->emissive[i] * m->emissive_intensity;
-  }
+  const float *color = model->color;
   float tinted[3];
-  for (int i = 0; i < 3; i++) {
-    tinted[i] = m->color[i] * d->tint[i];
+  if (!color) {
+    for (int i = 0; i < 3; i++) {
+      tinted[i] = m->color[i] * d->tint[i];
+    }
+    color = tinted;
   }
-  glUniform3fv(p->diffuse, 1, model->color ? model->color : tinted);
+  glUniform3fv(p->diffuse, 1, color);
   glUniform1f(p->opacity, model->color ? model->color[3] : m->opacity);
-  glUniform3fv(p->emissive, 1, emissive);
-  glUniform1f(p->roughness, m->roughness);
-  glUniform1f(p->metalness, m->metalness);
+  if (params.lit) {
+    float emissive[3];
+    for (int i = 0; i < 3; i++) {
+      emissive[i] = m->emissive[i] * m->emissive_intensity;
+    }
+    glUniform3fv(p->emissive, 1, emissive);
+    glUniform1f(p->roughness, m->roughness);
+    glUniform1f(p->metalness, m->metalness);
+  }
   glUniform1f(p->alpha_test, params.alpha_test);
   if (params.lit && !model->palette) {
     glUniform1i(p->standard_material, m->kind == Scene3dMaterialStandard);
@@ -1437,19 +1500,21 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
   glUniform1f(p->blink, model->blink);
   glUniform1f(p->model_opacity, model->fade_group ? m->opacity : 1);
   glUniform1i(p->model_alpha, model->alpha);
-  glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
-  glUniform1i(p->tone_mapped, params.tone_mapped);
+  if (params.kind != SkinnedBasicMap) {
+    glUniform1i(p->vertex_colors, model->color ? model->vertex_colors : m->vertex_colors);
+    glUniform1i(p->tone_mapped, params.tone_mapped);
 
-  /* Sizes are canvas pixels. A perspective view shrinks points with distance,
-   * as three.js does with half the drawing height as the reference. */
-  float sampling = scene->height > 0 ? r->viewport[3] / (float)scene->height : 1;
-  int attenuate = m->size_attenuation && !scene->orthographic;
-  glUniform1f(p->point_size, attenuate ? m->size : m->size * sampling);
-  glUniform1f(p->point_scale, attenuate ? r->viewport[3] * .5f : 0);
-  glUniform1i(p->point_map, d->primitive == Scene3dPointList);
-  glUniform3f(p->dash, m->dash_scale, m->dash_size, params.dash_period);
+    /* Sizes are canvas pixels. A perspective view shrinks points with distance,
+     * as three.js does with half the drawing height as the reference. */
+    float sampling = scene->height > 0 ? r->viewport[3] / (float)scene->height : 1;
+    int attenuate = m->size_attenuation && !scene->orthographic;
+    glUniform1f(p->point_size, attenuate ? m->size : m->size * sampling);
+    glUniform1f(p->point_scale, attenuate ? r->viewport[3] * .5f : 0);
+    glUniform1i(p->point_map, d->primitive == Scene3dPointList);
+    glUniform3f(p->dash, m->dash_scale, m->dash_size, params.dash_period);
 
-  glUniform1i(p->use_fog, params.use_fog);
+    glUniform1i(p->use_fog, params.use_fog);
+  }
 
   if (model->palette) {
     use_skin_palette(r, model);
@@ -1460,7 +1525,9 @@ static void draw_standard(ThreeRenderer *r, const Scene3d *scene, const Scene3dD
     fail("cannot decode glTF base texture");
   }
   glBindTexture(GL_TEXTURE_2D, map);
-  glUniform1i(p->has_map, map != 0);
+  if (p->has_map >= 0) {
+    glUniform1i(p->has_map, map != 0);
+  }
 }
 
 static void set_shader_uniforms(ThreeRenderer *r, ShaderProgram *s,
@@ -1607,12 +1674,11 @@ static void draw_item(ThreeRenderer *r, const Scene3d *scene, const Scene3dDraw 
   if (mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) {
     set_line_width(r, scene, m->line_width);
   }
-  if (g->indexed) {
-    glDrawElements(mode, g->count, GL_UNSIGNED_INT, NULL);
+  if (g->index_type) {
+    glDrawElements(mode, g->count, g->index_type, NULL);
   } else {
     glDrawArrays(mode, 0, g->count);
   }
-  glBindVertexArray(0);
 }
 
 void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
@@ -1699,6 +1765,7 @@ void three_renderer_draw(ThreeRenderer *r, const Scene3d *scene) {
   free(opaque);
   free(transparent);
 
+  glBindVertexArray(0);
   glUseProgram(0);
   r->active_program = 0;
   glDepthMask(GL_TRUE);
@@ -1752,6 +1819,9 @@ void three_renderer_pictures(ThreeRenderer *r, ThreePictures pictures) {
 
 /* Programs stay: few bytes, and linking them again takes long. */
 void three_renderer_trim(ThreeRenderer *r) {
+  for (SkinPalette *p = r->palettes; p; p = p->next) {
+    p->last_used = r->frame - CACHE_FRAMES - 1;
+  }
   for (GeometryBuffer *b = r->geometries; b; b = b->next) {
     b->last_used = r->frame - CACHE_FRAMES - 1;
   }
@@ -1778,6 +1848,5 @@ void three_renderer_destroy(ThreeRenderer *r) {
       glDeleteProgram(r->standard[i].program);
     }
   }
-  glDeleteTextures(1, &r->palette);
   free(r);
 }

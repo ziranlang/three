@@ -37,9 +37,8 @@
 
 - Reuse cached PNG textures when loading the same glTF resource again.
   Each model keeps its own pose and joint buffers.
-
-- Simplify shading for textured, unlit skinned meshes that only need UVs.
-  Keep alpha masks, blending and color conversion on GLES and WebGL.
+- Reuse joint textures across animation passes and halve index storage for small meshes.
+- Simplify shading for textured, unlit skinned meshes while preserving masks, blending and color conversion.
 
 - Reduce first-use shader compilation for mixed Three scenes. Rigid Lambert
   and standard materials share lighting code, and only skinned meshes compile
