@@ -16,7 +16,7 @@
   "dependencies": {
     "ziran/color": "feefa1a39f1b20cbce4cf2668e7f13362c5e4c34",
     "ziran/gltf": "8308f339097a7b7f7ec02c04318ef1c5c1c3b5c0",
-    "ziran/ui": "f8acbd60130aa4d05feb46f40f548c7c7deb761d",
+    "ziran/ui": "b8b82f9be769c2953ae1b04106424d94f7113bbb",
     "ziran/math": "9ab36370161d511d4400cc8d3ff391f614d20730"
   },
   "hosts": {
