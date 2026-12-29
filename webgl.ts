@@ -91,7 +91,7 @@ export function attachWebGL(renderer: any, gl: any) {
       releaseTarget(targets[0]);
     }
     // All GL names from this generation are invalid, even after restoration.
-    programs = [];
+    discardPrograms();
   };
   const onRestore = () => {
     lost = gl.isContextLost();
@@ -114,20 +114,40 @@ export function attachWebGL(renderer: any, gl: any) {
     const handle = gl.createShader(kind);
     gl.shaderSource(handle, source);
     gl.compileShader(handle);
-    if (!gl.getShaderParameter(handle, gl.COMPILE_STATUS)) {
-      const log = gl.getShaderInfoLog(handle);
-      gl.deleteShader(handle);
-      throw new Error(log);
-    }
     return handle;
   }
+  function releaseProgram(entry: any) {
+    if (entry.material.removeEventListener) {
+      entry.material.removeEventListener("dispose", entry.dispose);
+    }
+    gl.deleteProgram(entry.program);
+    programs.splice(programs.indexOf(entry), 1);
+  }
+  function ready(entry: any) {
+    if (!entry.ready) {
+      if (!gl.getProgramParameter(entry.program, gl.LINK_STATUS)) {
+        const log = gl.getProgramInfoLog(entry.program);
+        releaseProgram(entry);
+        throw new Error(log || "WebGL program failed to link");
+      }
+      entry.ready = true;
+    }
+    return entry.program;
+  }
   function programFor(material: any) {
+    if (lost || gl.isContextLost()) {
+      throw new Error("WebGL context lost");
+    }
     for (const entry of programs) {
-      if (entry.material === material && entry.version === material.version) {
-        return entry.program;
+      if (entry.material === material) {
+        if (entry.version === material.version) {
+          return entry;
+        }
+        releaseProgram(entry);
+        break;
       }
     }
-    if (!material.isMeshBasicMaterial) {
+    if (!material.isMeshBasicMaterial && !material.isRawShaderMaterial) {
       throw new Error("Expected an unlit mesh material");
     }
     const sources = {
@@ -142,7 +162,17 @@ out vec4 pixel;
 void main(){pixel=diffuse;}`,
       uniforms: {}
     };
-    material.onBeforeCompile(sources, renderer);
+    if (material.isRawShaderMaterial) {
+      const prefix = material.glslVersion
+        ? "#version " + material.glslVersion + "\n"
+        : "";
+      sources.vertexShader = prefix + material.vertexShader;
+      sources.fragmentShader = prefix + material.fragmentShader;
+      sources.uniforms = material.uniforms;
+    }
+    if (material.onBeforeCompile) {
+      material.onBeforeCompile(sources, renderer);
+    }
     const program = gl.createProgram();
     try {
       for (const kind of [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER]) {
@@ -154,15 +184,77 @@ void main(){pixel=diffuse;}`,
         gl.deleteShader(stage);
       }
       gl.linkProgram(program);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        throw new Error(gl.getProgramInfoLog(program));
-      }
     } catch (error) {
       gl.deleteProgram(program);
       throw error;
     }
-    programs.push({ material, version: material.version, program });
-    return program;
+    const entry: any = { material, version: material.version, program };
+    entry.dispose = () => releaseProgram(entry);
+    if (material.addEventListener) {
+      material.addEventListener("dispose", entry.dispose);
+    }
+    programs.push(entry);
+    return entry;
+  }
+  function prepare(scene: any, pending: any[]) {
+    const materials = new Set<any>();
+    scene.traverse((node: any) => {
+      if (
+        !node.material ||
+        !(node.isMesh || node.isSprite || node.isPoints || node.isLine)
+      ) {
+        return;
+      }
+      for (const material of Array.isArray(node.material)
+        ? node.material
+        : [node.material]) {
+        if (!materials.has(material)) {
+          materials.add(material);
+          pending.push(programFor(material));
+        }
+      }
+    });
+    return materials;
+  }
+  renderer.compile = (scene: any) => {
+    const pending: any[] = [];
+    const materials = prepare(scene, pending);
+    for (const entry of pending) {
+      ready(entry);
+    }
+    return materials;
+  };
+  renderer.compileAsync = (scene: any) =>
+    new Promise((resolve, reject) => {
+      const pending: any[] = [];
+      const parallel = gl.getExtension("KHR_parallel_shader_compile");
+      prepare(scene, pending);
+      const poll = () => {
+        try {
+          for (const entry of pending) {
+            if (programs.indexOf(entry) < 0) {
+              throw new Error("WebGL program discarded");
+            }
+            if (
+              parallel &&
+              !gl.getProgramParameter(entry.program, parallel.COMPLETION_STATUS_KHR)
+            ) {
+              canvas.ownerDocument.defaultView.setTimeout(poll, 5);
+              return;
+            }
+            ready(entry);
+          }
+          resolve(scene);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      poll();
+    });
+  function discardPrograms() {
+    while (programs.length) {
+      releaseProgram(programs[0]);
+    }
   }
   renderer._context = gl;
   renderer.domElement = canvas;
@@ -231,7 +323,7 @@ void main(){pixel=diffuse;}`,
       if (end <= first) {
         return;
       }
-      const program = programFor(material);
+      const program = ready(programFor(material));
       const vertices = new Float32Array((end - first) * 3);
       for (let i = first; i < end; i++) {
         const k = index ? index.getX(i) : i;
@@ -263,14 +355,16 @@ void main(){pixel=diffuse;}`,
         false,
         object.matrixWorld.elements
       );
-      const c = material.color;
-      gl.uniform4f(
-        gl.getUniformLocation(program, "diffuse"),
-        c.r,
-        c.g,
-        c.b,
-        material.opacity
-      );
+      if (material.isMeshBasicMaterial) {
+        const c = material.color;
+        gl.uniform4f(
+          gl.getUniformLocation(program, "diffuse"),
+          c.r,
+          c.g,
+          c.b,
+          material.opacity
+        );
+      }
       if (material.depthTest) {
         gl.enable(gl.DEPTH_TEST);
       } else {
@@ -289,10 +383,7 @@ void main(){pixel=diffuse;}`,
       }
       canvas.removeEventListener("webglcontextlost", onLoss);
       canvas.removeEventListener("webglcontextrestored", onRestore);
-      for (const entry of programs) {
-        gl.deleteProgram(entry.program);
-      }
-      programs = [];
+      discardPrograms();
     }
   };
 }
