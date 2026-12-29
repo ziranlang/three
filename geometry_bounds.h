@@ -83,7 +83,9 @@ enum {
   GEO_SCALE,
   GEO_ROTATE_X,
   GEO_ROTATE_Y,
-  GEO_ROTATE_Z
+  GEO_ROTATE_Z,
+  GEO_QUATERNION,
+  GEO_LOOK_AT
 };
 
 static zx_value geometry_transform(zx_value capture, zx_value args) {
@@ -97,9 +99,17 @@ static zx_value geometry_transform(zx_value capture, zx_value args) {
     return zxv_method3(node, "translate", u_get(center, "x"), u_get(center, "y"),
                        u_get(center, "z"));
   }
-  if (op >= GEO_TRANSLATE) {
-    const char *operations[] = {"makeTranslation", "makeScale", "makeRotationX",
-                                "makeRotationY", "makeRotationZ"};
+  if (op == GEO_LOOK_AT) {
+    XYZ x, y, z;
+    world_look_axes(coord(m), xyz(0, 0, 0), xyz(0, 1, 0), &x, &y, &z);
+    double q[4];
+    basis_quaternion(q, x, y, z);
+    m = matrix(4, zxv_array());
+    compose_basis(m, xyz(0, 0, 0), q, xyz(1, 1, 1));
+  } else if (op >= GEO_TRANSLATE) {
+    const char *operations[] = {"makeTranslation", "makeScale",
+                                "makeRotationX",   "makeRotationY",
+                                "makeRotationZ",   "makeRotationFromQuaternion"};
     m = matrix(4, zxv_array());
     zxv_call(u_get(m, operations[op - GEO_TRANSLATE]), args);
   }
@@ -127,8 +137,9 @@ static zx_value geometry_transform(zx_value capture, zx_value args) {
 static zx_value attach_geometry(zx_value capture, zx_value args) {
   (void)capture;
   zx_value node = u_at(args, 0);
-  const char *transforms[] = {"applyMatrix4", "center",  "translate", "scale",
-                              "rotateX",      "rotateY", "rotateZ"};
+  const char *transforms[] = {"applyMatrix4", "center",          "translate",
+                              "scale",        "rotateX",         "rotateY",
+                              "rotateZ",      "applyQuaternion", "lookAt"};
   bind_ops(node, transforms, u_count(transforms), 0, geometry_transform);
   u_set(node, "computeBoundingBox", u_bind(geometry_bounds, node, 0, 0));
   u_set(node, "computeBoundingSphere", u_bind(geometry_bounds, node, 1, 0));

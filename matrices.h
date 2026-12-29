@@ -305,13 +305,54 @@ enum {
   MAT_ROTATION,
   MAT_LOOK_AT,
   MAT_PERSPECTIVE,
-  MAT_ORTHOGRAPHIC
+  MAT_ORTHOGRAPHIC,
+  MAT_AXIS_ANGLE,
+  MAT_QUATERNION,
+  MAT_COMPOSE,
+  MAT_DECOMPOSE
 };
+
+#include "rotation_basis.h"
 
 static zx_value matrix_extra(zx_value capture, zx_value args) {
   zx_value self = u_at(capture, 0), e = u_get(self, "elements"), first = u_at(args, 0);
   int op = u_int(capture, 1), n = u_int(capture, 2);
   const char *axis[] = {"x", "y", "z"};
+  if (op == MAT_DECOMPOSE) {
+    split_basis(self, args);
+    return self;
+  }
+  if (op == MAT_AXIS_ANGLE) {
+    XYZ axis3 = coord(first);
+    double x = axis3.x, y = axis3.y, z = axis3.z, angle = u_at_number(args, 1),
+           c = cos(angle), s = sin(angle), t = 1 - c;
+    double values[] = {t * x * x + c,
+                       t * x * y + s * z,
+                       t * x * z - s * y,
+                       0,
+                       t * x * y - s * z,
+                       t * y * y + c,
+                       t * y * z + s * x,
+                       0,
+                       t * x * z + s * y,
+                       t * y * z - s * x,
+                       t * z * z + c,
+                       0,
+                       0,
+                       0,
+                       0,
+                       1};
+    fill4(self, values);
+    return self;
+  }
+  if (op == MAT_QUATERNION || op == MAT_COMPOSE) {
+    zx_value rotation = op == MAT_COMPOSE ? u_at(args, 1) : first;
+    double q[] = {u_num(rotation, "x"), u_num(rotation, "y"), u_num(rotation, "z"),
+                  u_num(rotation, "w")};
+    compose_basis(self, op == MAT_COMPOSE ? coord(first) : xyz(0, 0, 0), q,
+                  op == MAT_COMPOSE ? coord(u_at(args, 2)) : xyz(1, 1, 1));
+    return self;
+  }
   if (op == MAT_EQUAL) {
     zx_value other = u_get(first, "elements");
     for (int i = 0; i < n * n; i++) {
@@ -466,8 +507,12 @@ static zx_value matrix(int n, zx_value args) {
                            "extractRotation",
                            "lookAt",
                            "makePerspective",
-                           "makeOrthographic"};
-    for (int i = 0; i <= MAT_ORTHOGRAPHIC; i++) {
+                           "makeOrthographic",
+                           "makeRotationAxis",
+                           "makeRotationFromQuaternion",
+                           "compose",
+                           "decompose"};
+    for (int i = 0; i <= MAT_DECOMPOSE; i++) {
       if (i <= MAT_BASIS || (n == 3 ? i < MAT_FROM3 : i >= MAT_FROM3)) {
         u_set(obj, extra[i], u_bind(matrix_extra, obj, i, n));
       }

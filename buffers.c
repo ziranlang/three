@@ -514,16 +514,76 @@ enum GeometryMethod {
   GEOMETRY_COPY,
   GEOMETRY_CLONE,
   NON_INDEXED,
-  GEOMETRY_DISPOSE
+  GEOMETRY_DISPOSE,
+  GEOMETRY_NORMALS,
+  GEOMETRY_UNIT_NORMALS
 };
 
 zx_value three_buffer_geometry(zx_value instanced, zx_value attach);
+
+// r180 accumulates area-weighted face normals in the destination format.
+// Preserve rounding after each addition, including for shared vertices.
+static zx_value geometry_normals(zx_value node, int compute) {
+  zx_value attrs = u_get(node, "attributes"), normal = u_get(attrs, "normal"),
+           position = u_get(attrs, "position");
+  if (compute && u_is_undefined(position)) {
+    return zxv_undefined();
+  }
+  if (compute && u_is_undefined(normal)) {
+    normal = make_attribute(
+        zxv_number(F32),
+        zxv_list(zxv_number(3 * u_num(position, "count")), zxv_number(3)));
+    zxv_method2(node, "setAttribute", zxv_string("normal"), normal);
+  }
+  if (u_is_undefined(normal)) {
+    zxv_throw(zxv_string("Missing normal attribute"));
+  }
+  VertexRows normals = vertex_rows(normal);
+  if (compute) {
+    VertexRows positions = vertex_rows(position);
+    zx_value index = u_get(node, "index");
+    int indexed = zxv_truth(index),
+        count = indexed ? (int)u_num(index, "count") : positions.count;
+    for (int i = 0; i < normals.count; i++) {
+      vertex_write(normals, i, zx_vec3(0, 0, 0));
+    }
+    for (int i = 0; i + 2 < count; i += 3) {
+      int ids[3];
+      ZxMathVec3 points[3];
+      for (int j = 0; j < 3; j++) {
+        ids[j] =
+            indexed ? (int)read_component(index, element_index(index, i + j)) : i + j;
+        if (ids[j] < 0 || ids[j] >= positions.count || ids[j] >= normals.count) {
+          zxv_throw(zxv_string("Vertex index out of range"));
+        }
+        points[j] = vertex_read(positions, ids[j]);
+      }
+      ZxMathVec3 face = zx_vec3_cross(zx_vec3_sub(points[2], points[1]),
+                                      zx_vec3_sub(points[0], points[1]));
+      for (int j = 0; j < 3; j++) {
+        int id = ids[j];
+        vertex_write(normals, id,
+                     indexed ? zx_vec3_add(vertex_read(normals, id), face) : face);
+      }
+    }
+  }
+  for (int i = 0; i < normals.count; i++) {
+    vertex_write(normals, i, zx_vec3_unit(vertex_read(normals, i)));
+  }
+  if (compute) {
+    u_set(normal, "needsUpdate", zxv_boolean(1));
+  }
+  return zxv_undefined();
+}
 
 static zx_value geometry_method(zx_value captures, zx_value args) {
   zx_value node = u_at(captures, 0), attrs = u_get(node, "attributes"),
            arg = u_at(args, 0);
   int op = u_int(captures, 1);
   switch (op) {
+  case GEOMETRY_NORMALS:
+  case GEOMETRY_UNIT_NORMALS:
+    return geometry_normals(node, op == GEOMETRY_NORMALS);
   case INDIRECT_SET:
     u_set(node, "indirect", arg);
     return node;
@@ -625,12 +685,25 @@ zx_value three_buffer_geometry(zx_value instanced, zx_value attach) {
     u_set(node, "isInstancedBufferGeometry", zxv_boolean(1));
     u_number(node, "instanceCount", INFINITY);
   }
-  const char *methods[] = {
-      "setAttribute", "getAttribute", "hasAttribute",  "deleteAttribute",
-      "setIndex",     "getIndex",     "setFromPoints", "setIndirect",
-      "getIndirect",  "addGroup",     "clearGroups",   "setDrawRange",
-      "copy",         "clone",        "toNonIndexed",  "dispose"};
-  for (int i = ATTRIBUTE_SET; i <= GEOMETRY_DISPOSE; i++) {
+  const char *methods[] = {"setAttribute",
+                           "getAttribute",
+                           "hasAttribute",
+                           "deleteAttribute",
+                           "setIndex",
+                           "getIndex",
+                           "setFromPoints",
+                           "setIndirect",
+                           "getIndirect",
+                           "addGroup",
+                           "clearGroups",
+                           "setDrawRange",
+                           "copy",
+                           "clone",
+                           "toNonIndexed",
+                           "dispose",
+                           "computeVertexNormals",
+                           "normalizeNormals"};
+  for (int i = ATTRIBUTE_SET; i <= GEOMETRY_UNIT_NORMALS; i++) {
     u_set(node, methods[i],
           zxv_bind(geometry_method, zxv_list(node, zxv_number(i), attach)));
   }

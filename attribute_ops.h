@@ -106,10 +106,83 @@ static zx_value attribute_clone(zx_value self, zx_value args) {
   return copy_attribute(self, zxv_array());
 }
 
-/* Read and write through the attribute API to preserve the stride, offset,
- * half-precision storage and integer normalization of each component. */
+// Snapshot layout once per operation. Replacing an interleaved buffer between
+// calls must still change the array, stride and storage format together.
+typedef struct {
+  zx_value attr, array;
+  int offset, stride, format, count;
+} VertexRows;
+
+static VertexRows vertex_rows(zx_value attr) {
+  VertexRows rows;
+  rows.attr = attr;
+  rows.array = u_get(attr, "array");
+  rows.format = (int)u_num(attr, "_format");
+  rows.count = (int)u_num(attr, "count");
+  rows.offset = element_index(attr, 0);
+  rows.stride = element_index(attr, 1) - rows.offset;
+  return rows;
+}
+
+static ZxMathVec3 vertex_read(VertexRows rows, int i) {
+  int k = rows.offset + i * rows.stride;
+  if (rows.format == F32 || rows.format == RAW) {
+    return zx_vec3(u_at_number(rows.array, k), u_at_number(rows.array, k + 1),
+                   u_at_number(rows.array, k + 2));
+  }
+  return zx_vec3(read_component(rows.attr, k), read_component(rows.attr, k + 1),
+                 read_component(rows.attr, k + 2));
+}
+
+static void vertex_write(VertexRows rows, int i, ZxMathVec3 value) {
+  int k = rows.offset + i * rows.stride;
+  if ((rows.format == F32 || rows.format == RAW) && k >= 0 &&
+      (size_t)k + 2 < u_length(rows.array)) {
+    zxv_set(rows.array, zxv_number(k), zxv_number(stored(value.x, rows.format)));
+    zxv_set(rows.array, zxv_number(k + 1), zxv_number(stored(value.y, rows.format)));
+    zxv_set(rows.array, zxv_number(k + 2), zxv_number(stored(value.z, rows.format)));
+  } else {
+    write_component(rows.attr, k, value.x);
+    write_component(rows.attr, k + 1, value.y);
+    write_component(rows.attr, k + 2, value.z);
+  }
+}
+
 static zx_value transform_rows(zx_value captured, zx_value args) {
   zx_value attr = u_at(captured, 0), method = u_at(captured, 1), matrix = u_at(args, 0);
+  if (u_is(method, "applyMatrix4") && (int)u_num(attr, "_format") == F32) {
+    VertexRows rows = vertex_rows(attr);
+    zx_value elements = u_get(matrix, "elements");
+    double m[16];
+    for (int j = 0; j < 16; j++) {
+      m[j] = u_at_number(elements, j);
+    }
+    // Float32 positions use ZX's IEEE-754 conversion once per result.
+    if (rows.stride >= 3 && rows.offset >= 0 &&
+        rows.offset + ((double)rows.count - 1) * rows.stride + 3 <=
+            u_length(rows.array)) {
+      zx_value data = rows.array;
+      int stride = rows.stride, start = rows.offset, count = rows.count;
+      // Keep the coefficients in scalar locals across the entire batch.
+      double xx = m[0], xy = m[4], xz = m[8], tx = m[12];
+      double yx = m[1], yy = m[5], yz = m[9], ty = m[13];
+      double zx = m[2], zy = m[6], zz = m[10], tz = m[14];
+      double wx = m[3], wy = m[7], wz = m[11], tw = m[15];
+      for (int i = 0; i < count; i++) {
+        int k = start + i * stride;
+        double x = zxv_as_number(u_at(data, k)), y = zxv_as_number(u_at(data, k + 1)),
+               z = zxv_as_number(u_at(data, k + 2));
+        double inv = 1 / (wx * x + wy * y + wz * z + tw);
+        zxv_set(data, zxv_number(k),
+                zxv_number((float)((xx * x + xy * y + xz * z + tx) * inv)));
+        zxv_set(data, zxv_number(k + 1),
+                zxv_number((float)((yx * x + yy * y + yz * z + ty) * inv)));
+        zxv_set(data, zxv_number(k + 2),
+                zxv_number((float)((zx * x + zy * y + zz * z + tz) * inv)));
+      }
+      return attr;
+    }
+  }
   int three_by_three = u_is(method, "applyMatrix3"),
       size = (int)u_num(attr, "itemSize");
   if (three_by_three && size != 2 && size != 3) {

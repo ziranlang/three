@@ -812,6 +812,10 @@ export interface BufferGeometry extends EventDispatcher {
   computeBoundingBox(): void;
   computeBoundingSphere(): void;
   applyMatrix4(matrix: Matrix4): BufferGeometry;
+  applyQuaternion(rotation: Quaternion): BufferGeometry;
+  lookAt(target: Vector3): BufferGeometry;
+  computeVertexNormals(): void;
+  normalizeNormals(): void;
   center(): BufferGeometry;
   rotateX(angle: number): BufferGeometry;
   rotateY(angle: number): BufferGeometry;
@@ -1121,6 +1125,10 @@ export const Vector4 = numerics.Vector4 as {
 };
 
 export interface Matrix4 {
+  compose(position: Vector3, rotation: Quaternion, scale: Vector3): Matrix4;
+  decompose(position: Vector3, rotation: Quaternion, scale: Vector3): Matrix4;
+  makeRotationAxis(axis: Vector3, angle: number): Matrix4;
+  makeRotationFromQuaternion(rotation: Quaternion): Matrix4;
   equals(other: Matrix4Elements): boolean;
   extractBasis(x: Vector3, y: Vector3, z: Vector3): Matrix4;
   setFromMatrix3(source: Matrix3Elements): Matrix4;
@@ -1237,6 +1245,8 @@ export const Euler = numerics.Euler as {
 export const Scene = three_scene(Euler) as { new (): Scene };
 
 export interface Quaternion {
+  setFromRotationMatrix(matrix: Matrix4Elements): Quaternion;
+  setFromUnitVectors(from: Vector3, to: Vector3): Quaternion;
   readonly isQuaternion: true;
   equals(other: Quaternion): boolean;
   angleTo(target: Quaternion): number;

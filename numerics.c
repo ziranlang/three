@@ -106,7 +106,9 @@ enum {
   COORD_EQUALS,
   COORD_SET_VECTOR,
   COORD_JSON,
-  COORD_PAIR
+  COORD_PAIR,
+  COORD_MATRIX,
+  COORD_UNIT_PAIR
 };
 
 static zx_value make_numeric(zx_value type, zx_value args);
@@ -234,7 +236,20 @@ static zx_value coordinates(zx_value capture, zx_value args) {
     u_number(self, "phi", u_min(M_PI - 1e-6, u_max(1e-6, u_num(self, "phi"))));
   } else {
     double q[4] = {0, 0, 0, 1};
-    if (op == COORD_AXIS_ANGLE) {
+    if (op == COORD_MATRIX) {
+      zx_value e = u_get(arg, "elements");
+      basis_quaternion(q, basis_column(e, 0), basis_column(e, 4), basis_column(e, 8));
+    } else if (op == COORD_UNIT_PAIR) {
+      XYZ a = coord(arg), b = coord(u_at(args, 1)), axis = cross3(a, b);
+      double w = 1 + dot3(a, b);
+      if (w < 1e-8) {
+        w = 0;
+        axis = fabs(a.x) > fabs(a.z) ? xyz(-a.y, a.x, 0) : xyz(0, -a.z, a.y);
+      }
+      put3(self, axis);
+      u_number(self, "w", w);
+      return zxv_method0(self, "normalize");
+    } else if (op == COORD_AXIS_ANGLE) {
       zx_quat_axis_angle(q, vector_xyz(arg), u_at_number(args, 1));
     } else if (op == COORD_EULER) {
       rotation_from_euler(q, arg);
@@ -293,6 +308,8 @@ static zx_value make_numeric(zx_value type, zx_value args) {
     u_set(obj, "invert", u_bind(coordinates, obj, COORD_CONJUGATE, kind));
     u_set(obj, "fromBufferAttribute",
           u_bind(vector_op, obj, V_FROM_BUFFER_ATTRIBUTE, 4));
+    u_set(obj, "setFromRotationMatrix", u_bind(coordinates, obj, COORD_MATRIX, kind));
+    u_set(obj, "setFromUnitVectors", u_bind(coordinates, obj, COORD_UNIT_PAIR, kind));
     u_set(obj, "multiplyQuaternions", u_bind(coordinates, obj, COORD_PAIR, kind));
     u_set(obj, "toJSON", u_bind(coordinates, obj, COORD_JSON, kind));
     const char *sampling[] = {"angleTo", "rotateTowards", "slerp", "slerpQuaternions"};
