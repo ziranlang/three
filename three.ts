@@ -1842,6 +1842,7 @@ export const UniformsLib = materials.UniformsLib as {
 
 export interface MaterialProperties extends EventDispatcher {
   toJSON(meta?: any): any;
+  customProgramCacheKey(): string;
   onBeforeCompile(shader: any, renderer: any): void;
   onBeforeRender(...args: any[]): void;
   readonly id: number;
@@ -2427,6 +2428,10 @@ export interface RenderTarget extends EventDispatcher {
 }
 
 export const ImageUtils = textures.ImageUtils as {
+  getDataURL(
+    image: { src: string } | { toDataURL(type: string): string },
+    type?: string
+  ): string;
   sRGBToLinear(image: { width: number; height: number; data: number[] }): {
     width: number;
     height: number;
@@ -3104,6 +3109,7 @@ export interface CubeCamera extends Object3D {
   coordinateSystem: number | null;
   renderTarget: RenderTarget;
   activeMipmapLevel: number;
+  update(renderer: WebGLRenderer, scene: Scene): void;
   updateCoordinateSystem(): void;
 }
 

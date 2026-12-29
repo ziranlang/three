@@ -809,6 +809,14 @@ static zx_value byte_length(zx_value args) {
 static zx_value texture_util(zx_value which, zx_value args) {
   int op = (int)zxv_as_number(which);
   zx_value obj = u_at(args, 0);
+  if (op == 5) {
+    zx_value src = u_get(obj, "src"), type = u_at(args, 1);
+    if (u_is_function(u_get(obj, "toDataURL")) && !zxv_truth(src)) {
+      return zxv_method1(obj, "toDataURL",
+                         u_is_undefined(type) ? zxv_string("image/png") : type);
+    }
+    return src;
+  }
   if (op == 3) {
     return byte_length(args);
   }
@@ -857,6 +865,7 @@ zx_value three_textures(void) {
                    zxv_bind(texture_util, zxv_number(2)), "getByteLength",
                    zxv_bind(texture_util, zxv_number(3))));
   u_set(api, "ImageUtils",
-        zxv_record("sRGBToLinear", zxv_bind(texture_util, zxv_number(4))));
+        zxv_record("getDataURL", zxv_bind(texture_util, zxv_number(5)), "sRGBToLinear",
+                   zxv_bind(texture_util, zxv_number(4))));
   return api;
 }

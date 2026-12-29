@@ -274,6 +274,36 @@ static zx_value orient_cube(zx_value obj, zx_value args) {
   return zxv_undefined();
 }
 
+static zx_value cube_update(zx_value cube, zx_value args) {
+  zx_value renderer = u_at(args, 0), target = u_get(cube, "renderTarget"),
+           texture = u_get(target, "texture");
+  if (u_is_null(u_get(cube, "parent"))) {
+    zxv_method0(cube, "updateMatrixWorld");
+  }
+  zx_value system = u_get(renderer, "coordinateSystem");
+  if (!zxv_equal(system, u_get(cube, "coordinateSystem"))) {
+    u_set(cube, "coordinateSystem", system);
+    zxv_method0(cube, "updateCoordinateSystem");
+  }
+  zx_value prior = zxv_method0(renderer, "getRenderTarget"),
+           face = zxv_method0(renderer, "getActiveCubeFace"),
+           level = zxv_method0(renderer, "getActiveMipmapLevel");
+  zx_value xr = u_get(renderer, "xr"), enabled = u_get(xr, "enabled"),
+           mipmaps = u_get(texture, "generateMipmaps"),
+           mip = u_get(cube, "activeMipmapLevel");
+  u_set(xr, "enabled", zxv_boolean(0));
+  // Reflect the completed cube into lower levels only on the last face.
+  for (int i = 0; i < 6; i++) {
+    u_set(texture, "generateMipmaps", i == 5 ? mipmaps : zxv_boolean(0));
+    zxv_method3(renderer, "setRenderTarget", target, zxv_number(i), mip);
+    zxv_method2(renderer, "render", u_at(args, 1), u_at(u_get(cube, "children"), i));
+  }
+  zxv_method3(renderer, "setRenderTarget", prior, face, level);
+  u_set(xr, "enabled", enabled);
+  u_set(texture, "needsPMREMUpdate", zxv_boolean(1));
+  return zxv_undefined();
+}
+
 static zx_value control_connect(zx_value obj, zx_value args) {
   if (!u_is_undefined(u_at(args, 0))) {
     if (!u_is_null(u_get(obj, "domElement"))) {
@@ -466,6 +496,7 @@ static zx_value make_view(zx_value context, zx_value args) {
       u_set(face, "layers", u_get(obj, "layers"));
       zxv_call1(u_get(obj, "add"), face);
     }
+    u_set(obj, "update", zxv_bind(cube_update, obj));
     u_set(obj, "updateCoordinateSystem", zxv_bind(orient_cube, obj));
   }
   if (k == CONTROL) {

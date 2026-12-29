@@ -47,6 +47,11 @@ static const char *material_type(int kind) {
   return names[kind];
 }
 
+static zx_value program_key(zx_value obj, zx_value args) {
+  (void)args;
+  return zxv_method0(u_get(obj, "onBeforeCompile"), "toString");
+}
+
 static zx_value make_material(zx_value context, zx_value args);
 
 static unsigned next_material_id;
@@ -366,6 +371,7 @@ static zx_value make_material(zx_value context, zx_value args) {
     u_set(obj, "envMapRotation", zxv_call0(u_get(elements, "Euler")));
   }
   attach_events(obj);
+  u_set(obj, "customProgramCacheKey", zxv_bind(program_key, obj));
   u_set(obj, "onBeforeCompile", zxv_bind(material_hook, obj));
   u_set(obj, "onBeforeRender", zxv_bind(material_hook, obj));
   u_set(obj, "toJSON", zxv_bind(material_json, obj));
