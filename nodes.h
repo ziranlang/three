@@ -398,6 +398,74 @@ static zx_value resize_batch(zx_value cap, zx_value args) {
   return zxv_undefined();
 }
 
+/* Work in object space for the threshold, then clip the closest point on
+ * the ray in world units. Lines report the segment point, points the ray point. */
+static zx_value cast_primitives(zx_value cap, zx_value args) {
+  zx_value obj = u_at(cap, 0), caster = u_at(args, 0), hits = u_at(args, 1),
+           world = u_get(obj, "matrixWorld"), geo = u_get(obj, "geometry"),
+           pos = node_attr(geo, "position"), index = u_get(geo, "index"),
+           range = u_get(geo, "drawRange");
+  int kind = u_int(cap, 1), dots = kind == DOTS, indexed = u_is_object(index);
+  if (!u_is_object(pos)) {
+    return zxv_undefined();
+  }
+  double offset = u_num(range, "start"), count = u_num(indexed ? index : pos, "count");
+  int start = (int)fmin(count, fmax(0, offset)),
+      end = (int)fmax(0, fmin(count, offset + u_num(range, "count")));
+  if (start >= end) {
+    return zxv_undefined();
+  }
+  zx_value scale = u_get(obj, "scale"),
+           params = u_get(u_get(caster, "params"), dots ? "Points" : "Line");
+  double threshold = u_num(params, "threshold") /
+                     ((u_num(scale, "x") + u_num(scale, "y") + u_num(scale, "z")) / 3);
+  zx_value ray = zxv_method0(u_get(caster, "ray"), "clone"),
+           origin = u_get(u_get(caster, "ray"), "origin");
+  zxv_method1(ray, "applyMatrix4", zxv_method0(zxv_method0(world, "clone"), "invert"));
+  zx_value a = vec3(0, 0, 0), b = vec3(0, 0, 0), onRay = vec3(0, 0, 0),
+           onLine = vec3(0, 0, 0);
+  int limit = dots || kind == LINE_LOOP ? end : end - 1;
+  for (int i = start; i < limit; i += kind == LINE_PAIRS ? 2 : 1) {
+    zx_value id = indexed ? zxv_method1(index, "getX", zxv_number(i)) : zxv_number(i);
+    zxv_method2(a, "fromBufferAttribute", pos, id);
+    double sq;
+    if (dots) {
+      sq = u_value_number(zxv_method1(ray, "distanceSqToPoint", a));
+      if (!(sq < threshold * threshold)) {
+        continue;
+      }
+      zxv_method2(ray, "closestPointToPoint", a, onRay);
+    } else {
+      zx_value next = zxv_number(i + 1 == end ? start : i + 1);
+      zxv_method2(b, "fromBufferAttribute", pos,
+                  indexed ? zxv_method1(index, "getX", next) : next);
+      sq = u_value_number(
+          zxv_call(u_get(ray, "distanceSqToSegment"), zxv_list(a, b, onRay, onLine)));
+      if (sq > threshold * threshold) {
+        continue;
+      }
+    }
+    zxv_method1(onRay, "applyMatrix4", world);
+    double d = u_value_number(zxv_method1(origin, "distanceTo", onRay));
+    if (d < u_num(caster, "near") || d > u_num(caster, "far")) {
+      continue;
+    }
+    zx_value point = zxv_method0(dots ? onRay : onLine, "clone");
+    if (!dots) {
+      zxv_method1(point, "applyMatrix4", world);
+    }
+    zx_value hit =
+        zxv_record("distance", zxv_number(d), "point", point, "index",
+                   dots ? id : zxv_number(i), "face", zxv_null(), "faceIndex",
+                   zxv_null(), "barycoord", zxv_null(), "object", obj);
+    if (dots) {
+      u_number(hit, "distanceToRay", sqrt(sq));
+    }
+    u_push(hits, hit);
+  }
+  return zxv_undefined();
+}
+
 static zx_value copy_skin(zx_value dest, zx_value args) {
   zx_value src = u_at(args, 0);
   drawable_copy(dest, args);
@@ -1506,6 +1574,9 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_push(u_get(obj, "children"), geo);
     u_push(u_get(obj, "children"),
            drawn_material(obj, k == DOTS ? DRAWN_POINTS : DRAWN_LINE));
+  }
+  if (k <= DOTS) {
+    u_set(obj, "raycast", u_bind(cast_primitives, obj, k, 0));
   }
   if (k <= LINE_PAIRS) {
     u_set(obj, "isLine", zxv_boolean(1));

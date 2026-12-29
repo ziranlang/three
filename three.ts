@@ -3832,6 +3832,7 @@ const nodes: any = three_nodes({
 });
 
 export interface Line extends Object3D, MorphTargets {
+  raycast(caster: Raycaster, hits: any[]): void;
   readonly isLine: true;
   copy(source: Line, recursive?: boolean): Line;
   geometry: BufferGeometry;
@@ -3861,6 +3862,7 @@ export const LineSegments = nodes.LineSegments as {
 };
 
 export interface Points extends Object3D, MorphTargets {
+  raycast(caster: Raycaster, hits: any[]): void;
   readonly isPoints: true;
   copy(source: Points, recursive?: boolean): Points;
   geometry: BufferGeometry;
