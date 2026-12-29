@@ -134,7 +134,7 @@ static zx_value vector_dimension(zx_value capture, zx_value args) {
   return zxv_get(self, key);
 }
 
-static zx_value vector_sample(zx_value self, int n, int direction) {
+static ZxRandom sample_stream(void) {
   /* Initialize a private stream for this draw from the host entropy source. */
   zx_value hex = zxv_random_id();
   uint64_t seed = 0;
@@ -144,6 +144,11 @@ static zx_value vector_sample(zx_value self, int n, int direction) {
   }
   ZxRandom stream;
   zx_random_seed(&stream, seed);
+  return stream;
+}
+
+static zx_value vector_sample(zx_value self, int n, int direction) {
+  ZxRandom stream = sample_stream();
   if (direction) {
     double theta = zx_random_unit(&stream) * M_PI * 2;
     double y = zx_random_unit(&stream) * 2 - 1;

@@ -172,18 +172,27 @@ static double eliminate(zx_value elements, int n, int invert) {
 }
 
 static void matrix_product(zx_value out, zx_value left, zx_value right, int n) {
-  double product[16];
-  for (int i = 0; i < n; i++) {
-    for (int j = 0; j < n; j++) {
-      double sum = 0;
-      for (int k = 0; k < n; k++) {
-        sum += u_at_number(left, k * n + i) * u_at_number(right, j * n + k);
-      }
-      product[j * n + i] = sum;
-    }
-  }
+  // Cache the left matrix and read each right column before overwriting it.
+  // This also permits out == left, out == right and squaring in place.
+  double a[16];
   for (int k = 0; k < n * n; k++) {
-    zxv_set(out, zxv_number(k), zxv_number(product[k]));
+    a[k] = zxv_as_number(u_at(left, k));
+  }
+  for (int j = 0; j < n * n; j += n) {
+    double x = zxv_as_number(u_at(right, j));
+    double y = zxv_as_number(u_at(right, j + 1));
+    double z = n >= 3 ? zxv_as_number(u_at(right, j + 2)) : 0;
+    double w = n == 4 ? zxv_as_number(u_at(right, j + 3)) : 0;
+    for (int i = 0; i < n; i++) {
+      double sum = a[i] * x + a[n + i] * y;
+      if (n >= 3) {
+        sum += a[2 * n + i] * z;
+      }
+      if (n == 4) {
+        sum += a[12 + i] * w;
+      }
+      zxv_set(out, zxv_number(j + i), zxv_number(sum));
+    }
   }
 }
 

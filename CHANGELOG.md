@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Box3 scans packed positions faster and matrix products reuse input coordinates. MathUtils adds seeded and random sampling, UUIDs and component conversions. Quaternions support random rotations and buffers support upload callbacks.
 - Float32 position, normal and direction transforms run faster. Geometry can compute tangents, compute and normalize vertex normals, face a target and rotate by quaternion. Matrix transforms support composition, decomposition and rotation about an axis.
 - Curve paths reuse segment lengths and sample faster. Spatial queries now include triangle contacts with rays and boxes, nearest points on triangles and distances between segments or from rays to segments.
 - Animated canvases reuse unchanged material settings, geometry bindings and shader bindings and avoid querying the GPU for each frame’s viewport. Web canvases can resolve all four samples during composition. Materials can limit shading to a rectangle without moving geometry. Canvas supports `gl={{ samples: 4 }}` for hardware multisampling with one shader run per pixel, and materials support `alphaToCoverage` for antialiased cutouts. Both are off by default.
@@ -26,36 +27,26 @@
 - Pin `ui b7a9c34d`, `math 4039659b`.
 - Cache embedded glTF image handles in a runtime-owned array indexed by validated resource IDs, without runtime Lua table helpers.
 - Draw Android 3D views in the GPU presenter's GLES 3 context from shared, refcounted frame snapshots, with no offscreen context or pixel readback.
-
 - Draw X11 3D views into the shared GPU renderer's framebuffer on its render
   thread, reusing recent frame snapshots, instead of reading pixels back into an XRender picture.
-
 - Resolve a 3D frame straight into another framebuffer of the same GLES 3 or
   WebGL 2 context, sampled at twice its size, so GPU presenters composite it
   without reading pixels back.
-
 - Prepare VRM bone and glTF node names once per animated model. Each frame
   still reads the live pose, including changes to individual quaternions.
-
 - Reuse cached PNG textures when loading the same glTF resource again.
   Each model keeps its own pose and joint buffers.
 - Reuse joint textures across animation passes and halve index storage for small meshes.
 - Simplify shading for textured, unlit skinned meshes while preserving masks, blending and color conversion.
-
 - Reduce first-use shader compilation for mixed Three scenes. Rigid Lambert
   and standard materials share lighting code, and only skinned meshes compile
   joint transforms. Solid lit meshes skip unused sampling and discard paths.
-
 - Specialize the shared GLES and WebGL shaders for unlit, Lambert and standard
   materials. Apply ambient light outside the fragment light loop and skip
   unused joint lookups when skinning animated meshes.
-
 - Upload camera, lighting and fog values once per shader program per frame. Preserve per-object transforms, material changes and custom uniform overrides.
-
 - Read Android GLES frames directly into the presentation bitmap, preserving
   row stride and existing Canvas composition without an extra frame copy.
-
 - Trace Android scene hashing, EGL setup, GLES submission and pixel readback
   separately for changed and retained Three frames.
-
 - Reuse the neutral portable 3D value vectors in `ziran/math` for scene arithmetic.

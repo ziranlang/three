@@ -1,4 +1,5 @@
 #include "core.h"
+#include "storage_format.h"
 #include "vectors.h"
 #include "matrices.h"
 #include "quaternion_blend.h"
@@ -17,13 +18,79 @@ enum {
   RAD_DEG,
   IS_POWER,
   CEIL_POWER,
-  FLOOR_POWER
+  FLOOR_POWER,
+  NORMALIZE_COMPONENT,
+  DENORMALIZE_COMPONENT,
+  RANDOM_INTEGER,
+  RANDOM_FLOAT,
+  RANDOM_SPREAD,
+  GENERATE_UUID
 };
 
+// Keep the sequence local to each MathUtils instance. Mulberry32 relies on
+// wrapping 32-bit products and logical right shifts, as in Math.imul and >>>.
+static zx_value seeded_random(zx_value state, zx_value args) {
+  double seed =
+      u_is_undefined(u_at(args, 0)) ? u_num(state, "seed") : u_at_number(args, 0);
+  seed += 0x6d2b79f5;
+  u_number(state, "seed", seed);
+  uint32_t t = isfinite(seed) ? (uint32_t)(int64_t)fmod(seed, 4294967296.0) : 0;
+  t = (t ^ (t >> 15)) * (t | 1u);
+  t ^= t + (t ^ (t >> 7)) * (t | 61u);
+  return zxv_number((t ^ (t >> 14)) / 4294967296.0);
+}
+
+static zx_value random_rotation(zx_value q, zx_value args) {
+  (void)args;
+  ZxRandom stream = sample_stream();
+  double a = 2 * M_PI * zx_random_unit(&stream);
+  double b = 2 * M_PI * zx_random_unit(&stream);
+  double x = zx_random_unit(&stream), r = sqrt(1 - x), s = sqrt(x);
+  return zxv_call(u_get(q, "set"),
+                  zxv_list(zxv_number(r * sin(a)), zxv_number(r * cos(a)),
+                           zxv_number(s * sin(b)), zxv_number(s * cos(b))));
+}
+
+static zx_value component_conversion(double x, zx_value array, int encode) {
+  int format = storage_format(array);
+  if (format == F32) {
+    return zxv_number(x);
+  }
+  if (format == RAW || format == CLAMPED) {
+    zxv_throw(zxv_string("Invalid component type."));
+    return zxv_undefined();
+  }
+  double factor = modulus(format) / (is_signed(format) ? 2 : 1) - 1;
+  if (!encode) {
+    double value = x / factor;
+    return zxv_number(is_signed(format) && value < -1 ? -1 : value);
+  }
+  double scaled = x * factor, base = floor(scaled);
+  // Math.round breaks ties toward positive infinity and preserves negative zero.
+  double rounded = scaled - base >= 0.5 ? base + 1 : base;
+  return zxv_number(rounded == 0 && scaled < 0 ? -0.0 : rounded);
+}
+
 static zx_value math_function(zx_value code, zx_value args) {
-  double x = u_at_number(args, 0), y = u_at_number(args, 1), z = u_at_number(args, 2),
-         w = u_at_number(args, 3);
   int op = (int)zxv_as_number(code);
+  if (op == GENERATE_UUID) {
+    return three_uuid();
+  }
+  double x = u_at_number(args, 0);
+  if (op == NORMALIZE_COMPONENT || op == DENORMALIZE_COMPONENT) {
+    return component_conversion(x, u_at(args, 1), op == NORMALIZE_COMPONENT);
+  }
+  double y = op < DEG_RAD || op >= RANDOM_INTEGER ? u_at_number(args, 1) : 0;
+  if (op >= RANDOM_INTEGER) {
+    ZxRandom stream = sample_stream();
+    double unit = zx_random_unit(&stream);
+    if (op == RANDOM_INTEGER) {
+      return zxv_number(x + floor(unit * (y - x + 1)));
+    }
+    return zxv_number(op == RANDOM_SPREAD ? x * (0.5 - unit) : x + unit * (y - x));
+  }
+  double z = op < DEG_RAD ? u_at_number(args, 2) : 0;
+  double w = op == MAP_LINEAR || op == DAMP ? u_at_number(args, 3) : 0;
   double v = 0;
   switch (op) {
   case CLAMP:
@@ -328,6 +395,7 @@ static zx_value make_numeric(zx_value type, zx_value args) {
   } else {
     obj = zxv_record("x", zxv_number(0), "y", zxv_number(0), "z", zxv_number(0), "w",
                      zxv_number(1), "isQuaternion", zxv_boolean(1));
+    u_set(obj, "random", zxv_bind(random_rotation, obj));
     u_set(obj, "dot", u_bind(vector_op, obj, V_DOT, 4));
     u_set(obj, "length", u_bind(vector_op, obj, V_NORM, 4));
     u_set(obj, "lengthSq", u_bind(vector_op, obj, V_NORM2, 4));
@@ -399,11 +467,29 @@ static zx_value proper_euler(zx_value capture, zx_value args) {
 zx_value three_numerics(void) {
   zx_value math =
       zxv_record("DEG2RAD", zxv_number(M_PI / 180), "RAD2DEG", zxv_number(180 / M_PI));
-  const char *operations[] = {
-      "clamp",    "euclideanModulo", "mapLinear",      "inverseLerp",    "lerp",
-      "damp",     "pingpong",        "smoothstep",     "smootherstep",   "degToRad",
-      "radToDeg", "isPowerOfTwo",    "ceilPowerOfTwo", "floorPowerOfTwo"};
-  for (int i = 0; i <= FLOOR_POWER; i++) {
+  const char *operations[] = {"clamp",
+                              "euclideanModulo",
+                              "mapLinear",
+                              "inverseLerp",
+                              "lerp",
+                              "damp",
+                              "pingpong",
+                              "smoothstep",
+                              "smootherstep",
+                              "degToRad",
+                              "radToDeg",
+                              "isPowerOfTwo",
+                              "ceilPowerOfTwo",
+                              "floorPowerOfTwo",
+                              "normalize",
+                              "denormalize",
+                              "randInt",
+                              "randFloat",
+                              "randFloatSpread",
+                              "generateUUID"};
+  u_set(math, "seededRandom",
+        zxv_bind(seeded_random, zxv_record("seed", zxv_number(1234567))));
+  for (int i = 0; i <= GENERATE_UUID; i++) {
     u_set(math, operations[i], zxv_bind(math_function, zxv_number(i)));
   }
   u_set(math, "setQuaternionFromProperEuler", zxv_bind(proper_euler, zxv_undefined()));

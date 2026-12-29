@@ -2,8 +2,7 @@
  * an interleaved buffer. Only the renderer-facing view is deinterleaved. */
 #include "core.h"
 
-enum Format { RAW, I8, U8, CLAMPED, I16, U16, I32, U32, F16, F32 };
-
+#include "storage_format.h"
 #include "precision.h"
 
 static zx_value convert_half(zx_value direction, zx_value arguments) {
@@ -14,20 +13,6 @@ static zx_value convert_half(zx_value direction, zx_value arguments) {
 zx_value three_data_utils(void) {
   return zxv_record("toHalfFloat", zxv_bind(convert_half, zxv_boolean(0)),
                     "fromHalfFloat", zxv_bind(convert_half, zxv_boolean(1)));
-}
-
-static double modulus(int format) {
-  if (format == I8 || format == U8 || format == CLAMPED) {
-    return 256;
-  }
-  if (format == I16 || format == U16 || format == F16) {
-    return 65536;
-  }
-  return 4294967296.0;
-}
-
-static int is_signed(int format) {
-  return format == I8 || format == I16 || format == I32;
 }
 
 static double stored(double x, int format) {
@@ -66,11 +51,6 @@ static double scale(zx_value attr, int format) {
 static void describe_storage(zx_value array, int format) {
   zxv_define_property(array, zxv_string("_threeStorage"),
                       zxv_record("value", zxv_number(format == F16 ? U16 : format)));
-}
-
-static int storage_format(zx_value array) {
-  zx_value value = u_get(array, "_threeStorage");
-  return zxv_is_number(value) ? (int)zxv_as_number(value) : RAW;
 }
 
 static zx_value duplicate_array(zx_value array) {
@@ -190,7 +170,16 @@ zx_value three_gl_attribute(zx_value args) {
   return a;
 }
 
+static zx_value upload_callback(zx_value attr, zx_value args) {
+  if (!u_is_undefined(attr)) {
+    u_set(attr, "onUploadCallback", u_at(args, 0));
+  }
+  return attr;
+}
+
 static void bind_storage(zx_value attr) {
+  u_set(attr, "onUploadCallback", zxv_bind(upload_callback, zxv_undefined()));
+  u_set(attr, "onUpload", zxv_bind(upload_callback, attr));
   bind_dirty(attr);
   u_set(attr, "copy", zxv_bind(storage_copy, attr));
   u_set(attr, "copyAt", zxv_bind(storage_row, attr));

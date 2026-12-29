@@ -596,6 +596,8 @@ export const DataUtils = three_data_utils() as {
 };
 
 export interface BufferStorage {
+  onUpload(callback: () => void): this;
+  onUploadCallback(): void;
   set needsUpdate(value: boolean);
   array: number[];
   count: number;
@@ -1011,6 +1013,13 @@ export const MathUtils = numerics.MathUtils as {
     c: number,
     order: string
   ): void;
+  generateUUID(): string;
+  randInt(low: number, high: number): number;
+  randFloat(low: number, high: number): number;
+  randFloatSpread(range: number): number;
+  seededRandom(seed?: number): number;
+  normalize(value: number, array: number[]): number;
+  denormalize(value: number, array: number[]): number;
   DEG2RAD: number;
   RAD2DEG: number;
   clamp(value: number, min: number, max: number): number;
@@ -1261,6 +1270,7 @@ export const Euler = numerics.Euler as {
 export const Scene = three_scene(Euler) as { new (): Scene };
 
 export interface Quaternion {
+  random(): Quaternion;
   setFromRotationMatrix(matrix: Matrix4Elements): Quaternion;
   setFromUnitVectors(from: Vector3, to: Vector3): Quaternion;
   readonly isQuaternion: true;

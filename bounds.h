@@ -174,17 +174,59 @@ static zx_value volume_op(zx_value captured, zx_value args) {
     return box;
   }
   if (op == BOX_ARRAY || op == BOX_ATTR) {
-    zxv_method0(box, "makeEmpty");
-    zx_value point = vec3(0, 0, 0);
-    size_t count = op == BOX_ARRAY ? u_length(arg) / 3 : (size_t)u_num(arg, "count");
+    // Reduce packed coordinates locally, keeping the original min/max objects.
+    // Decoding and interleaved views still go through the public API.
+    int packed =
+        op == BOX_ARRAY || (zxv_truth(u_get(arg, "isBufferAttribute")) &&
+                            !zxv_truth(u_get(arg, "normalized")) &&
+                            !zxv_truth(u_get(arg, "isFloat16BufferAttribute")));
+    zx_value data = op == BOX_ARRAY ? arg : u_get(arg, "array");
+    size_t stride = op == BOX_ARRAY ? 3 : (size_t)u_num(arg, "itemSize");
+    size_t length = packed ? u_length(data) : 0;
+    double count = op == BOX_ARRAY ? length / 3.0 : u_num(arg, "count");
+    double minX = INFINITY, minY = INFINITY, minZ = INFINITY;
+    double maxX = -INFINITY, maxY = -INFINITY, maxZ = -INFINITY;
     for (size_t i = 0; i < count; i++) {
-      if (op == BOX_ATTR) {
-        zxv_method2(point, "fromBufferAttribute", arg, zxv_number(i));
+      double x, y, z;
+      if (packed) {
+        size_t k = i * stride;
+        if (k + 2 < length) {
+          x = zxv_as_number(u_at(data, k));
+          y = zxv_as_number(u_at(data, k + 1));
+          z = zxv_as_number(u_at(data, k + 2));
+        } else {
+          x = k < length ? zxv_as_number(u_at(data, k)) : NAN;
+          y = k + 1 < length ? zxv_as_number(u_at(data, k + 1)) : NAN;
+          z = NAN;
+        }
       } else {
-        zxv_method2(point, "fromArray", arg, zxv_number(3 * i));
+        x = zxv_as_number(zxv_method1(arg, "getX", zxv_number(i)));
+        y = zxv_as_number(zxv_method1(arg, "getY", zxv_number(i)));
+        z = zxv_as_number(zxv_method1(arg, "getZ", zxv_number(i)));
       }
-      expand_bounds(box, point, 3);
+      // Most points lie inside the running bounds. Use the full Math.min/max
+      // rules on updates, ties (signed zeros) and unordered coordinates.
+      if (!(x > minX)) {
+        minX = vector_limit(minX, x, 0);
+      }
+      if (!(x < maxX)) {
+        maxX = vector_limit(maxX, x, 1);
+      }
+      if (!(y > minY)) {
+        minY = vector_limit(minY, y, 0);
+      }
+      if (!(y < maxY)) {
+        maxY = vector_limit(maxY, y, 1);
+      }
+      if (!(z > minZ)) {
+        minZ = vector_limit(minZ, z, 0);
+      }
+      if (!(z < maxZ)) {
+        maxZ = vector_limit(maxZ, z, 1);
+      }
     }
+    vector_assign3(lo, xyz(minX, minY, minZ));
+    vector_assign3(hi, xyz(maxX, maxY, maxZ));
     return box;
   }
   XYZ low = coord(lo), high = coord(hi);
