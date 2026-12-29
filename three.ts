@@ -4349,6 +4349,7 @@ import { three_providers } from "./providers.c";
 
 const providers: any = three_providers({
   Canvas: zx_three_canvas,
+  WebXRController,
   Color,
   WebGLRenderTarget
 });
@@ -4363,6 +4364,40 @@ export const createCanvasElement = providers.createCanvasElement as () => ThreeC
 
 export interface WebGLRenderer {
   readonly isWebGLRenderer: true;
+  xr: {
+    enabled: boolean;
+    isPresenting: boolean;
+    cameraAutoUpdate: boolean;
+    getController(index: number): Group;
+    getControllerGrip(index: number): Group;
+    getHand(index: number): Group;
+  };
+  initRenderTarget(target: RenderTarget): void;
+  initTexture(texture: Texture): void;
+  copyTextureToTexture(
+    src: Texture,
+    dst: Texture,
+    region?: Box2 | null,
+    position?: Vector2 | null,
+    srcLevel?: number,
+    dstLevel?: number
+  ): void;
+  copyFramebufferToTexture(
+    texture: Texture,
+    position?: Vector2 | null,
+    level?: number
+  ): void;
+  readRenderTargetPixelsAsync<
+    T extends number[] | Uint8Array | Uint16Array | Float32Array
+  >(
+    target: RenderTarget,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    buffer: T,
+    face?: number
+  ): Promise<T>;
   autoClear: boolean;
   autoClearColor: boolean;
   autoClearDepth: boolean;
@@ -4414,7 +4449,7 @@ export interface WebGLRenderer {
     y: number,
     width: number,
     height: number,
-    buffer: number[],
+    buffer: number[] | Uint8Array | Uint16Array | Float32Array,
     activeCubeFaceIndex?: number
   ): void;
   dispose(): void;

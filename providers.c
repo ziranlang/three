@@ -1,6 +1,7 @@
 #include "core.h"
 #include "environment.h"
 #include "render_state.h"
+#include "transfers.h"
 
 /* The host owns the actual ES context. Expose the same numeric format tokens
  * to portable clients, including the packed types used for HDR textures. */
@@ -165,6 +166,11 @@ enum {
   GET_CONTEXT,
   RENDER,
   READ_PIXELS,
+  READ_ASYNC,
+  INIT_TARGET,
+  INIT_TEXTURE,
+  COPY_FRAME,
+  COPY_TEXTURE,
   DISPOSE
 };
 
@@ -204,6 +210,41 @@ static zx_value renderer_op(zx_value captured, zx_value args) {
   case READ_PIXELS:
     read_target_pixels(args);
     break;
+  case READ_ASYNC: {
+    zx_value p = zxv_awaitable_new(), out = zxv_protect(zxv_bind(read_region, args));
+    zxv_awaitable_settle(p, u_at(out, 1), !zxv_truth(u_at(out, 0)));
+    return p;
+  }
+  case INIT_TARGET: {
+    int count = zxv_is_array(u_get(u_get(arg, "texture"), "image")) ? 6 : 1;
+    for (int i = 0; i < count; i++) {
+      allocate_color(target_image(arg, i, 0));
+    }
+    break;
+  }
+  case INIT_TEXTURE:
+    transfer_image(arg, 0);
+    break;
+  case COPY_FRAME: {
+    zx_value target = u_get(self, "_target"),
+             src = u_is_object(target) ? target_image(target, (int)u_num(self, "_face"),
+                                                      (int)u_num(self, "_level"))
+                                       : canvas;
+    transfer_rect(src, transfer_image(arg, u_int(args, 2)), u_at(args, 1), zxv_null(),
+                  zxv_null(), 1);
+    break;
+  }
+  case COPY_TEXTURE: {
+    zx_value region = u_at(args, 2), dest = u_at(args, 1);
+    if (!zxv_equal(u_get(arg, "type"), u_get(dest, "type"))) {
+      zxv_throw(zxv_string("Expected matching texture component types"));
+    }
+    transfer_rect(
+        transfer_image(arg, u_int(args, 4)), transfer_image(dest, u_int(args, 5)),
+        zxv_truth(region) ? u_get(region, "min") : zxv_null(),
+        zxv_truth(region) ? u_get(region, "max") : zxv_null(), u_at(args, 3), 0);
+    break;
+  }
   case DISPOSE: {
     zx_value props = u_get(canvas, "_canvasProps");
     u_set(props, "children", zxv_array());
@@ -238,6 +279,7 @@ static zx_value make_renderer(zx_value builder, zx_value args) {
                       zxv_record("value", zxv_number(2000)));
   u_set(obj, "info", zxv_record("render", stats));
   u_set(obj, "_context", context);
+  u_set(obj, "xr", xr_manager(builder));
   u_set(obj, "extensions", zxv_object());
   const char *names[] = {"setSize",
                          "setDrawingBufferSize",
@@ -248,6 +290,11 @@ static zx_value make_renderer(zx_value builder, zx_value args) {
                          "getContext",
                          "render",
                          "readRenderTargetPixels",
+                         "readRenderTargetPixelsAsync",
+                         "initRenderTarget",
+                         "initTexture",
+                         "copyFramebufferToTexture",
+                         "copyTextureToTexture",
                          "dispose"};
   for (int i = 0; i <= DISPOSE; i++) {
     u_set(obj, names[i], u_bind(renderer_op, obj, i, 0));

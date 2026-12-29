@@ -170,7 +170,7 @@ static void read_target_pixels(zx_value args) {
       rows = u_int(args, 4);
   if (x < 0 || y < 0 || cols < 0 || rows < 0 || cols > w - x || rows > h - y ||
       !zxv_is_array(src) || u_length(src) != 4.0 * w * h ||
-      u_length(dst) < 4.0 * cols * rows) {
+      u_num(dst, "length") < 4.0 * cols * rows) {
     zxv_throw(zxv_string("Expected readable RGBA storage and an in-bounds rectangle"));
   }
   for (int row = 0; row < rows; row++) {
