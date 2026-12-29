@@ -12,7 +12,7 @@ static zx_value subclip(zx_value unused, zx_value args) {
     zx_value track = u_at(tracks, i), times = u_get(track, "times"),
              values = u_get(track, "values"), ts = zxv_array(), vs = zxv_array();
     size_t stride = (size_t)u_value_number(zxv_method0(track, "getValueSize"));
-    for (size_t j = 0; j < u_length(times); j++) {
+    for (size_t j = 0; j < sample_count(times); j++) {
       double frame = u_at_number(times, j) * fps;
       if (frame < first || frame >= end) {
         continue;
@@ -28,8 +28,8 @@ static zx_value subclip(zx_value unused, zx_value args) {
     if (!u_length(kept) || u_at_number(ts, 0) < origin) {
       origin = u_at_number(ts, 0);
     }
-    u_set(track, "times", ts);
-    u_set(track, "values", vs);
+    u_set(track, "times", as_buffer(ts, u_get(track, "TimeBufferType")));
+    u_set(track, "values", as_buffer(vs, u_get(track, "ValueBufferType")));
     u_push(kept, track);
   }
   for (size_t i = 0; i < u_length(kept); i++) {
@@ -63,7 +63,7 @@ static void relative_track(zx_value track, zx_value ref, double time, int rotati
       inverse[3] = 1;
     }
   }
-  for (int j = 0; j + stride <= (int)u_length(values); j += stride) {
+  for (int j = 0; j + stride <= (int)sample_count(values); j += stride) {
     if (rotation) {
       double right[4], product[4];
       for (int k = 0; k < 4; k++) {

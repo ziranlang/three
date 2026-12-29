@@ -29,8 +29,8 @@ static zx_value track_data(zx_value unused, zx_value args) {
   (void)unused;
   zx_value track = u_at(args, 0), method = zxv_method0(track, "getInterpolation");
   zx_value result = zxv_record("name", u_get(track, "name"), "times",
-                               zxv_method0(u_get(track, "times"), "slice"), "values",
-                               zxv_method0(u_get(track, "values"), "slice"));
+                               sample_array(u_get(track, "times")), "values",
+                               sample_array(u_get(track, "values")));
   if (!zxv_equal(method, u_get(track, "DefaultInterpolation"))) {
     u_set(result, "interpolation", method);
   }

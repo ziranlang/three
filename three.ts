@@ -3201,7 +3201,11 @@ export const LightProbe = views.LightProbe as {
 
 import { three_motion } from "./motion.c";
 
-const motion: any = three_motion();
+const motion: any = three_motion({
+  float32: Float32Array,
+  array: Array,
+  isView: (input: any) => ArrayBuffer.isView(input)
+});
 
 export interface Interpolant {
   settings: Record<string, number> | null;
@@ -3228,6 +3232,8 @@ export const QuaternionLinearInterpolant =
   motion.QuaternionLinearInterpolant as Interpolator;
 
 export interface KeyframeTrack {
+  TimeBufferType: typeof Float32Array;
+  ValueBufferType: typeof Float32Array | typeof Array;
   DefaultInterpolation: number;
   name: string;
   times: number[];
@@ -3308,6 +3314,8 @@ export const AnimationClip = motion.AnimationClip as {
   ): AnimationClip;
 };
 export const AnimationUtils = motion.AnimationUtils as {
+  convertArray(input: any, type: any): any;
+  isTypedArray(input: any): boolean;
   subclip(
     source: AnimationClip,
     name: string,

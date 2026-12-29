@@ -59,12 +59,56 @@ static void write_index(zx_value data, int i, zx_value v) {
   zxv_set(data, zxv_number(i), v);
 }
 
-static zx_value floats(zx_value data) {
+static zx_value motion_buffers;
+
+static size_t sample_count(zx_value values) {
+  return zxv_is_array(values) ? u_length(values) : (size_t)u_num(values, "length");
+}
+
+static zx_value sample_array(zx_value input) {
+  if (zxv_is_array(input)) {
+    return zxv_method0(input, "slice");
+  }
   zx_value out = zxv_array();
-  for (size_t i = 0; i < u_length(data); i++) {
-    u_push(out, zxv_number(single_precision(u_at_number(data, i))));
+  for (size_t i = 0, n = sample_count(input); i < n; i++) {
+    u_push(out, u_at(input, i));
   }
   return out;
+}
+
+static zx_value as_buffer(zx_value input, zx_value type) {
+  if (!zxv_truth(input) || zxv_equal(u_get(input, "constructor"), type)) {
+    return input;
+  }
+  if (zxv_is_number(u_get(type, "BYTES_PER_ELEMENT"))) {
+    return zxv_construct(type, zxv_list(input), type);
+  }
+  return sample_array(input);
+}
+
+static zx_value sample_slice(zx_value data, int start, int end) {
+  if (zxv_is_array(data)) {
+    return zxv_method2(data, "slice", zxv_number(start), zxv_number(end));
+  }
+  zx_value ctor = u_get(data, "constructor");
+  zx_value out = zxv_construct(ctor, zxv_list(zxv_number(end - start)), ctor);
+  for (int i = start; i < end; i++) {
+    write_index(out, i - start, u_at(data, i));
+  }
+  return out;
+}
+
+static zx_value floats(zx_value values) {
+  return as_buffer(values, u_get(motion_buffers, "float32"));
+}
+
+static zx_value animation_buffer(zx_value check, zx_value args) {
+  zx_value input = u_at(args, 0);
+  if (!zxv_truth(check)) {
+    return as_buffer(input, u_at(args, 1));
+  }
+  return zxv_boolean(zxv_truth(zxv_call1(u_get(motion_buffers, "isView"), input)) &&
+                     zxv_is_number(u_get(input, "BYTES_PER_ELEMENT")));
 }
 
 /* Select the neighbors used by the existing Hermite sampler. An action
@@ -72,7 +116,7 @@ static zx_value floats(zx_value data) {
 static void cubic_interval(zx_value self, int right, double a, double b) {
   zx_value times = u_get(self, "parameterPositions"),
            settings = zxv_method0(self, "getSettings_");
-  int n = (int)u_length(times), before = right - 2, after = right + 1;
+  int n = (int)sample_count(times), before = right - 2, after = right + 1;
   double prev, next;
   if (before >= 0) {
     prev = u_at_number(times, before);
@@ -126,7 +170,7 @@ static zx_value sample(zx_value c, zx_value args) {
   }
   if (op == EVALUATE) {
     double time = u_at_number(args, 0);
-    int n = (int)u_length(times);
+    int n = (int)sample_count(times);
     int left = 0, right = n;
     while (left < right) {
       int mid = (left + right) / 2;
@@ -246,8 +290,8 @@ static zx_value new_sampler(zx_value cap, zx_value args) {
 static zx_value track_op(zx_value cap, zx_value args) {
   zx_value self = u_at(cap, 0), arg = u_at(args, 0), times = u_get(self, "times"),
            values = u_get(self, "values");
-  int op = u_int(cap, 1), kind = u_int(cap, 2), n = (int)u_length(times),
-      size = n ? (int)u_length(values) / n : 0;
+  int op = u_int(cap, 1), kind = u_int(cap, 2), n = (int)sample_count(times),
+      size = n ? (int)sample_count(values) / n : 0;
   if (op == TRACK_SIZE) {
     return zxv_number(size);
   }
@@ -296,14 +340,11 @@ static zx_value track_op(zx_value cap, zx_value args) {
       }
       start = end - 1;
     }
-    u_set(self, "times",
-          zxv_method2(times, "slice", zxv_number(start), zxv_number(end)));
-    u_set(
-        self, "values",
-        zxv_method2(values, "slice", zxv_number(start * size), zxv_number(end * size)));
+    u_set(self, "times", sample_slice(times, start, end));
+    u_set(self, "values", sample_slice(values, start * size, end * size));
   }
   if (op == TRACK_VALIDATE) {
-    if (!n || !size || u_length(values) != (size_t)(n * size)) {
+    if (!n || !size || sample_count(values) != (size_t)(n * size)) {
       return zxv_boolean(0);
     }
     for (int i = 0; i < n; i++) {
@@ -322,8 +363,10 @@ static zx_value track_op(zx_value cap, zx_value args) {
     return zxv_boolean(1);
   }
   if (op == TRACK_CLONE) {
-    return motion_item(kind, zxv_list(u_get(self, "name"), times, values,
-                                      zxv_method0(self, "getInterpolation")));
+    return motion_item(kind,
+                       zxv_list(u_get(self, "name"), sample_slice(times, 0, n),
+                                sample_slice(values, 0, (int)sample_count(values)),
+                                zxv_method0(self, "getInterpolation")));
   }
   if (op == TRACK_OPTIMIZE) {
     int smooth = u_value_number(zxv_method0(self, "getInterpolation")) == 2302;
@@ -346,8 +389,8 @@ static zx_value track_op(zx_value cap, zx_value args) {
         }
       }
     }
-    u_set(self, "times", ts);
-    u_set(self, "values", vs);
+    u_set(self, "times", as_buffer(ts, u_get(self, "TimeBufferType")));
+    u_set(self, "values", as_buffer(vs, u_get(self, "ValueBufferType")));
   }
   return self;
 }
@@ -362,7 +405,7 @@ static zx_value clip_op(zx_value cap, zx_value args) {
   for (size_t i = 0; i < u_length(tracks); i++) {
     zx_value track = u_at(tracks, i), times = u_get(track, "times");
     if (!op) {
-      duration = fmax(duration, u_at_number(times, u_length(times) - 1));
+      duration = fmax(duration, u_at_number(times, sample_count(times) - 1));
     }
     if (op == 1) {
       zxv_call2(u_get(track, "trim"), zxv_number(0), u_get(self, "duration"));
@@ -401,7 +444,7 @@ typedef struct {
 /* Cache each timestamp once and merge equal keys from the left first. The
  * input array is borrowed and the permutation is the only returned data. */
 static zx_value key_order(zx_value input) {
-  size_t n = u_length(input);
+  size_t n = sample_count(input);
   zx_value order = zxv_array();
   if (!n) {
     return order;
@@ -451,13 +494,13 @@ static zx_value sort_keys(zx_value which, zx_value args) {
   if (zxv_as_number(which) == 0) {
     return key_order(input);
   } else {
-    for (size_t i = 0; i < u_length(order); i++) {
+    for (size_t i = 0; i < sample_count(order); i++) {
       for (int j = 0; j < stride; j++) {
         u_push(out, u_at(input, u_int(order, i) * stride + j));
       }
     }
   }
-  return out;
+  return as_buffer(out, u_get(input, "constructor"));
 }
 
 #include "playback.h"
@@ -469,14 +512,17 @@ static zx_value motion_item(int kind, zx_value args) {
     return interpolant(kind, a, b, d, opt);
   }
   if (kind <= STRING_KEY) {
-    if (!u_length(b)) {
+    if (!sample_count(b)) {
       zxv_throw(zxv_string("KeyframeTrack requires at least one time"));
     }
     const char *types[] = {"",           "number", "vector", "color",
                            "quaternion", "bool",   "string"};
-    zx_value obj = zxv_record("name", a, "times", floats(b), "values",
-                              kind >= BOOL_KEY ? zxv_method0(d, "slice") : floats(d),
-                              "ValueTypeName", zxv_string(types[kind - KEY]));
+    zx_value timeType = u_get(motion_buffers, "float32"),
+             valueType = kind >= BOOL_KEY ? u_get(motion_buffers, "array") : timeType;
+    zx_value obj = zxv_record("name", a, "times", as_buffer(b, timeType), "values",
+                              as_buffer(d, valueType), "TimeBufferType", timeType,
+                              "ValueBufferType", valueType, "ValueTypeName",
+                              zxv_string(types[kind - KEY]));
     u_number(obj, "DefaultInterpolation", kind >= BOOL_KEY ? 2300 : 2301);
     const char *names[] = {"getValueSize",
                            "getInterpolation",
@@ -523,7 +569,8 @@ static zx_value build_motion(zx_value kind, zx_value args) {
   return motion_item((int)zxv_as_number(kind), args);
 }
 
-zx_value three_motion(void) {
+zx_value three_motion(zx_value buffers) {
+  motion_buffers = buffers;
   zx_value api = zxv_object();
   for (int i = 0; i <= ACTION; i++) {
     zx_value ctor = zxv_bind(build_motion, zxv_number(i));
@@ -548,7 +595,9 @@ zx_value three_motion(void) {
     u_set(api, motion_name(i), ctor);
   }
   u_set(api, "AnimationUtils",
-        zxv_record("subclip", zxv_bind(subclip, zxv_undefined()), "makeClipAdditive",
+        zxv_record("convertArray", zxv_bind(animation_buffer, zxv_boolean(0)),
+                   "isTypedArray", zxv_bind(animation_buffer, zxv_boolean(1)),
+                   "subclip", zxv_bind(subclip, zxv_undefined()), "makeClipAdditive",
                    zxv_bind(additive_clip, zxv_undefined()), "flattenJSON",
                    zxv_bind(flatten_keys, zxv_undefined()), "getKeyframeOrder",
                    zxv_bind(sort_keys, zxv_number(0)), "sortedArray",
