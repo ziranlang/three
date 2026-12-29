@@ -150,35 +150,57 @@ static void vertex_write(VertexRows rows, int i, ZxMathVec3 value) {
 
 static zx_value transform_rows(zx_value captured, zx_value args) {
   zx_value attr = u_at(captured, 0), method = u_at(captured, 1), matrix = u_at(args, 0);
-  if (u_is(method, "applyMatrix4") && (int)u_num(attr, "_format") == F32) {
+  int point = u_is(method, "applyMatrix4"),
+      direction = u_is(method, "transformDirection"),
+      normal = u_is(method, "applyNormalMatrix");
+  if ((point || direction || normal || (int)u_num(attr, "itemSize") == 3) &&
+      (int)u_num(attr, "_format") == F32) {
     VertexRows rows = vertex_rows(attr);
-    zx_value elements = u_get(matrix, "elements");
-    double m[16];
-    for (int j = 0; j < 16; j++) {
-      m[j] = u_at_number(elements, j);
-    }
-    // Float32 positions use ZX's IEEE-754 conversion once per result.
     if (rows.stride >= 3 && rows.offset >= 0 &&
         rows.offset + ((double)rows.count - 1) * rows.stride + 3 <=
             u_length(rows.array)) {
-      zx_value data = rows.array;
+      zx_value data = rows.array, e = u_get(matrix, "elements");
+      int rank = point || direction ? 4 : 3;
       int stride = rows.stride, start = rows.offset, count = rows.count;
-      // Keep the coefficients in scalar locals across the entire batch.
-      double xx = m[0], xy = m[4], xz = m[8], tx = m[12];
-      double yx = m[1], yy = m[5], yz = m[9], ty = m[13];
-      double zx = m[2], zy = m[6], zz = m[10], tz = m[14];
-      double wx = m[3], wy = m[7], wz = m[11], tw = m[15];
-      for (int i = 0; i < count; i++) {
-        int k = start + i * stride;
-        double x = zxv_as_number(u_at(data, k)), y = zxv_as_number(u_at(data, k + 1)),
-               z = zxv_as_number(u_at(data, k + 2));
-        double inv = 1 / (wx * x + wy * y + wz * z + tw);
-        zxv_set(data, zxv_number(k),
-                zxv_number((float)((xx * x + xy * y + xz * z + tx) * inv)));
-        zxv_set(data, zxv_number(k + 1),
-                zxv_number((float)((yx * x + yy * y + yz * z + ty) * inv)));
-        zxv_set(data, zxv_number(k + 2),
-                zxv_number((float)((zx * x + zy * y + zz * z + tz) * inv)));
+      // Hoist the column-major coefficients. Normals and directions use
+      // only the linear part, followed by normalization before F32 storage.
+      double xx = u_at_number(e, 0), xy = u_at_number(e, rank),
+             xz = u_at_number(e, 2 * rank);
+      double yx = u_at_number(e, 1), yy = u_at_number(e, rank + 1),
+             yz = u_at_number(e, 2 * rank + 1);
+      double zx = u_at_number(e, 2), zy = u_at_number(e, rank + 2),
+             zz = u_at_number(e, 2 * rank + 2);
+      if (point) {
+        double tx = u_at_number(e, 12), ty = u_at_number(e, 13),
+               tz = u_at_number(e, 14);
+        double wx = u_at_number(e, 3), wy = u_at_number(e, 7), wz = u_at_number(e, 11),
+               tw = u_at_number(e, 15);
+        for (int i = 0; i < count; i++) {
+          int k = start + i * stride;
+          double x = zxv_as_number(u_at(data, k)), y = zxv_as_number(u_at(data, k + 1)),
+                 z = zxv_as_number(u_at(data, k + 2));
+          double inv = 1 / (wx * x + wy * y + wz * z + tw);
+          zxv_set(data, zxv_number(k),
+                  zxv_number((float)((xx * x + xy * y + xz * z + tx) * inv)));
+          zxv_set(data, zxv_number(k + 1),
+                  zxv_number((float)((yx * x + yy * y + yz * z + ty) * inv)));
+          zxv_set(data, zxv_number(k + 2),
+                  zxv_number((float)((zx * x + zy * y + zz * z + tz) * inv)));
+        }
+      } else {
+        int normalize = normal || direction;
+        for (int i = 0; i < count; i++) {
+          int k = start + i * stride;
+          double x = zxv_as_number(u_at(data, k)), y = zxv_as_number(u_at(data, k + 1)),
+                 z = zxv_as_number(u_at(data, k + 2));
+          double a = xx * x + xy * y + xz * z, b = yx * x + yy * y + yz * z,
+                 c = zx * x + zy * y + zz * z;
+          double length = normalize ? sqrt(a * a + b * b + c * c) : 1;
+          double inv = length ? 1 / length : 1;
+          zxv_set(data, zxv_number(k), zxv_number((float)(a * inv)));
+          zxv_set(data, zxv_number(k + 1), zxv_number((float)(b * inv)));
+          zxv_set(data, zxv_number(k + 2), zxv_number((float)(c * inv)));
+        }
       }
       return attr;
     }

@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Float32 vertex transforms run faster. Geometry can compute and normalize vertex normals, face a target and rotate by quaternion. Matrix transforms support composition, decomposition and rotation about an axis.
+- Float32 position, normal and direction transforms run faster. Geometry can compute and normalize vertex normals, face a target and rotate by quaternion. Matrix transforms support composition, decomposition and rotation about an axis.
 - Curve paths reuse segment lengths and sample faster. Spatial queries now include triangle contacts with rays and boxes, nearest points on triangles and distances between segments.
 - Animated canvases reuse unchanged material settings, geometry bindings and shader bindings and avoid querying the GPU for each frame’s viewport. Web canvases can resolve all four samples during composition. Materials can limit shading to a rectangle without moving geometry. Canvas supports `gl={{ samples: 4 }}` for hardware multisampling with one shader run per pixel, and materials support `alphaToCoverage` for antialiased cutouts. Both are off by default.
 - Android distinguishes canvases awaiting textures from intentionally empty scenes. Android reuses finished 3D frames when sliding between cards. Canvas supports `dpr` and `gl.antialias`. Single-sample scenes draw directly into the destination texture. Animated models use fewer joint texture reads.
