@@ -4350,6 +4350,8 @@ import { three_providers } from "./providers.c";
 
 const providers: any = three_providers({
   Canvas: zx_three_canvas,
+  CubeCamera,
+  WebGLCubeRenderTarget,
   WebXRController,
   Color,
   WebGLRenderTarget
@@ -4365,6 +4367,14 @@ export const createCanvasElement = providers.createCanvasElement as () => ThreeC
 
 export interface WebGLRenderer {
   readonly isWebGLRenderer: true;
+  renderBufferDirect(
+    camera: Camera,
+    scene: Scene,
+    geometry: BufferGeometry,
+    material: Material,
+    object: Object3D,
+    group: { start: number; count: number } | null
+  ): void;
   setAnimationLoop(callback: ((time: number, frame?: unknown) => void) | null): void;
   setOpaqueSort(compare: ((a: any, b: any) => number) | null): void;
   setTransparentSort(compare: ((a: any, b: any) => number) | null): void;
@@ -4479,6 +4489,13 @@ export const WebGLUtils = providers.WebGLUtils as {
 };
 
 export interface PMREMGenerator {
+  fromScene(
+    scene: Scene,
+    sigma?: number,
+    near?: number,
+    far?: number,
+    options?: { size?: number; position?: Vector3 }
+  ): RenderTarget;
   fromCubemap(texture: Texture): RenderTarget;
   fromEquirectangular(texture: Texture): RenderTarget;
   dispose(): void;

@@ -165,14 +165,15 @@ static zx_value prefilter(zx_value cap, zx_value args) {
   for (int i = 0; i < stride * rows * 4; i++) {
     u_push(output, zxv_number(0));
   }
+  double blur = u_int(cap, 1) == 2 ? u_at_number(args, 1) : 0;
   for (int size = base; size >= 16; size /= 2) {
     prefilter_level(data, w, h, type, output, stride, 0, 4 * (base - size), size,
-                    size == base ? 0 : 1.0 / size);
+                    size == base ? blur : sqrt(blur * blur + 1.0 / (size * size)));
   }
   const double sigma[] = {.125, .215, .35, .446, .526, .582};
   for (int i = 0; i < 6; i++) {
     prefilter_level(data, w, h, type, output, stride, 48 * (i + 1), 4 * (base - 16), 16,
-                    sigma[i]);
+                    sqrt(blur * blur + sigma[i] * sigma[i]));
   }
   return target;
 }
@@ -184,9 +185,39 @@ static zx_value dispose_generator(zx_value obj, zx_value args) {
   return zxv_undefined();
 }
 
-static zx_value make_generator(zx_value make_target, zx_value args) {
+static zx_value scene_environment(zx_value cap, zx_value args) {
+  zx_value self = u_at(cap, 0), api = u_at(cap, 1), renderer = u_get(self, "_renderer"),
+           opts = u_at(args, 4);
+  double size =
+      u_is_object(opts) ? zxv_as_number(three_option(u_get(opts, "size"), 256)) : 256;
+  if (!u_is_object(renderer) || !(size >= 16 && size < 16384)) {
+    zxv_throw(zxv_string("Expected a live generator and a cube size of at least 16"));
+  }
+  int n = 16;
+  while (n * 2 <= size) {
+    n *= 2;
+  }
+  zx_value cube = zxv_call2(u_get(api, "WebGLCubeRenderTarget"), zxv_number(n),
+                            zxv_record("type", zxv_number(1016)));
+  zx_value camera = zxv_call3(u_get(api, "CubeCamera"), three_option(u_at(args, 2), .1),
+                              three_option(u_at(args, 3), 100), cube);
+  if (u_is_object(opts) && u_is_object(u_get(opts, "position"))) {
+    zxv_method1(u_get(camera, "position"), "copy", u_get(opts, "position"));
+  }
+  zxv_method2(camera, "update", renderer, u_at(args, 0));
+  zx_value result =
+      prefilter(zxv_list(self, zxv_number(2)),
+                zxv_list(u_get(cube, "texture"), three_option(u_at(args, 1), 0)));
+  u_set(result, "depthBuffer", zxv_boolean(1));
+  zxv_method0(cube, "dispose");
+  return result;
+}
+
+static zx_value make_generator(zx_value api, zx_value args) {
+  zx_value make_target = u_get(api, "WebGLRenderTarget");
   zx_value obj = zxv_record("_makeTarget", make_target, "_renderer", u_at(args, 0));
   u_set(obj, "fromEquirectangular", u_bind(prefilter, obj, 0, 0));
+  u_set(obj, "fromScene", zxv_bind(scene_environment, zxv_list(obj, api)));
   u_set(obj, "fromCubemap", u_bind(prefilter, obj, 1, 0));
   u_set(obj, "dispose", zxv_bind(dispose_generator, obj));
   return obj;

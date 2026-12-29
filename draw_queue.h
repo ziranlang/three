@@ -80,6 +80,8 @@ static void submit_queues(zx_value renderer, zx_value scene, zx_value camera,
       // Pass the resolved order to the host without reordering the scene graph.
       u_number(u_get(obj, "props"), "renderOrder", i);
       zxv_call_this(u_get(obj, "onBeforeRender"), obj, args);
+      direct_triangles(renderer, camera, u_get(item, "geometry"),
+                       u_get(item, "material"), obj, zxv_null());
       count_draw(stats, zxv_list(obj));
       zxv_call_this(u_get(obj, "onAfterRender"), obj, args);
     }

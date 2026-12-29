@@ -138,6 +138,17 @@ static zx_value count_draw(zx_value stats, zx_value args) {
       triangles = u_int(values, 1);
     }
   }
+  zx_value group = u_at(args, 1), range = u_get(geometry, "drawRange");
+  double first = 0, last = 3.0 * triangles;
+  if (u_is_object(range)) {
+    first = u_num(range, "start");
+    last = fmin(last, first + u_num(range, "count"));
+  }
+  if (u_is_object(group)) {
+    first = fmax(first, u_num(group, "start"));
+    last = fmin(last, u_num(group, "start") + u_num(group, "count"));
+  }
+  triangles = (int)(fmax(0, last - first) / 3);
   if (triangles > 0) {
     u_number(stats, "calls", u_num(stats, "calls") + 1);
     u_number(stats, "triangles", u_num(stats, "triangles") + triangles);
@@ -145,6 +156,7 @@ static zx_value count_draw(zx_value stats, zx_value args) {
   return zxv_undefined();
 }
 
+#include "offscreen.h"
 #include "draw_queue.h"
 
 static void submit_scene(zx_value renderer, zx_value scene, zx_value camera) {
@@ -163,10 +175,28 @@ static void submit_scene(zx_value renderer, zx_value scene, zx_value camera) {
   } else {
     u_set(view, "rotation", zxv_call0(u_get(u_get(camera, "rotation"), "toArray")));
   }
-  u_set(props, "orthographic",
-        zxv_boolean(zxv_truth(u_get(camera, "isOrthographicCamera"))));
-  u_set(props, "camera", view);
-  u_set(props, "_scene", scene);
+  if (u_is_object(u_get(renderer, "_target"))) {
+    zx_value background = u_get(scene, "background"),
+             previous = u_get(renderer, "_clearColor"),
+             alpha = u_get(renderer, "_clearAlpha");
+    int solid = u_is_object(background) && zxv_truth(u_get(background, "isColor"));
+    if (solid) {
+      u_set(renderer, "_clearColor", background);
+      u_number(renderer, "_clearAlpha", 1);
+    }
+    if (solid || zxv_truth(u_get(renderer, "autoClear"))) {
+      clear_buffers(renderer, zxv_truth(u_get(renderer, "autoClearColor")),
+                    zxv_truth(u_get(renderer, "autoClearDepth")),
+                    zxv_truth(u_get(renderer, "autoClearStencil")));
+    }
+    u_set(renderer, "_clearColor", previous);
+    u_set(renderer, "_clearAlpha", alpha);
+  } else {
+    u_set(props, "orthographic",
+          zxv_boolean(zxv_truth(u_get(camera, "isOrthographicCamera"))));
+    u_set(props, "camera", view);
+    u_set(props, "_scene", scene);
+  }
   zx_value stats = u_get(u_get(renderer, "info"), "render");
   u_number(stats, "calls", 0);
   u_number(stats, "triangles", 0);
@@ -192,6 +222,7 @@ enum {
   OPAQUE_SORT,
   TRANSPARENT_SORT,
   ANIMATION_LOOP,
+  DIRECT_DRAW,
   DISPOSE
 };
 
@@ -273,6 +304,12 @@ static zx_value renderer_op(zx_value captured, zx_value args) {
   case ANIMATION_LOOP:
     u_set(u_get(canvas, "_canvasProps"), "_loop", arg);
     break;
+  case DIRECT_DRAW:
+    direct_triangles(self, arg, u_at(args, 2), u_at(args, 3), u_at(args, 4),
+                     u_at(args, 5));
+    count_draw(u_get(u_get(self, "info"), "render"),
+               zxv_list(u_at(args, 4), u_at(args, 5)));
+    break;
   case DISPOSE: {
     zx_value props = u_get(canvas, "_canvasProps");
     u_set(props, "_loop", zxv_null());
@@ -327,6 +364,7 @@ static zx_value make_renderer(zx_value builder, zx_value args) {
                          "setOpaqueSort",
                          "setTransparentSort",
                          "setAnimationLoop",
+                         "renderBufferDirect",
                          "dispose"};
   for (int i = 0; i <= DISPOSE; i++) {
     u_set(obj, names[i], u_bind(renderer_op, obj, i, 0));
@@ -339,7 +377,6 @@ zx_value three_providers(zx_value api) {
   u_set(api, "createCanvasElement", canvas);
   u_set(api, "WebGLRenderer", zxv_bind(make_renderer, api));
   u_set(api, "WebGLUtils", zxv_bind(make_utils, zxv_null()));
-  u_set(api, "PMREMGenerator",
-        zxv_bind(make_generator, u_get(api, "WebGLRenderTarget")));
+  u_set(api, "PMREMGenerator", zxv_bind(make_generator, api));
   return api;
 }
