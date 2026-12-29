@@ -522,6 +522,7 @@ static zx_value copy_batch(zx_value dest, zx_value args) {
     }
     u_set(dest, lists[i], out);
   }
+  u_set(dest, "_drawOrder", zxv_null());
   u_set(dest, "_parts", zxv_array());
   return dest;
 }
@@ -544,6 +545,11 @@ static zx_value batch_op(zx_value cap, zx_value args) {
            matrices = u_get(obj, "_matrices"), colors = u_get(obj, "_colors"),
            active = u_get(obj, "_visible"), ids = u_get(obj, "_geometryIds");
   int op = u_int(cap, 1);
+  if (op == ADD_GEOMETRY || op == ADD_INSTANCE || op == SET_VISIBLE_AT ||
+      op == SET_GEOMETRY_ID || op == DELETE_GEOMETRY || op == DELETE_INSTANCE ||
+      op == REPLACE_GEOMETRY || op == SET_MATRIX_AT) {
+    u_set(obj, "_drawOrder", zxv_null());
+  }
   if (op == ADD_GEOMETRY) {
     return batch_geometry(obj, args);
   }
@@ -1385,6 +1391,8 @@ static zx_value instance_values(zx_value cap, zx_value args) {
   return u_is_object(attr) ? u_get(attr, "array") : zxv_array();
 }
 
+#include "batch_draw.h"
+
 /* Matrices, or colors, of the visible batch instances that use one geometry. */
 static zx_value batch_values(zx_value cap, zx_value args) {
   (void)args;
@@ -1395,7 +1403,11 @@ static zx_value batch_values(zx_value cap, zx_value args) {
   if (as_colors && !u_length(colors)) {
     return out;
   }
-  for (size_t i = 0; i < u_length(matrices); i++) {
+  zx_value order = u_get(obj, "_drawOrder");
+  int prepared = zxv_is_array(order);
+  size_t n = u_length(prepared ? order : matrices);
+  for (size_t slot = 0; slot < n; slot++) {
+    size_t i = prepared ? (size_t)u_int(order, slot) : slot;
     if (u_int(ids, i) != geometry || !zxv_truth(u_at(active, i))) {
       continue;
     }
@@ -1622,6 +1634,8 @@ static zx_value node_construct(zx_value cap, zx_value args) {
                            "getColorAt",  "setMorphAt",  "getMorphAt"};
     set_node_ops(obj, names, u_count(names), instance_op);
   } else if (k == BATCH) {
+    u_set(obj, "onBeforeRender", zxv_bind(prepare_batch, obj));
+    u_set(obj, "onBeforeShadow", zxv_bind(prepare_batch_shadow, obj));
     u_set(obj, "perObjectFrustumCulled", zxv_boolean(1));
     u_set(obj, "sortObjects", zxv_boolean(1));
     u_set(obj, "setInstanceCount", u_bind(resize_batch, obj, 0, 0));

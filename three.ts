@@ -3842,6 +3842,8 @@ export const WireframeGeometry = solids.WireframeGeometry as {
 import { three_nodes } from "./objects.c";
 
 const nodes: any = three_nodes({
+  Frustum,
+  FrustumArray,
   OctahedronGeometry,
   PlaneGeometry,
   InterleavedBuffer,
@@ -3965,6 +3967,8 @@ export interface BatchedMeshGeometryRange {
 }
 
 export interface BatchedMesh extends Object3D, InstanceBounds {
+  onBeforeRender(...args: any[]): void;
+  onBeforeShadow(...args: any[]): void;
   raycast(caster: Raycaster, hits: any[]): void;
   copy(source: BatchedMesh): this;
   getBoundingBoxAt(geometryId: number, target: Box3): Box3 | null;
