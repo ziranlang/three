@@ -271,6 +271,7 @@ interface MorphTargets {
 }
 
 export interface Mesh extends Object3D, MorphTargets {
+  raycast(caster: Raycaster, hits: any[]): void;
   readonly isMesh: true;
   count: number;
   geometry: Element | BufferGeometry | RadialGeometry;
@@ -2628,6 +2629,7 @@ export const WebGLCubeRenderTarget = textures.WebGLCubeRenderTarget as {
 import { three_spatial } from "./spatial.c";
 
 const spatial: any = three_spatial();
+numerics.Triangle = spatial.Triangle;
 
 export interface Box2 {
   set(min: Vector2, max: Vector2): Box2;
@@ -3904,6 +3906,7 @@ export const Points = nodes.Points as {
 };
 
 export interface Sprite extends Object3D {
+  raycast(caster: Raycaster, hits: any[]): void;
   readonly isSprite: true;
   count: number;
   geometry: BufferGeometry;
@@ -3923,6 +3926,8 @@ interface InstanceBounds {
 }
 
 export interface InstancedMesh extends Object3D, InstanceBounds {
+  updateMorphTargets(): void;
+  raycast(caster: Raycaster, hits: any[]): void;
   copy(source: InstancedMesh, recursive?: boolean): this;
   clone(recursive?: boolean): this;
   readonly isInstancedMesh: boolean;
@@ -3960,6 +3965,7 @@ export interface BatchedMeshGeometryRange {
 }
 
 export interface BatchedMesh extends Object3D, InstanceBounds {
+  raycast(caster: Raycaster, hits: any[]): void;
   copy(source: BatchedMesh): this;
   getBoundingBoxAt(geometryId: number, target: Box3): Box3 | null;
   getBoundingSphereAt(geometryId: number, target: Sphere): Sphere | null;
@@ -4012,6 +4018,7 @@ export const BatchedMesh = nodes.BatchedMesh as {
 };
 
 export interface SkinnedMesh extends Object3D {
+  raycast(caster: Raycaster, hits: any[]): void;
   copy(source: SkinnedMesh, recursive?: boolean): this;
   clone(recursive?: boolean): this;
   isSkinnedMesh: boolean;

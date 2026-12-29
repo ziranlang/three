@@ -101,6 +101,7 @@ static zx_value mesh_clone(zx_value src, zx_value args) {
 }
 
 static void bind_mesh(zx_value obj) {
+  u_set(obj, "raycast", zxv_bind(pick_mesh, obj));
   u_set(obj, "isMesh", zxv_boolean(1));
   u_number(obj, "count", 1);
   bind_morphs(obj);

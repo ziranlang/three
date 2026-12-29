@@ -113,6 +113,7 @@ static zx_value line_distance(zx_value obj, zx_value args) {
 }
 
 static zx_value number_list(const double *values, int count);
+#include "mesh_pick.h"
 #include "drawable.h"
 #include "instance_bounds.h"
 
@@ -1592,6 +1593,10 @@ static zx_value node_construct(zx_value cap, zx_value args) {
   if (k == BILLBOARD) {
     u_number(obj, "count", 1);
     u_set(obj, "center", vec2(.5, .5));
+    u_set(obj, "raycast", zxv_bind(pick_sprite, obj));
+  }
+  if (k == SKIN || k == INSTANCES || k == BATCH) {
+    u_set(obj, "raycast", zxv_bind(pick_mesh, obj));
   }
   if (k == INSTANCES || k == BATCH) {
     u_set(obj, "isMesh", zxv_boolean(1));
@@ -1601,6 +1606,8 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_set(obj, "computeBoundingSphere", u_bind(instance_bounds, obj, 1, 0));
   }
   if (k == INSTANCES) {
+    /* Morph weights live in the instance texture, never on the mesh. */
+    u_set(obj, "updateMorphTargets", zxv_bind(empty_object_hook, obj));
     u_set(obj, "copy", zxv_bind(copy_instances, obj));
     u_set(obj, "clone", zxv_bind(clone_node, obj));
     if (u_int(args, 2) < 0) {
