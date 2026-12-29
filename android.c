@@ -68,10 +68,8 @@ static struct {
   int count, missing, announced, stopping;
 } pictures;
 
-/* The frame each canvas shows, by the canvas's place in the window. */
 static struct {
-  GpuThreeFrame **items;
-  size_t count, next;
+  GpuThreeShown canvases;
   int open;
 } shown;
 
@@ -322,29 +320,24 @@ static void trace_end(void) {
   }
 }
 
-static GpuThreeFrame **next_canvas(void) {
+static GpuThreeFrame **next_canvas(const Scene3d *scene) {
   if (!shown.open) {
     return NULL;
   }
-  if (shown.next == shown.count) {
-    GpuThreeFrame **grown =
-        realloc(shown.items, (shown.count + 1) * sizeof *shown.items);
-    if (!grown) {
-      fail("cannot allocate Three canvases");
-    }
-    shown.items = grown;
-    shown.items[shown.count++] = NULL;
+  GpuThreeFrame **canvas = gpu_three_shown_next(&shown.canvases, scene->canvas);
+  if (!canvas) {
+    fail("cannot allocate Three canvases");
   }
-  return &shown.items[shown.next++];
+  return canvas;
 }
 
 /* Brackets the capture of the visible window. Pages captured ahead have no frame yet.
  */
 void android_scene3d_window(int open) {
-  while (!open && shown.count > shown.next) {
-    gpu_three_frame_release(shown.items[--shown.count]);
+  if (!open) {
+    gpu_three_shown_end(&shown.canvases);
   }
-  shown.next = 0;
+  shown.canvases.next = 0;
   shown.open = open;
 }
 
@@ -375,7 +368,7 @@ void *android_scene3d_capture(JNIEnv *env, const AppImage *image) {
   three.env = env;
   pictures.missing = 0;
   void *frame = gpu_three_frame(three.cache, image->scene3d);
-  GpuThreeFrame **canvas = next_canvas();
+  GpuThreeFrame **canvas = next_canvas(image->scene3d);
   if (frame && canvas) {
     gpu_three_frame_release(*canvas);
     *canvas = gpu_three_frame_retain(frame);
@@ -395,7 +388,7 @@ void android_scene3d_release(void *frame) {
 
 /* Memory is low: only what a visible scene shows stays. */
 void android_scene3d_trim(void) {
-  gpu_three_cache_trim(three.cache, 0, shown.items, shown.count);
+  gpu_three_cache_trim(three.cache, 0, shown.canvases.frames, shown.canvases.count);
 }
 
 /* The window shows a page with this many canvases, also outside the visible part.
@@ -408,7 +401,8 @@ int android_scene3d_page(int canvases) {
   if (left) {
     size_t memory =
         (size_t)sysconf(_SC_PHYS_PAGES) / 40 * (size_t)sysconf(_SC_PAGESIZE);
-    gpu_three_cache_trim(three.cache, memory, shown.items, shown.count);
+    gpu_three_cache_trim(three.cache, memory, shown.canvases.frames,
+                         shown.canvases.count);
   }
   return left;
 }
@@ -420,7 +414,7 @@ void android_scene3d_capture_reset(void) {
     pictures.executor = NULL;
     pictures.stopping = 0;
   }
-  shown.next = 0;
+  shown.canvases.next = 0;
   android_scene3d_window(0);
   while (pictures.count) {
     picture_free(pictures.items[--pictures.count]);
@@ -558,7 +552,8 @@ int android_scene3d_gpu(void *user, void *frame, unsigned framebuffer, int width
 #if ZIRAN_ANDROID_FRAME_TIMING
   if (!linked || !uploaded) {
     __android_log_print(ANDROID_LOG_INFO, "ZX_MODEL",
-                        "stage=prepare serial=%" PRIu64 " size=%dx%d linked=%d uploaded=%d at=%.0f",
+                        "stage=prepare serial=%" PRIu64
+                        " size=%dx%d linked=%d uploaded=%d at=%.0f",
                         gpu_three_frame_serial(frame), width, height, linked, uploaded,
                         zx_executor_clock() * 1e6);
   }
