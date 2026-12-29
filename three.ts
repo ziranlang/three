@@ -3928,6 +3928,12 @@ export interface BatchedMesh extends Object3D, InstanceBounds {
   getBoundingBoxAt(geometryId: number, target: Box3): Box3 | null;
   getBoundingSphereAt(geometryId: number, target: Sphere): Sphere | null;
   readonly isBatchedMesh: boolean;
+  sortObjects: boolean;
+  perObjectFrustumCulled: boolean;
+  geometry: BufferGeometry;
+  dispose(): void;
+  setInstanceCount(count: number): void;
+  setGeometrySize(vertices: number, indices: number): void;
   deleteInstance(id: number): this;
   deleteGeometry(id: number): this;
   setGeometryAt(id: number, geometry: BufferGeometry): number;

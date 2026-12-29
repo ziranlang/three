@@ -350,6 +350,107 @@ static zx_value batch_geometry(zx_value obj, zx_value args) {
   return id;
 }
 
+static zx_value resize_batch(zx_value cap, zx_value args) {
+  zx_value obj = u_at(cap, 0);
+  int n = u_int(args, 0);
+  if (!u_int(cap, 1)) {
+    zx_value matrices = u_get(obj, "_matrices");
+    size_t used = u_length(matrices);
+    while (used && !u_is_object(u_at(matrices, used - 1))) {
+      --used;
+    }
+    if (n < (int)used) {
+      zxv_throw(zxv_string("Instance id outside new capacity"));
+    }
+    const char *fields[] = {"_matrices", "_colors", "_visible", "_geometryIds"};
+    for (size_t i = 0; i < u_count(fields); i++) {
+      zx_value list = u_get(obj, fields[i]);
+      if (u_length(list) > used) {
+        zxv_method2(list, "splice", zxv_number(used),
+                    zxv_number(u_length(list) - used));
+      }
+    }
+    u_number(obj, "maxInstanceCount", n);
+  } else {
+    int m = u_int(args, 1);
+    zx_value ranges = u_get(obj, "_ranges");
+    for (size_t i = 0; i < u_length(ranges); i++) {
+      zx_value r = u_at(ranges, i);
+      if (u_is_object(r) &&
+          (u_num(r, "vertexStart") + u_num(r, "reservedVertexCount") > n ||
+           (u_num(r, "indexStart") >= 0 &&
+            u_num(r, "indexStart") + u_num(r, "reservedIndexCount") > m))) {
+        zxv_throw(zxv_string("Reserved geometry outside new capacity"));
+      }
+    }
+    zx_value old = u_get(obj, "geometry");
+    zxv_method0(old, "dispose");
+    if (u_length(ranges)) {
+      u_set(obj, "geometry", batch_snapshot(obj, old));
+    }
+    u_number(obj, "unusedVertexCount",
+             u_num(obj, "unusedVertexCount") + n - u_num(obj, "_vertexCapacity"));
+    u_number(obj, "unusedIndexCount",
+             u_num(obj, "unusedIndexCount") + m - u_num(obj, "_indexCapacity"));
+    u_number(obj, "_vertexCapacity", n);
+    u_number(obj, "_indexCapacity", m);
+  }
+  return zxv_undefined();
+}
+
+static zx_value copy_batch(zx_value dest, zx_value args) {
+  zx_value src = u_at(args, 0);
+  copy_transform(dest, src, zxv_boolean(0));
+  const char *props[] = {"material",         "perObjectFrustumCulled",
+                         "sortObjects",      "maxInstanceCount",
+                         "instanceCount",    "_vertexCapacity",
+                         "_indexCapacity",   "unusedVertexCount",
+                         "unusedIndexCount", "_indexed"};
+  for (size_t i = 0; i < u_count(props); i++) {
+    u_set(dest, props[i], u_get(src, props[i]));
+  }
+  const char *bounds[] = {"boundingBox", "boundingSphere"};
+  for (size_t i = 0; i < u_count(bounds); i++) {
+    zx_value v = u_get(src, bounds[i]);
+    u_set(dest, bounds[i], u_is_object(v) ? zxv_method0(v, "clone") : zxv_null());
+  }
+  u_set(dest, "geometry", batch_snapshot(dest, u_get(src, "geometry")));
+  const char *lists[] = {"_matrices", "_colors", "_visible",   "_geometryIds",
+                         "_order",    "_ranges", "_geometries"};
+  for (size_t i = 0; i < u_count(lists); i++) {
+    zx_value list = u_get(src, lists[i]), out = zxv_array();
+    for (size_t j = 0; j < u_length(list); j++) {
+      zx_value v = u_at(list, j);
+      if (u_is_object(v)) {
+        if (!strcmp(lists[i], "_ranges")) {
+          v = zxv_method1(src, "getGeometryRangeAt", zxv_number(j));
+        } else if (!strcmp(lists[i], "_geometries")) {
+          v = batch_snapshot(dest, v);
+        } else {
+          v = zxv_method0(v, "clone");
+        }
+      }
+      u_push(out, v);
+    }
+    u_set(dest, lists[i], out);
+  }
+  u_set(dest, "_parts", zxv_array());
+  return dest;
+}
+
+static zx_value dispose_batch(zx_value obj, zx_value args) {
+  (void)args;
+  zxv_method0(u_get(obj, "geometry"), "dispose");
+  zx_value geos = u_get(obj, "_geometries");
+  for (size_t i = 0; i < u_length(geos); i++) {
+    if (u_is_object(u_at(geos, i))) {
+      zxv_method0(u_at(geos, i), "dispose");
+    }
+  }
+  u_set(obj, "_parts", zxv_array());
+  return zxv_undefined();
+}
+
 static zx_value batch_op(zx_value cap, zx_value args) {
   zx_value obj = u_at(cap, 0), index = u_at(args, 0), value = u_at(args, 1),
            matrices = u_get(obj, "_matrices"), colors = u_get(obj, "_colors"),
@@ -1422,6 +1523,12 @@ static zx_value node_construct(zx_value cap, zx_value args) {
                            "getColorAt",  "setMorphAt",  "getMorphAt"};
     set_node_ops(obj, names, u_count(names), instance_op);
   } else if (k == BATCH) {
+    u_set(obj, "perObjectFrustumCulled", zxv_boolean(1));
+    u_set(obj, "sortObjects", zxv_boolean(1));
+    u_set(obj, "setInstanceCount", u_bind(resize_batch, obj, 0, 0));
+    u_set(obj, "setGeometrySize", u_bind(resize_batch, obj, 1, 0));
+    u_set(obj, "dispose", zxv_bind(dispose_batch, obj));
+    u_set(obj, "copy", zxv_bind(copy_batch, obj));
     u_set(obj, "getBoundingBoxAt", u_bind(batch_bounds_at, obj, 0, 0));
     u_set(obj, "getBoundingSphereAt", u_bind(batch_bounds_at, obj, 1, 0));
     const char *lists[] = {"_matrices",    "_colors", "_visible", "_geometries",
