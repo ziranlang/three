@@ -166,7 +166,21 @@ static zx_value prefilter(zx_value cap, zx_value args) {
     u_push(output, zxv_number(0));
   }
   double blur = u_int(cap, 1) == 2 ? u_at_number(args, 1) : 0;
-  for (int size = base; size >= 16; size /= 2) {
+  int first = base;
+  if (type == 1009 && blur == 0 && u_is_function(u_get(self, "_project"))) {
+    zx_value pixels =
+        zxv_call_this(u_get(self, "_project"), self,
+                      zxv_list(data, zxv_number(w), zxv_number(h), zxv_number(base)));
+    for (int y = 0; y < 2 * base; y++) {
+      for (int x = 0; x < 12 * base; x++) {
+        double channel = u_at_number(pixels, (size_t)y * 12 * base + x);
+        zxv_set(output, zxv_number((size_t)y * 4 * stride + x),
+                zxv_number(half_bits(channel / 255)));
+      }
+    }
+    first /= 2;
+  }
+  for (int size = first; size >= 16; size /= 2) {
     prefilter_level(data, w, h, type, output, stride, 0, 4 * (base - size), size,
                     size == base ? blur : sqrt(blur * blur + 1.0 / (size * size)));
   }
@@ -180,6 +194,9 @@ static zx_value prefilter(zx_value cap, zx_value args) {
 
 static zx_value dispose_generator(zx_value obj, zx_value args) {
   (void)args;
+  if (u_is_function(u_get(obj, "_release"))) {
+    zxv_method0(obj, "_release");
+  }
   u_set(obj, "_makeTarget", zxv_undefined());
   u_set(obj, "_renderer", zxv_undefined());
   return zxv_undefined();
@@ -220,6 +237,10 @@ static zx_value make_generator(zx_value api, zx_value args) {
   u_set(obj, "fromScene", zxv_bind(scene_environment, zxv_list(obj, api)));
   u_set(obj, "fromCubemap", u_bind(prefilter, obj, 1, 0));
   u_set(obj, "dispose", zxv_bind(dispose_generator, obj));
+  zx_value graphics = u_get(u_at(args, 0), "_graphics");
+  if (u_is_object(graphics)) {
+    zxv_method1(graphics, "attachGenerator", obj);
+  }
   return obj;
 }
 
