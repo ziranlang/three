@@ -1,4 +1,5 @@
 #include "core.h"
+#include <stdlib.h>
 #include "precision.h"
 #include "quaternion_blend.h"
 
@@ -376,18 +377,63 @@ static zx_value clip_op(zx_value cap, zx_value args) {
   return self;
 }
 
+typedef struct {
+  double time;
+  size_t index;
+} FrameIndex;
+
+/* Cache each timestamp once and merge equal keys from the left first. The
+ * input array is borrowed and the permutation is the only returned data. */
+static zx_value key_order(zx_value input) {
+  size_t n = u_length(input);
+  zx_value order = zxv_array();
+  if (!n) {
+    return order;
+  }
+  FrameIndex *storage = calloc(n, 2 * sizeof(*storage));
+  if (!storage) {
+    zxv_throw(zxv_string("Cannot allocate keyframe order"));
+  }
+  FrameIndex *src = storage, *dst = storage + n;
+  int sorted = 1;
+  for (size_t i = 0; i < n; i++) {
+    src[i].time = u_at_number(input, i);
+    src[i].index = i;
+    if (i && src[i - 1].time > src[i].time) {
+      sorted = 0;
+    }
+  }
+  for (size_t width = 1; !sorted && width < n; width *= 2) {
+    for (size_t start = 0; start < n; start += 2 * width) {
+      size_t mid = start + width < n ? start + width : n,
+             end = mid + width < n ? mid + width : n;
+      size_t a = start, b = mid;
+      for (size_t i = start; i < end; i++) {
+        if (b < end && (a == mid || src[b].time < src[a].time)) {
+          dst[i] = src[b];
+          b++;
+        } else {
+          dst[i] = src[a];
+          a++;
+        }
+      }
+    }
+    FrameIndex *swap = src;
+    src = dst;
+    dst = swap;
+  }
+  for (size_t i = 0; i < n; i++) {
+    u_push(order, zxv_number(src[i].index));
+  }
+  free(storage);
+  return order;
+}
+
 static zx_value sort_keys(zx_value which, zx_value args) {
   zx_value input = u_at(args, 0), out = zxv_array(), order = u_at(args, 2);
   int stride = u_int(args, 1);
   if (zxv_as_number(which) == 0) {
-    for (int i = 0; i < (int)u_length(input); i++) {
-      int pos = i;
-      while (pos && u_at_number(input, u_int(out, pos - 1)) > u_at_number(input, i)) {
-        write_index(out, pos, u_at(out, pos - 1));
-        pos--;
-      }
-      write_index(out, pos, zxv_number(i));
-    }
+    return key_order(input);
   } else {
     for (size_t i = 0; i < u_length(order); i++) {
       for (int j = 0; j < stride; j++) {

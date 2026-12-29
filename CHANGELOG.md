@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Unordered keyframes sort faster while preserving the order of equal timestamps.
 - Scene trees serialize transforms, cameras, lights and levels of detail. LOD copies its levels and routes raycasts by world distance.
 - Lights expose live colors and copy independently. Shadow cameras and map settings are per light, and disposal releases attached shadow targets.
 - Arrow helpers copy and update shaft and head transforms. Arrow, plane and hemisphere helpers release their own geometry and materials.
