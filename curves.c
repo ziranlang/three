@@ -811,6 +811,59 @@ static zx_value new_shape_path(zx_value api, zx_value args) {
 
 #include "triangulate.h"
 
+static zx_value triangulate_shape(zx_value unused, zx_value args) {
+  (void)unused;
+  zx_value contour = u_at(args, 0), holes = u_at(args, 1), faces = zxv_array();
+  size_t count = u_length(holes), total = 0;
+  for (size_t i = 0; i <= count; i++) {
+    zx_value ring = i ? u_at(holes, i - 1) : contour;
+    size_t n = u_length(ring);
+    if (n > 2 && zxv_truth(zxv_method1(u_at(ring, n - 1), "equals", u_at(ring, 0)))) {
+      zxv_method0(ring, "pop");
+      n--;
+    }
+    total += n;
+  }
+  if (u_length(contour) < 3) {
+    return faces;
+  }
+  if (total + 2 * count > 2147483647) {
+    zxv_throw(zxv_range_error(zxv_string("Too many polygon vertices")));
+  }
+  Corner *p = calloc(total + 2 * count, sizeof(Corner));
+  int *left = calloc(count + 1, sizeof(int));
+  if (!p || !left) {
+    free(p);
+    free(left);
+    zxv_throw(zxv_error(zxv_string("Cannot allocate polygon rings")));
+  }
+  int outer = 0, offset = 0, rings = 0;
+  for (size_t i = 0; i <= count; i++) {
+    zx_value ring = i ? u_at(holes, i - 1) : contour;
+    int n = (int)u_length(ring);
+    if (!n) {
+      continue;
+    }
+    for (int j = 0; j < n; j++) {
+      zx_value v = u_at(ring, j);
+      p[offset + j].x = u_num(v, "x");
+      p[offset + j].y = u_num(v, "y");
+    }
+    int entry;
+    polygon_ring(p, offset, n, i != 0, &entry);
+    if (i) {
+      insert_hole(p, left, rings++, entry);
+    } else {
+      outer = entry;
+    }
+    offset += n;
+  }
+  clip_polygon(p, outer, offset, left, rings, faces, -1);
+  free(left);
+  free(p);
+  return faces;
+}
+
 zx_value three_curves(void) {
   zx_value api = zxv_object();
   for (int i = 0; i < SHAPE_PATH; i++) {

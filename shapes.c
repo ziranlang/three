@@ -2,11 +2,12 @@
  * renderers consume its ordinary attributes, including for ray picking. */
 #include "vectors.h"
 #include "core.h"
-#include <stdlib.h>
+#include "triangulate.h"
 #define PI 3.141592653589793
 
 typedef struct {
   double x, y, nx, ny;
+  int next;
 } Point;
 
 typedef struct {
@@ -25,74 +26,10 @@ static double option(zx_value options, const char *name, double initial) {
   return u_is_undefined(value) ? initial : u_value_number(value);
 }
 
-static void append_point(zx_value points, double x, double y) {
-  int n = (int)u_length(points);
-  if (n && fabs(x - u_at_number(points, n - 2)) < 1e-7 &&
-      fabs(y - u_at_number(points, n - 1)) < 1e-7) {
-    return;
-  }
-  u_push(points, zxv_number(x));
-  u_push(points, zxv_number(y));
-}
-
-static zx_value flatten(zx_value shape, int segments) {
-  if (u_length(u_get(shape, "holes"))) {
-    zxv_throw(zxv_string("Shape geometry requires a single contour without holes"));
-  }
-  zx_value points = zxv_array();
-  zx_value contour = zxv_method1(shape, "getPoints", zxv_number(segments));
-  for (size_t i = 0; i < u_length(contour); i++) {
-    zx_value point = u_at(contour, i);
-    append_point(points, u_num(point, "x"), u_num(point, "y"));
-  }
-  return points;
-}
-
-static double cross(Point *p, int a, int b, int c) {
-  return (p[b].x - p[a].x) * (p[c].y - p[a].y) - (p[b].y - p[a].y) * (p[c].x - p[a].x);
-}
-
 static void triangle(zx_value index, int a, int b, int c) {
   u_push(index, zxv_number(a));
   u_push(index, zxv_number(b));
   u_push(index, zxv_number(c));
-}
-
-/* Ear clipping preserves the notches in concave shapes. Caps have opposite
- * winding, and all rings use the same counterclockwise vertex order. */
-static void caps(Point *p, int n, int top, zx_value index) {
-  int *next = malloc(n * sizeof(int));
-  for (int i = 0; i < n; i++) {
-    next[i] = (i + 1) % n;
-  }
-  int a = 0, remaining = n, attempts = 0;
-  while (remaining > 2) {
-    int b = next[a], c = next[b];
-    int ear = cross(p, a, b, c) > 1e-9;
-    for (int k = next[c]; ear && k != a; k = next[k]) {
-      if (cross(p, a, b, k) >= -1e-9 && cross(p, b, c, k) >= -1e-9 &&
-          cross(p, c, a, k) >= -1e-9) {
-        ear = 0;
-      }
-    }
-    if (ear) {
-      triangle(index, top + a, top + b, top + c);
-      if (top) {
-        triangle(index, c, b, a);
-      }
-      next[a] = c;
-      remaining--;
-      attempts = 0;
-    } else {
-      a = b;
-      if (++attempts >= remaining) {
-        free(next);
-        zxv_throw(zxv_string("Shape must be a simple polygon"));
-        return;
-      }
-    }
-  }
-  free(next);
 }
 
 static void attribute(zx_value geometry, const char *name, zx_value values, int size) {
@@ -103,38 +40,75 @@ static void attribute(zx_value geometry, const char *name, zx_value values, int 
   u_push(u_get(geometry, "children"), attr);
 }
 
-static zx_value build_shape(zx_value path, int solid, double depth, double bevel,
+static int same_corner(Corner a, Corner b) {
+  return fabs(a.x - b.x) < 1e-7 && fabs(a.y - b.y) < 1e-7;
+}
+
+static zx_value build_shape(zx_value sampled, int solid, double depth, double bevel,
                             double thickness, int segments) {
-  int n = (int)u_length(path) / 2;
-  if (n > 1 && fabs(u_at_number(path, 0) - u_at_number(path, 2 * n - 2)) < 1e-7 &&
-      fabs(u_at_number(path, 1) - u_at_number(path, 2 * n - 1)) < 1e-7) {
-    n--;
+  zx_value contour = u_get(sampled, "shape"), holes = u_get(sampled, "holes");
+  size_t count = u_length(holes), capacity = u_length(contour);
+  for (size_t i = 0; i < count; i++) {
+    capacity += u_length(u_at(holes, i));
   }
-  if (n < 3 || n > 8192 || segments < 0 || segments > 64 || depth < 0) {
+  if (capacity > 8192 + count + 1 || count > 8192 / 3 || segments < 0 ||
+      segments > 64 || depth < 0) {
     zxv_throw(zxv_string("Invalid Shape dimensions or segment count"));
   }
-  double area = 0;
-  for (int i = 0; i < n; i++) {
-    int j = (i + 1) % n;
-    area += u_at_number(path, 2 * i) * u_at_number(path, 2 * j + 1) -
-            u_at_number(path, 2 * j) * u_at_number(path, 2 * i + 1);
+  Corner *corners = calloc(capacity + 2 * count + 1, sizeof *corners);
+  int *leftmost = calloc(count + 1, sizeof *leftmost);
+  Point *p = calloc(capacity + 1, sizeof *p);
+  if (!corners || !leftmost || !p) {
+    free(corners);
+    free(leftmost);
+    free(p);
+    zxv_throw(zxv_error(zxv_string("Cannot allocate shape rings")));
   }
-  if (fabs(area) < 1e-9) {
-    zxv_throw(zxv_string("Shape has no area"));
+  int n = 0, outer = 0, rings = 0;
+  for (size_t ring = 0; ring <= count; ring++) {
+    zx_value points = ring ? u_at(holes, ring - 1) : contour;
+    int start = n;
+    for (size_t i = 0; i < u_length(points); i++) {
+      zx_value v = u_at(points, i);
+      corners[n].x = u_num(v, "x");
+      corners[n].y = u_num(v, "y");
+      if (n == start || !same_corner(corners[n - 1], corners[n])) {
+        n++;
+      }
+    }
+    if (n > start + 1 && same_corner(corners[start], corners[n - 1])) {
+      n--;
+    }
+    if (ring && n == start) {
+      continue;
+    }
+    int entry;
+    if (n - start < 3 || n > 8192 ||
+        fabs(polygon_ring(corners, start, n - start, ring != 0, &entry)) < 1e-9) {
+      free(corners);
+      free(leftmost);
+      free(p);
+      zxv_throw(zxv_string("Invalid Shape ring or vertex count"));
+    }
+    if (ring) {
+      insert_hole(corners, leftmost, rings++, entry);
+    } else {
+      outer = entry;
+    }
   }
-  Point *p = calloc(n, sizeof(Point));
+  /* Save real boundary edges before clipping inserts temporary bridges. */
   double left = 1e30, right = -1e30, bottom = 1e30, top = -1e30;
   for (int i = 0; i < n; i++) {
-    int j = area > 0 ? i : n - i - 1;
-    p[i].x = u_at_number(path, 2 * j);
-    p[i].y = u_at_number(path, 2 * j + 1);
+    p[i].x = corners[i].x;
+    p[i].y = corners[i].y;
+    p[i].next = corners[i].next;
     left = fmin(left, p[i].x);
     right = fmax(right, p[i].x);
     bottom = fmin(bottom, p[i].y);
     top = fmax(top, p[i].y);
   }
   for (int i = 0; i < n; i++) {
-    int j = (i + 1) % n;
+    int j = p[i].next;
     double dx = p[j].x - p[i].x, dy = p[j].y - p[i].y, length = sqrt(dx * dx + dy * dy);
     p[i].nx += dy / length;
     p[i].ny -= dx / length;
@@ -145,7 +119,13 @@ static zx_value build_shape(zx_value path, int solid, double depth, double bevel
   /* Without a bevel the rim is a hard edge. Duplicate each cap ring so
    * the side vertices can use horizontal normals. */
   int last = solid ? (segments ? 2 * segments + 1 : 3) : 0;
-  caps(p, n, last * n, b.indices);
+  int complete = clip_polygon(corners, outer, n, leftmost, rings, b.indices, last * n);
+  free(corners);
+  free(leftmost);
+  if (!complete) {
+    free(p);
+    zxv_throw(zxv_string("Shape must be a simple polygon"));
+  }
   for (int row = 0; row <= last; row++) {
     int front = segments ? row > segments : row >= 2;
     double angle = segments ? (front ? last - row : row) * PI / (2 * segments) : 0;
@@ -171,7 +151,7 @@ static zx_value build_shape(zx_value path, int solid, double depth, double bevel
       u_push(b.uvs, zxv_number((p[i].x - left) / (right - left)));
       u_push(b.uvs, zxv_number((p[i].y - bottom) / (top - bottom)));
       if (row && (segments || row == 2)) {
-        int a = (row - 1) * n + i, c = (row - 1) * n + (i + 1) % n;
+        int a = (row - 1) * n + i, c = (row - 1) * n + p[i].next;
         triangle(b.indices, a, c, c + n);
         triangle(b.indices, a, c + n, a + n);
       }
@@ -263,9 +243,9 @@ static zx_value make_contour(zx_value which, zx_value args) {
   double size = segments ? option(options, "bevelSize", thickness - 0.1) : 0;
   zx_value obj = u_node("bufferGeometry", "", zxv_undefined());
   for (size_t i = 0; i < u_length(shapes); i++) {
-    zx_value part =
-        build_shape(flatten(u_at(shapes, i), curves), solid,
-                    solid ? option(options, "depth", 1) : 0, size, thickness, segments);
+    zx_value part = build_shape(
+        zxv_method1(u_at(shapes, i), "extractPoints", zxv_number(curves)), solid,
+        solid ? option(options, "depth", 1) : 0, size, thickness, segments);
     if (!i) {
       obj = part;
     } else {

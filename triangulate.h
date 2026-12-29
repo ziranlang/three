@@ -1,6 +1,7 @@
 #ifndef THREE_TRIANGULATE_H
 #define THREE_TRIANGULATE_H
 #include <stdlib.h>
+#include <float.h>
 
 /* A ring has a link in each direction, separate from its public vertex index.
  * Joining a hole duplicates two links without adding any input vertices. */
@@ -17,22 +18,35 @@ static int left_of(Corner a, Corner b) {
   return a.x < b.x || (a.x == b.x && a.y < b.y);
 }
 
-static int polygon_ring(Corner *p, int start, zx_value points, int hole) {
-  int n = (int)u_length(points), left = start;
-  int forward = zxv_truth(signed_area(zxv_boolean(1), zxv_list(points))) == hole;
+/* Link the outside counterclockwise and holes clockwise. Preserve the input
+ * indices so that callers can use their original vertex buffers. */
+static double polygon_ring(Corner *p, int start, int n, int hole, int *entry) {
+  double area = 0;
+  int left = start;
   for (int i = 0; i < n; i++) {
-    zx_value v = u_at(points, i);
-    int k = start + i;
-    p[k].id = k;
-    p[k].x = u_num(v, "x");
-    p[k].y = u_num(v, "y");
-    p[k].prev = start + (i + (forward ? n - 1 : 1)) % n;
-    p[k].next = start + (i + (forward ? 1 : n - 1)) % n;
+    int k = start + i, j = start + (i + 1) % n;
+    area += p[k].x * p[j].y - p[j].x * p[k].y;
     if (left_of(p[k], p[left])) {
       left = k;
     }
   }
-  return hole ? left : forward ? start + n - 1 : start;
+  int forward = (area < 0) == hole;
+  for (int i = 0; i < n; i++) {
+    int k = start + i;
+    p[k].id = k;
+    p[k].prev = start + (i + (forward ? n - 1 : 1)) % n;
+    p[k].next = start + (i + (forward ? 1 : n - 1)) % n;
+  }
+  *entry = hole ? left : forward ? start + n - 1 : start;
+  return area;
+}
+
+static void insert_hole(const Corner *p, int *left, int slot, int h) {
+  while (slot && left_of(p[h], p[left[slot - 1]])) {
+    left[slot] = left[slot - 1];
+    slot--;
+  }
+  left[slot] = h;
 }
 
 static int inside_ear(Corner a, Corner b, Corner c, Corner v) {
@@ -102,47 +116,10 @@ static int can_clip(Corner *p, int k) {
   return 1;
 }
 
-static zx_value triangulate_shape(zx_value unused, zx_value args) {
-  (void)unused;
-  zx_value contour = u_at(args, 0), holes = u_at(args, 1), faces = zxv_array();
-  size_t count = u_length(holes), total = 0;
-  for (size_t i = 0; i <= count; i++) {
-    zx_value ring = i ? u_at(holes, i - 1) : contour;
-    size_t n = u_length(ring);
-    if (n > 2 && zxv_truth(zxv_method1(u_at(ring, n - 1), "equals", u_at(ring, 0)))) {
-      zxv_method0(ring, "pop");
-      n--;
-    }
-    total += n;
-  }
-  if (u_length(contour) < 3) {
-    return faces;
-  }
-  if (total + 2 * count > 2147483647) {
-    zxv_throw(zxv_range_error(zxv_string("Too many polygon vertices")));
-  }
-  Corner *p = calloc(total + 2 * count, sizeof(Corner));
-  int *left = calloc(count + 1, sizeof(int));
-  if (!p || !left) {
-    free(p);
-    free(left);
-    zxv_throw(zxv_error(zxv_string("Cannot allocate polygon rings")));
-  }
-  int outer = polygon_ring(p, 0, contour, 0), offset = (int)u_length(contour),
-      rings = 0;
-  for (size_t i = 0; i < count; i++) {
-    zx_value ring = u_at(holes, i);
-    int n = (int)u_length(ring);
-    if (n) {
-      int slot = rings++, h = polygon_ring(p, offset, ring, 1);
-      while (slot && left_of(p[h], p[left[slot - 1]])) {
-        left[slot] = left[slot - 1];
-        slot--;
-      }
-      left[slot] = h;
-    }
-    offset += n;
-  }
+/* The caller reserves two spare corners per hole. A negative top requests
+ * ShapeUtils face triples, otherwise emit flat mesh indices for the cap(s). */
+static int clip_polygon(Corner *p, int outer, int offset, const int *left, int rings,
+                        zx_value faces, int top) {
   for (int i = 0; i < rings; i++) {
     outer = bridge_ring(p, outer, left[i], offset + 2 * i);
   }
@@ -150,8 +127,19 @@ static zx_value triangulate_shape(zx_value unused, zx_value args) {
   while (p[k].next != p[k].prev) {
     int a = p[k].prev, c = p[k].next;
     if (can_clip(p, k)) {
-      u_push(faces,
-             zxv_list(zxv_number(p[a].id), zxv_number(p[k].id), zxv_number(p[c].id)));
+      int x = p[a].id, y = p[k].id, z = p[c].id;
+      if (top < 0) {
+        u_push(faces, zxv_list(zxv_number(x), zxv_number(y), zxv_number(z)));
+      } else {
+        u_push(faces, zxv_number(top + x));
+        u_push(faces, zxv_number(top + y));
+        u_push(faces, zxv_number(top + z));
+        if (top) {
+          u_push(faces, zxv_number(z));
+          u_push(faces, zxv_number(y));
+          u_push(faces, zxv_number(x));
+        }
+      }
       p[a].next = c;
       p[c].prev = a;
       k = stop = p[c].next;
@@ -167,7 +155,7 @@ static zx_value triangulate_shape(zx_value unused, zx_value args) {
         a = p[k].prev;
         c = p[k].next;
         if (turn2(p[a], p[k], p[c]) != 0) {
-          break;
+          return 0;
         }
         p[a].next = c;
         p[c].prev = a;
@@ -175,8 +163,6 @@ static zx_value triangulate_shape(zx_value unused, zx_value args) {
       }
     }
   }
-  free(left);
-  free(p);
-  return faces;
+  return 1;
 }
 #endif

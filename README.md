@@ -113,9 +113,10 @@ be constructed from Euler angles or an axis and angle. `Spherical` and
 `Shape` accepts `Vector2` points and the drawing operations of `Path`.
 `extractPoints()` samples the contour and its holes. Copies have independent
 paths and JSON round trips preserve the shape UUID. `ShapeGeometry` and
-`ExtrudeGeometry` triangulate a single simple contour, including concave
-polygons. Extrusions can have rounded bevels. The mesh constructors reject
-holes. Extrusion along a path is unsupported. Other constructors cover plane,
+`ExtrudeGeometry` triangulate one shape or an array of shapes. Each simple
+outline can be concave and contain disjoint holes. Hole walls face into the
+openings and follow the bevel of the extrusion. Extrusion along a path is
+unsupported. Other constructors cover plane,
 box, sphere, circle, ring,
 cylinder and cone geometry, basic, Lambert and standard materials, and ambient,
 directional, point, spot and hemisphere lights. See `three.ts` for the supported
