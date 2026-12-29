@@ -542,6 +542,23 @@ static zx_value skeleton_init(zx_value obj, zx_value args) {
   return zxv_undefined();
 }
 
+static zx_value skeleton_read(zx_value obj, zx_value args) {
+  zx_value data = u_at(args, 0), lookup = u_at(args, 1), ids = u_get(data, "bones"),
+           inverse = u_get(data, "boneInverses");
+  u_set(obj, "uuid", u_get(data, "uuid"));
+  for (size_t i = 0; i < u_length(ids); i++) {
+    zx_value bone = zxv_get(lookup, u_at(ids, i));
+    if (!u_is_object(bone)) {
+      bone = make_scene_item(zxv_number(BONE_NODE), zxv_array());
+    }
+    u_push(u_get(obj, "bones"), bone);
+    u_push(u_get(obj, "boneInverses"),
+           zxv_method1(matrix(4, zxv_array()), "fromArray", u_at(inverse, i)));
+  }
+  skeleton_init(obj, args);
+  return obj;
+}
+
 static zx_value skeleton_json(zx_value obj, zx_value args) {
   (void)args;
   zx_value metadata =
@@ -1311,6 +1328,7 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_set(obj, "computeBoneTexture", zxv_bind(skeleton_texture, obj));
     u_set(obj, "dispose", zxv_bind(skeleton_dispose, obj));
     u_set(obj, "toJSON", zxv_bind(skeleton_json, obj));
+    u_set(obj, "fromJSON", zxv_bind(skeleton_read, obj));
     skeleton_init(obj, args);
     return obj;
   }

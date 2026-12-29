@@ -1,9 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Loader abort signals renew after cancellation. ObjectLoader restores shapes and skeletons and resolves light targets and skin bindings.
 - Keyframes sort faster and preserve ties. Grouped objects share live bindings. Clips support frame ranges, additive blending, morph sequences and skeletal hierarchy imports.
-- Scene trees serialize transforms, cameras, lights and levels of detail. LOD copies its levels and routes raycasts by world distance.
-- Lights expose live colors and copy independently. Shadow cameras and map settings are per light, and disposal releases attached shadow targets.
+- Scene trees serialize transforms, cameras, lights and levels of detail. LOD copies its levels and routes raycasts by world distance. Lights expose live colors and copy independently. Shadow cameras and map settings are per light, and disposal releases attached shadow targets.
 - Arrow helpers copy and update shaft and head transforms. Arrow, plane and hemisphere helpers release their own geometry and materials.
 - Shape and extrude geometries support multiple contours and JSON round trips. Ring, cylinder and cone geometries copy and restore their construction parameters.
 - Scene objects synchronize Euler angles and quaternions, support local and world rotations, and expose render hooks. Raycasters traverse layers and controller poses. Cameras copy their projection and view state. Timers respond to page visibility.

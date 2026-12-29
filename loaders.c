@@ -139,10 +139,14 @@ static zx_value manage(zx_value cap, zx_value args) {
   return zxv_undefined();
 }
 
+#include "loader_state.h"
+
 static zx_value manager(zx_value args) {
   zx_value obj =
       zxv_record("onLoad", u_at(args, 0), "onProgress", u_at(args, 1), "onError",
                  u_at(args, 2), "_done", zxv_number(0), "_total", zxv_number(0));
+  u_set(obj, "abortController", new_controller());
+  u_set(obj, "abort", u_bind(abort_load, obj, MANAGER, 0));
   u_set(obj, "_handlers", zxv_array());
   u_set(obj, "_loading", zxv_boolean(0));
   const char *names[] = {"itemStart",  "itemEnd",    "itemError",     "setURLModifier",
@@ -383,6 +387,14 @@ static zx_value make_loader(zx_value cap, zx_value args) {
                  "_api", api, "path", zxv_string(""), "resourcePath", zxv_string(""),
                  "requestHeader", zxv_object(), "crossOrigin", zxv_string("anonymous"),
                  "withCredentials", zxv_boolean(0));
+  u_set(obj, "abort", u_bind(abort_load, obj, kind, 0));
+  if (kind == LOADER) {
+    u_set(obj, "load", zxv_bind(loader_hook, obj));
+    u_set(obj, "parse", zxv_bind(loader_hook, obj));
+  }
+  if (kind == FILE_DATA || kind == BITMAP_DATA) {
+    u_set(obj, "_abortController", new_controller());
+  }
   if (kind == FILE_DATA) {
     u_set(obj, "mimeType", zxv_string(""));
     u_set(obj, "responseType", zxv_string(""));
@@ -397,6 +409,10 @@ static zx_value make_loader(zx_value cap, zx_value args) {
     u_set(obj, "createMaterialFromType", zxv_bind(create_material, api));
   }
   if (kind == OBJECT_DATA) {
+    u_set(obj, "parseSkeletons", u_bind(parse_parts, api, 1, 0));
+    u_set(obj, "parseShapes", u_bind(parse_parts, api, 0, 0));
+    u_set(obj, "bindSkeletons", zxv_bind(bind_imports, api));
+    u_set(obj, "bindLightTargets", zxv_bind(bind_imports, api));
     u_set(obj, "parseAnimations", zxv_bind(parse_animations, api));
     u_set(obj, "parseMaterials", zxv_bind(parse_materials, api));
     u_set(obj, "parseObject", zxv_bind(parse_object, api));

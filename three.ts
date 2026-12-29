@@ -3473,6 +3473,8 @@ export const AnimationAction = motion.AnimationAction as {
 import { three_loaders } from "./loaders.c";
 
 const loaders: any = three_loaders({
+  Shape,
+  createSkeleton: () => new Skeleton(),
   motion,
   materials,
   textures,
@@ -3493,7 +3495,19 @@ export const LoaderUtils = loaders.LoaderUtils as {
   resolveURL(url: string, path: string): string;
 };
 
+interface LoaderAbortController {
+  signal: {
+    aborted: boolean;
+    reason?: any;
+    addEventListener(name: string, fn: (event: any) => void): void;
+    removeEventListener(name: string, fn: (event: any) => void): void;
+  };
+  abort(reason?: any): void;
+}
+
 export interface LoadingManager {
+  abortController: LoaderAbortController;
+  abort(): this;
   addHandler(regex: RegExp, loader: Loader): LoadingManager;
   removeHandler(regex: RegExp): LoadingManager;
   getHandler(file: string): Loader | null;
@@ -3518,6 +3532,14 @@ export const LoadingManager = loaders.LoadingManager as {
 export const DefaultLoadingManager = loaders.DefaultLoadingManager as LoadingManager;
 
 export interface Loader {
+  abort(): this;
+  load(
+    url: string,
+    onLoad?: (asset: any) => void,
+    onProgress?: any,
+    onError?: (url: any) => void
+  ): any;
+  parse(data: any): any;
   manager: LoadingManager;
   path: string;
   resourcePath: string;
@@ -3569,6 +3591,10 @@ export interface MaterialLoader extends AssetLoader {
 }
 
 export interface ObjectLoader extends AssetLoader {
+  parseShapes(data: any[]): Record<string, Shape>;
+  parseSkeletons(data: any[], root: Object3D): Record<string, Skeleton>;
+  bindSkeletons(root: Object3D, skeletons: Record<string, Skeleton>): void;
+  bindLightTargets(root: Object3D): void;
   parseAnimations(json?: any[]): Record<string, AnimationClip>;
   parseMaterials(
     json: any[],
@@ -3960,6 +3986,7 @@ export const SkinnedMesh = nodes.SkinnedMesh as {
 };
 
 export interface Skeleton {
+  fromJSON(data: any, bones: Record<string, Bone>): this;
   uuid: string;
   boneTexture: Texture | null;
   init(): void;
