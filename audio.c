@@ -478,12 +478,40 @@ static zx_value panner_action(zx_value captures, zx_value args) {
   return node;
 }
 
+static zx_value make_audio(zx_value captures, zx_value args);
+
+static zx_value audio_copy(zx_value cap, zx_value args) {
+  zx_value dst = u_at(cap, 0), src = u_at(args, 0);
+  zxv_call(u_at(cap, 1), args);
+  // Playback nodes belong to their audio context. Only a reusable decoded
+  // buffer can cross to a new source, and playing state stays with the owner.
+  if (u_is(u_get(src, "sourceType"), "buffer")) {
+    const char *keys[] = {
+        "autoplay",  "buffer", "detune",   "loop",         "loopStart",
+        "loopEnd",   "offset", "duration", "playbackRate", "hasPlaybackControl",
+        "sourceType"};
+    for (size_t i = 0; i < u_count(keys); i++) {
+      u_set(dst, keys[i], u_get(src, keys[i]));
+    }
+    u_set(dst, "filters", zxv_method0(u_get(src, "filters"), "slice"));
+  }
+  return dst;
+}
+
+static zx_value audio_clone(zx_value cap, zx_value args) {
+  zx_value src = u_at(cap, 0),
+           copy = make_audio(u_at(cap, 1), zxv_list(u_get(src, "listener")));
+  return zxv_method2(copy, "copy", src, u_at(args, 0));
+}
+
 static zx_value make_audio(zx_value captures, zx_value args) {
   zx_value api = u_at(captures, 0), listener = u_at(args, 0);
   int positional = u_int(captures, 1);
   zx_value node = zxv_call0(u_get(api, "Object3D")),
            context = u_get(listener, "context");
   zx_value gain = zxv_method0(context, "createGain");
+  u_set(node, "copy", zxv_bind(audio_copy, zxv_list(node, u_get(node, "copy"))));
+  u_set(node, "clone", zxv_bind(audio_clone, zxv_list(node, captures)));
   u_set(node, "type", zxv_string("Audio"));
   u_set(node, "listener", listener);
   u_set(node, "context", context);

@@ -1835,6 +1835,9 @@ export const UniformsLib = materials.UniformsLib as {
 };
 
 export interface MaterialProperties extends EventDispatcher {
+  toJSON(meta?: any): any;
+  onBeforeCompile(shader: any, renderer: any): void;
+  onBeforeRender(...args: any[]): void;
   readonly id: number;
   readonly uuid: string;
   readonly isMaterial: boolean;
@@ -1966,6 +1969,7 @@ export const MeshLambertMaterial = materials.MeshLambertMaterial as {
 };
 
 export interface MeshPhongMaterial extends MaterialProperties {
+  envMapRotation: Euler;
   readonly isMeshPhongMaterial: boolean;
   displacementMap: Texture | null;
   displacementBias: number;
@@ -4195,6 +4199,8 @@ export interface AudioListener extends Object3D {
 export const AudioListener = audio.AudioListener as { new (): AudioListener };
 
 export interface Audio extends Object3D {
+  copy(source: Audio, recursive?: boolean): this;
+  clone(recursive?: boolean): Audio;
   listener: AudioListener;
   context: AudioHost;
   gain: any;

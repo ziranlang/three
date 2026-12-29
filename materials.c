@@ -1,5 +1,6 @@
 #include "uniforms.h"
 #include "vectors.h"
+#include "material_json.h"
 
 enum {
   MAT_BASE,
@@ -361,7 +362,13 @@ static zx_value make_material(zx_value context, zx_value args) {
     obj = zxv_call1(zxv_get(elements, type), zxv_object());
     u_set(obj, "envMapRotation", zxv_call0(u_get(elements, "Euler")));
   }
+  if (kind == PHONG || kind == PHYSICAL) {
+    u_set(obj, "envMapRotation", zxv_call0(u_get(elements, "Euler")));
+  }
   attach_events(obj);
+  u_set(obj, "onBeforeCompile", zxv_bind(material_hook, obj));
+  u_set(obj, "onBeforeRender", zxv_bind(material_hook, obj));
+  u_set(obj, "toJSON", zxv_bind(material_json, obj));
   u_set(obj, "type", type);
   u_set(obj, "name", zxv_string(""));
   u_set(obj, "isMaterial", zxv_boolean(1));
