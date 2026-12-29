@@ -329,14 +329,18 @@ static zx_value dimension(zx_value value, double default_value) {
   return u_is_undefined(value) ? zxv_number(default_value) : value;
 }
 
+#include "lighting.h"
+
 static zx_value light(zx_value tag, const char *type, zx_value color,
                       zx_value intensity) {
   zx_value node = object3d(tag, type);
-  u_attr(node, "color", u_is_undefined(color) ? zxv_string("#ffffff") : color);
-  u_attr(node, "intensity", dimension(intensity, 1));
+  bind_light_color(node, "color", color);
+  u_attr(node, "intensity",
+         zxv_bind(light_field, zxv_list(node, zxv_string("intensity"))));
   u_set(node, "intensity", dimension(intensity, 1));
   u_set(node, "isLight", zxv_boolean(1));
-  u_set(node, "color", u_get(u_get(node, "props"), "color"));
+  u_set(node, "copy", zxv_bind(light_copy, node));
+  u_set(node, "dispose", zxv_bind(light_dispose, node));
   return node;
 }
 
@@ -344,6 +348,7 @@ zx_value three_directional(zx_value color, zx_value intensity) {
   zx_value node =
       light(zxv_string("directionalLight"), "DirectionalLight", color, intensity);
   u_set(node, "isDirectionalLight", zxv_boolean(1));
+  u_set(node, "shadow", make_shadow(1, 0));
   u_set(node, "target", make_scene_item(zxv_number(OBJECT_NODE), zxv_array()));
   u_number(u_get(node, "position"), "y", 1);
   update_local_matrix(node);
@@ -362,7 +367,7 @@ zx_value three_hemisphere(zx_value sky, zx_value ground, zx_value intensity) {
   u_number(u_get(node, "position"), "y", 1);
   u_set(node, "isHemisphereLight", zxv_boolean(1));
   update_local_matrix(node);
-  u_attr(node, "groundColor", u_is_undefined(ground) ? zxv_string("#ffffff") : ground);
+  bind_light_color(node, "groundColor", ground);
   return node;
 }
 
@@ -466,19 +471,14 @@ static zx_value make_scene_item(zx_value which, zx_value args) {
   const char *type = kind == POINT_LIGHT  ? "PointLight"
                      : kind == SPOT_LIGHT ? "SpotLight"
                                           : "Light";
-  zx_value node =
-      kind == LIGHT_NODE
-          ? object3d(zxv_string("group"), type)
-          : light(zxv_string(kind == POINT_LIGHT ? "pointLight" : "spotLight"), type,
-                  u_at(args, 0), u_at(args, 1));
-  u_set(node, "isLight", zxv_boolean(1));
+  zx_value node = light(zxv_string(kind == LIGHT_NODE    ? "group"
+                                   : kind == POINT_LIGHT ? "pointLight"
+                                                         : "spotLight"),
+                        type, u_at(args, 0), u_at(args, 1));
   if (kind == LIGHT_NODE) {
-    u_set(node, "color",
-          u_is_undefined(u_at(args, 0)) ? zxv_string("#ffffff") : u_at(args, 0));
-    u_set(node, "intensity", three_option(u_at(args, 1), 1));
     return node;
   }
-  scene_number(node, "intensity", u_at(args, 1), 1);
+  u_set(node, "shadow", make_shadow(0, kind == SPOT_LIGHT));
   zx_value power = zxv_bind(
       light_power, zxv_list(node, zxv_number(kind == POINT_LIGHT ? 12.566370614359172
                                                                  : 3.141592653589793)));
@@ -488,7 +488,7 @@ static zx_value make_scene_item(zx_value which, zx_value args) {
   scene_number(node, "decay", u_at(args, kind == SPOT_LIGHT ? 5 : 3), 2);
   if (kind == SPOT_LIGHT) {
     u_set(node, "isSpotLight", zxv_boolean(1));
-    u_set(node, "target", object3d(zxv_string("group"), "Object3D"));
+    u_set(node, "target", make_scene_item(zxv_number(OBJECT_NODE), zxv_array()));
     u_set(node, "map", zxv_null());
     u_number(u_get(node, "position"), "y", 1);
     scene_number(node, "angle", u_at(args, 3), 1.0471975511965976);

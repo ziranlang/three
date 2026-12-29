@@ -24,6 +24,10 @@ export declare function three_hemisphere(
 
 export declare function three_scene_items(numerics: unknown): unknown;
 
-export declare function three_views(sh: unknown): unknown;
+export declare function three_views(
+  sh: unknown,
+  color: unknown,
+  vector2: unknown
+): unknown;
 
 export declare function three_nodes(api: unknown): unknown;

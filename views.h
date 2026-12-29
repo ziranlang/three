@@ -492,7 +492,7 @@ static zx_value make_view(zx_value context, zx_value args) {
     u_set(obj, "clone", zxv_bind(clone_area, obj));
   }
   if (k == PROBE_LIGHT) {
-    obj = light(zxv_string("group"), "LightProbe", zxv_undefined(), u_at(args, 1));
+    obj = light(zxv_string("group"), "Light", zxv_undefined(), u_at(args, 1));
     u_set(obj, "sh", u_is_undefined(arg) ? zxv_call0(u_at(context, 1)) : arg);
     u_set(obj, "isLightProbe", zxv_boolean(1));
     u_set(obj, "fromJSON", zxv_bind(probe_read, obj));
@@ -500,8 +500,9 @@ static zx_value make_view(zx_value context, zx_value args) {
   return obj;
 }
 
-zx_value three_views(zx_value sh) {
-  zx_value api = zxv_object();
+zx_value three_views(zx_value sh, zx_value color, zx_value vector2) {
+  zx_value api = zxv_record("Color", color, "Vector2", vector2);
+  u_set(object_class(), "_views", api);
   for (int i = 0; i <= PROBE_LIGHT; i++) {
     u_set(api, view_name(i), zxv_bind(make_view, zxv_list(zxv_number(i), sh)));
   }

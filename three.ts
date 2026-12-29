@@ -287,6 +287,7 @@ export const Mesh = three_mesh as unknown as {
 };
 
 export interface DirectionalLight extends Light {
+  shadow: ShadowSettings;
   readonly isDirectionalLight: boolean;
   target: Object3D;
 }
@@ -297,6 +298,7 @@ export interface AmbientLight extends Light {
 
 export interface HemisphereLight extends Light {
   readonly isHemisphereLight: boolean;
+  groundColor: Color;
 }
 
 export const DirectionalLight = function (...args: any[]) {
@@ -955,13 +957,31 @@ export interface Bone extends Object3D {
 
 export const Bone = sceneItems.Bone as { new (): Bone };
 
+interface ShadowSettings {
+  camera: PerspectiveCamera | OrthographicCamera;
+  mapSize: Vector2;
+  map: any;
+  mapPass: any;
+  bias: number;
+  normalBias: number;
+  radius: number;
+  intensity: number;
+  blurSamples: number;
+  autoUpdate: boolean;
+  needsUpdate: boolean;
+  dispose(): void;
+}
+
 export interface Light extends Object3D {
+  copy(source: Light, recursive?: boolean): this;
+  dispose(): void;
   isLight: boolean;
   intensity: number;
-  color: string;
+  color: Color;
 }
 
 export interface PointLight extends Light {
+  shadow: ShadowSettings;
   readonly isPointLight: boolean;
   power: number;
   distance: number;
@@ -969,6 +989,7 @@ export interface PointLight extends Light {
 }
 
 export interface SpotLight extends Light {
+  shadow: ShadowSettings;
   readonly isSpotLight: boolean;
   power: number;
   distance: number;
@@ -2975,7 +2996,7 @@ export const SphericalHarmonics3 = spatial.SphericalHarmonics3 as {
 };
 import { three_views } from "./objects.c";
 
-const views: any = three_views(SphericalHarmonics3);
+const views: any = three_views(SphericalHarmonics3, Color, Vector2);
 
 // Vector projection consumes only matrices. Keep the matrix contract separate
 // from the recursive scene tree that also uses vectors for every transform.

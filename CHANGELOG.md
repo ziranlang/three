@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Lights expose live colors and copy independently. Shadow cameras and map settings are per light, and disposal releases attached shadow targets.
 - Arrow helpers copy and update shaft and head transforms. Arrow, plane and hemisphere helpers release their own geometry and materials.
 - Shape and extrude geometries support multiple contours and JSON round trips. Ring, cylinder and cone geometries copy and restore their construction parameters.
 - Scene objects synchronize Euler angles and quaternions, support local and world rotations, and expose render hooks. Raycasters traverse layers and controller poses. Cameras copy their projection and view state. Timers respond to page visibility.

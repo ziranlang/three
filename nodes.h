@@ -953,7 +953,7 @@ static XYZ linear_color(zx_value api, zx_value value) {
 static void hemisphere_colors(zx_value obj, zx_value light) {
   zx_value api = u_get(obj, "_api"), colors = zxv_array();
   XYZ sky = linear_color(api, u_get(light, "color")),
-      ground = linear_color(api, u_get(u_get(light, "props"), "groundColor"));
+      ground = linear_color(api, u_get(light, "groundColor"));
   for (int i = 0; i < 24; i++) {
     append_point(colors, i < 12 ? sky : ground);
   }
