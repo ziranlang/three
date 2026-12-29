@@ -318,6 +318,8 @@ static zx_value cached_data(zx_value self, zx_value key, int kind) {
   return item;
 }
 
+#include "loader_async.h"
+
 static zx_value loader_op(zx_value cap, zx_value args) {
   int kind = u_int(cap, 2), op = u_int(cap, 1);
   zx_value self = u_at(cap, 0), api = u_get(self, "_api"), data = u_at(args, 0);
@@ -360,6 +362,9 @@ static zx_value loader_op(zx_value cap, zx_value args) {
       return node;
     }
   }
+  if (kind >= COMPRESSED_DATA) {
+    return request_asset(self, args, kind);
+  }
   zx_value value = zxv_undefined();
   if (kind == CUBE_DATA) {
     zx_value images = zxv_array();
@@ -378,29 +383,8 @@ static zx_value loader_op(zx_value cap, zx_value args) {
     }
   } else {
     value = cached_data(self, data, kind);
-    if (!u_is_undefined(value)) {
-      if (kind == AUDIO_DATA &&
-          (!u_is_object(value) || !u_is_function(u_get(value, "getChannelData")))) {
-        zxv_throw(zxv_string("AudioLoader requires a decoded audio buffer in Cache"));
-      }
-      if (kind == MAP_DATA) {
-        value = zxv_call1(u_get(u_get(api, "textures"), "Texture"), value);
-      }
-      if (kind >= ANIMATION_DATA) {
-        value = zxv_call1(u_get(self, "parse"), value);
-      }
-      if (kind == RAW_DATA || kind == COMPRESSED_DATA) {
-        zx_value parse = u_get(self, "parse");
-        if (!u_is_function(parse)) {
-          zxv_throw(zxv_string("Texture loader requires a format parser"));
-        }
-        zx_value decoded = zxv_call1(parse, value), textures = u_get(api, "textures");
-        value = zxv_invoke(
-            u_get(textures, kind == RAW_DATA ? "DataTexture" : "CompressedTexture"),
-            u_get(decoded, kind == RAW_DATA ? "data" : "mipmaps"),
-            u_get(decoded, "width"), u_get(decoded, "height"), u_get(decoded, "format"),
-            u_get(decoded, "type"));
-      }
+    if (!u_is_undefined(value) && kind == MAP_DATA) {
+      value = zxv_call1(u_get(u_get(api, "textures"), "Texture"), value);
     }
   }
   if (u_is_undefined(value)) {
@@ -428,6 +412,7 @@ static zx_value make_loader(zx_value cap, zx_value args) {
                  "requestHeader", zxv_object(), "crossOrigin", zxv_string("anonymous"),
                  "withCredentials", zxv_boolean(0));
   u_set(obj, "abort", u_bind(abort_load, obj, kind, 0));
+  u_set(obj, "loadAsync", u_bind(request_async, obj, 0, 0));
   if (kind == LOADER) {
     u_set(obj, "load", zxv_bind(loader_hook, obj));
     u_set(obj, "parse", zxv_bind(loader_hook, obj));
@@ -449,6 +434,8 @@ static zx_value make_loader(zx_value cap, zx_value args) {
     u_set(obj, "createMaterialFromType", zxv_bind(create_material, api));
   }
   if (kind == OBJECT_DATA) {
+    u_set(obj, "parseAsync", u_bind(request_async, obj, 1, 0));
+    u_set(obj, "parseImagesAsync", u_bind(request_async, obj, 2, 0));
     u_set(obj, "parseGeometries", zxv_bind(parse_geometries, api));
     u_set(obj, "parseImages", zxv_bind(parse_images, obj));
     u_set(obj, "parseTextures", zxv_bind(parse_textures, api));

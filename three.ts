@@ -3547,6 +3547,7 @@ export const LoadingManager = loaders.LoadingManager as {
 export const DefaultLoadingManager = loaders.DefaultLoadingManager as LoadingManager;
 
 export interface Loader {
+  loadAsync(url: string, onProgress?: any): Promise<any>;
   abort(): this;
   load(
     url: string,
@@ -3606,6 +3607,8 @@ export interface MaterialLoader extends AssetLoader {
 }
 
 export interface ObjectLoader extends AssetLoader {
+  parseImagesAsync(data: any[]): Promise<Record<string, Source>>;
+  parseAsync(data: any): Promise<Object3D>;
   parseGeometries(
     data: any[],
     shapes: Record<string, Shape>
@@ -4193,6 +4196,7 @@ export const SpotLightHelper = nodes.SpotLightHelper as {
 import { three_audio } from "./audio.c";
 
 const audio: any = three_audio({ Object3D });
+loaders.AudioContext = audio.AudioContext;
 
 /** The host's audio graph. It has the Web Audio node interface. */
 export interface AudioHost {
