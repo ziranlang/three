@@ -27,9 +27,9 @@ static double option(zx_value options, const char *name, double initial) {
 }
 
 static void triangle(zx_value index, int a, int b, int c) {
-  u_push(index, zxv_number(a));
-  u_push(index, zxv_number(b));
-  u_push(index, zxv_number(c));
+  zxv_append(index, zxv_number(a));
+  zxv_append(index, zxv_number(b));
+  zxv_append(index, zxv_number(c));
 }
 
 static void attribute(zx_value geometry, const char *name, zx_value values, int size) {
@@ -44,8 +44,8 @@ static int same_corner(Corner a, Corner b) {
   return fabs(a.x - b.x) < 1e-7 && fabs(a.y - b.y) < 1e-7;
 }
 
-static zx_value build_shape(zx_value sampled, int solid, double depth, double bevel,
-                            double thickness, int segments) {
+static void build_shape(Buffers b, zx_value sampled, int solid, double depth,
+                        double bevel, double thickness, int segments) {
   zx_value contour = u_get(sampled, "shape"), holes = u_get(sampled, "holes");
   size_t count = u_length(holes), capacity = u_length(contour);
   for (size_t i = 0; i < count; i++) {
@@ -98,7 +98,9 @@ static zx_value build_shape(zx_value sampled, int solid, double depth, double be
   }
   /* Save real boundary edges before clipping inserts temporary bridges. */
   double left = 1e30, right = -1e30, bottom = 1e30, top = -1e30;
+  int base = (int)(u_length(b.positions) / 3);
   for (int i = 0; i < n; i++) {
+    corners[i].id += base;
     p[i].x = corners[i].x;
     p[i].y = corners[i].y;
     p[i].next = corners[i].next;
@@ -115,7 +117,6 @@ static zx_value build_shape(zx_value sampled, int solid, double depth, double be
     p[j].nx += dy / length;
     p[j].ny -= dx / length;
   }
-  Buffers b = {zxv_array(), zxv_array(), zxv_array(), zxv_array()};
   /* Without a bevel the rim is a hard edge. Duplicate each cap ring so
    * the side vertices can use horizontal normals. */
   int last = solid ? (segments ? 2 * segments + 1 : 3) : 0;
@@ -142,59 +143,48 @@ static zx_value build_shape(zx_value sampled, int solid, double depth, double be
       }
       double nx = p[i].nx / len, ny = p[i].ny / len;
       double outset = bevel * side * 2 / fmax(1, len);
-      u_push(b.positions, zxv_number(p[i].x + nx * outset));
-      u_push(b.positions, zxv_number(p[i].y + ny * outset));
-      u_push(b.positions, zxv_number(z));
-      u_push(b.normals, zxv_number(nx * side));
-      u_push(b.normals, zxv_number(ny * side));
-      u_push(b.normals, zxv_number(cap));
-      u_push(b.uvs, zxv_number((p[i].x - left) / (right - left)));
-      u_push(b.uvs, zxv_number((p[i].y - bottom) / (top - bottom)));
+      zxv_append(b.positions, zxv_number(p[i].x + nx * outset));
+      zxv_append(b.positions, zxv_number(p[i].y + ny * outset));
+      zxv_append(b.positions, zxv_number(z));
+      zxv_append(b.normals, zxv_number(nx * side));
+      zxv_append(b.normals, zxv_number(ny * side));
+      zxv_append(b.normals, zxv_number(cap));
+      zxv_append(b.uvs, zxv_number((p[i].x - left) / (right - left)));
+      zxv_append(b.uvs, zxv_number((p[i].y - bottom) / (top - bottom)));
       if (row && (segments || row == 2)) {
-        int a = (row - 1) * n + i, c = (row - 1) * n + p[i].next;
+        int start = base + (row - 1) * n;
+        int a = start + i, c = start + p[i].next;
         triangle(b.indices, a, c, c + n);
         triangle(b.indices, a, c + n, a + n);
       }
     }
   }
   free(p);
-  zx_value geometry = u_node("bufferGeometry", "", zxv_undefined());
+}
+
+static void attach_buffers(zx_value geometry, Buffers b) {
   attribute(geometry, "attributes-position", b.positions, 3);
   attribute(geometry, "attributes-normal", b.normals, 3);
   attribute(geometry, "attributes-uv", b.uvs, 2);
   attribute(geometry, "index", b.indices, 1);
-  return geometry;
 }
 
 static zx_value contour_list(zx_value shapes) {
   return zxv_is_array(shapes) ? shapes : zxv_list(shapes);
 }
 
-/* Each contour has local indices. Offset them by the number of vertices
- * already emitted, including the extra cap rings of extruded shapes. */
-static void append_contour(zx_value dst, zx_value src) {
-  zx_value to = u_get(dst, "children"), from = u_get(src, "children");
-  const char *names[] = {"attributes-position", "attributes-normal", "attributes-uv",
-                         "index"};
-  if (!u_length(to)) {
-    for (int i = 0; i < 4; i++) {
-      attribute(dst, names[i], zxv_array(), i < 2 ? 3 : i == 2 ? 2 : 1);
-    }
-  }
-  size_t base = u_length(u_get(u_get(u_at(to, 0), "props"), "array")) / 3;
-  for (int i = 0; i < 4; i++) {
-    zx_value a = u_get(u_get(u_at(to, i), "props"), "array"),
-             b = u_get(u_get(u_at(from, i), "props"), "array");
-    for (size_t j = 0; j < u_length(b); j++) {
-      u_push(a, i == 3 ? zxv_number(base + u_at_number(b, j)) : u_at(b, j));
-    }
-  }
+static zx_value copy_array(zx_value children, int index) {
+  zx_value values = u_get(u_get(u_at(children, index), "props"), "array");
+  return zxv_range(values, 0, u_length(values));
 }
 
 static zx_value contour_copy(zx_value dst, zx_value args) {
   zx_value src = u_at(args, 0), temp = u_node("bufferGeometry", "", zxv_undefined());
-  if (u_length(u_get(src, "children"))) {
-    append_contour(temp, src);
+  zx_value children = u_get(src, "children");
+  if (u_length(children)) {
+    Buffers b = {copy_array(children, 0), copy_array(children, 1),
+                 copy_array(children, 2), copy_array(children, 3)};
+    attach_buffers(temp, b);
   }
   u_set(dst, "children", u_get(temp, "children"));
   u_set(dst, "name", u_get(src, "name"));
@@ -242,15 +232,19 @@ static zx_value make_contour(zx_value which, zx_value args) {
   double thickness = segments ? option(options, "bevelThickness", 0.2) : 0;
   double size = segments ? option(options, "bevelSize", thickness - 0.1) : 0;
   zx_value obj = u_node("bufferGeometry", "", zxv_undefined());
+  Buffers b = {zxv_array(), zxv_array(), zxv_array(), zxv_array()};
   for (size_t i = 0; i < u_length(shapes); i++) {
-    zx_value part = build_shape(
-        zxv_method1(u_at(shapes, i), "extractPoints", zxv_number(curves)), solid,
-        solid ? option(options, "depth", 1) : 0, size, thickness, segments);
-    if (!i) {
-      obj = part;
-    } else {
-      append_contour(obj, part);
-    }
+    zx_value shape = u_at(shapes, i), extract = u_get(shape, "extractPoints");
+    int standard =
+        !u_is_undefined(extract) && zxv_equal(extract, u_get(shape, "_threeExtract"));
+    zx_value sampled = standard
+                           ? zxv_method1(shape, "_threeMeshPoints", zxv_number(curves))
+                           : zxv_method1(shape, "extractPoints", zxv_number(curves));
+    build_shape(b, sampled, solid, solid ? option(options, "depth", 1) : 0, size,
+                thickness, segments);
+  }
+  if (u_length(shapes)) {
+    attach_buffers(obj, b);
   }
   u_set(obj, "uuid", three_uuid());
   u_set(obj, "name", zxv_string(""));

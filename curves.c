@@ -229,6 +229,44 @@ static zx_value segment_lengths(zx_value curves) {
   return totals;
 }
 
+static zx_value path_points(zx_value self, int divisions, int mesh) {
+  zx_value curves = u_get(self, "curves");
+  int n = (int)u_length(curves);
+  zx_value result = zxv_array(), last = zxv_undefined();
+
+  for (int i = 0; i < n; i++) {
+    zx_value curve = u_at(curves, i);
+    int steps = zxv_truth(u_get(curve, "isLineCurve"))      ? 1
+                : zxv_truth(u_get(curve, "isEllipseCurve")) ? 2 * divisions
+                : zxv_truth(u_get(curve, "isSplineCurve"))
+                    ? divisions * (int)u_length(u_get(curve, "points"))
+                    : divisions;
+    /* Mesh samples never escape the constructor. Avoid binding a complete
+     * Vector API to every temporary point. Respect replaced samplers. */
+    zx_value sampler = mesh ? u_get(curve, "_threeSampler") : zxv_undefined();
+    int direct = u_is_object(sampler) &&
+                 zxv_equal(u_get(sampler, "point"), u_get(curve, "getPoint")) &&
+                 zxv_equal(u_get(sampler, "points"), u_get(curve, "getPoints"));
+    zx_value points = direct ? zxv_undefined()
+                             : zxv_call1(u_get(curve, "getPoints"), zxv_number(steps));
+    int count = direct ? steps + 1 : (int)u_length(points);
+    for (int j = 0; j < count; j++) {
+      zx_value p = direct ? evaluate_curve(curve, (int)u_num(sampler, "kind"),
+                                           (double)j / steps, zxv_object())
+                          : u_at(points, j);
+      if (u_is_undefined(last) || separation(last, p) > 0) {
+        u_push(result, p);
+        last = p;
+      }
+    }
+  }
+  if (zxv_truth(u_get(self, "autoClose")) && u_length(result) &&
+      separation(last, u_at(result, 0)) > 0) {
+    u_push(result, u_at(result, 0));
+  }
+  return result;
+}
+
 static zx_value path_action(zx_value self, int op, zx_value args) {
   zx_value curves = u_get(self, "curves"), arg = u_at(args, 0);
   int n = (int)u_length(curves);
@@ -302,29 +340,7 @@ static zx_value path_action(zx_value self, int op, zx_value args) {
     return self;
   }
   if (op == POINTS) {
-    zx_value result = zxv_array(), last = zxv_undefined();
-    int divisions = u_is_undefined(arg) ? 12 : u_int(args, 0);
-    for (int i = 0; i < n; i++) {
-      zx_value curve = u_at(curves, i);
-      int steps = zxv_truth(u_get(curve, "isLineCurve"))      ? 1
-                  : zxv_truth(u_get(curve, "isEllipseCurve")) ? 2 * divisions
-                  : zxv_truth(u_get(curve, "isSplineCurve"))
-                      ? divisions * (int)u_length(u_get(curve, "points"))
-                      : divisions;
-      zx_value points = zxv_call1(u_get(curve, "getPoints"), zxv_number(steps));
-      for (size_t j = 0; j < u_length(points); j++) {
-        zx_value p = u_at(points, j);
-        if (u_is_undefined(last) || separation(last, p) > 0) {
-          u_push(result, p);
-          last = p;
-        }
-      }
-    }
-    if (zxv_truth(u_get(self, "autoClose")) && u_length(result) &&
-        separation(last, u_at(result, 0)) > 0) {
-      u_push(result, u_at(result, 0));
-    }
-    return result;
+    return path_points(self, u_is_undefined(arg) ? 12 : u_int(args, 0), 0);
   }
   zx_value cumulative = u_get(self, "cacheLengths");
   if (!zxv_truth(cumulative) || (int)u_length(cumulative) != n) {
@@ -358,18 +374,31 @@ static zx_value path_action(zx_value self, int op, zx_value args) {
   return zxv_null();
 }
 
+static zx_value ring_points(zx_value path, zx_value divisions, int mesh) {
+  zx_value original = u_get(path, "_threePathPoints");
+  if (mesh && !u_is_undefined(original) &&
+      zxv_equal(original, u_get(path, "getPoints"))) {
+    return path_points(path, (int)u_value_number(divisions), 1);
+  }
+  return zxv_method1(path, "getPoints", divisions);
+}
+
 /* Shape is a Path whose interior contours are independent Path objects. */
 static zx_value shape_points(zx_value cap, zx_value args) {
   zx_value self = u_at(cap, 0), divisions = u_at(args, 0);
-  if (u_int(cap, 1)) {
-    return zxv_record("shape", zxv_method1(self, "getPoints", divisions), "holes",
+  int mode = u_int(cap, 1), mesh = mode == 2;
+  /* Modes 0 and 1 are public getPointsHoles and extractPoints calls. */
+  zx_value contour = mode ? ring_points(self, divisions, mesh) : zxv_undefined();
+  if (mode && (!mesh || !zxv_equal(u_get(self, "getPointsHoles"),
+                                   u_get(self, "_threeHolePoints")))) {
+    return zxv_record("shape", contour, "holes",
                       zxv_method1(self, "getPointsHoles", divisions));
   }
   zx_value holes = u_get(self, "holes"), result = zxv_array();
   for (size_t i = 0; i < u_length(holes); i++) {
-    u_push(result, zxv_method1(u_at(holes, i), "getPoints", divisions));
+    u_push(result, ring_points(u_at(holes, i), divisions, mesh));
   }
-  return result;
+  return mesh ? zxv_record("shape", contour, "holes", result) : result;
 }
 
 static zx_value curve_action(zx_value captured, zx_value args) {
@@ -701,6 +730,25 @@ static zx_value make_curve(int kind, zx_value args) {
         v = vector(kind % 2 == 0 ? 3 : 2, 0, 0, 0, 0);
       }
       u_set(obj, keys[i + (n == 2)], v);
+    }
+  }
+  /* Keep the original methods non-enumerable so custom curves and shapes
+   * still use their public overrides during mesh construction. */
+  if (kind > CURVE && kind < CURVE_PATH) {
+    zx_value sampler =
+        zxv_record("kind", zxv_number(kind), "point", u_get(obj, "getPoint"), "points",
+                   u_get(obj, "getPoints"));
+    zxv_define_property(obj, zxv_string("_threeSampler"), zxv_record("value", sampler));
+  } else if (kind == PATH || kind == SHAPE) {
+    zxv_define_property(obj, zxv_string("_threePathPoints"),
+                        zxv_record("value", u_get(obj, "getPoints")));
+    if (kind == SHAPE) {
+      zxv_define_property(obj, zxv_string("_threeHolePoints"),
+                          zxv_record("value", u_get(obj, "getPointsHoles")));
+      zxv_define_property(obj, zxv_string("_threeExtract"),
+                          zxv_record("value", u_get(obj, "extractPoints")));
+      zxv_define_property(obj, zxv_string("_threeMeshPoints"),
+                          zxv_record("value", u_bind(shape_points, obj, 2, 0)));
     }
   }
   return obj;
