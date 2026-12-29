@@ -44,7 +44,7 @@ The spherical Gaussian filter approximates the upstream GPU blur. Read the
 atlas using `readRenderTargetPixels` with a numeric buffer. This operation
 requires a target with CPU pixel storage.
 
-The [coverage page](https://ziran-lang.org/coverage/three) counts named
+The [coverage page](https://ziran.run/coverage/three) counts named
 exports, including constants. Each passing result covers the observation
 shown for that export. It does not certify every method, add-on or rendered
 pixel. The reference tests use the locked npm package in Node and offline
