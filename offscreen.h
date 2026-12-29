@@ -102,6 +102,12 @@ static void direct_triangles(zx_value renderer, zx_value camera, zx_value geo,
                              zx_value mat, zx_value obj, zx_value group) {
   zx_value target = u_get(renderer, "_target"),
            position = u_get(u_get(geo, "attributes"), "position");
+  zx_value graphics = u_get(renderer, "_graphics");
+  if (u_is_object(graphics) && !u_is_object(target)) {
+    zxv_call_this(u_get(graphics, "draw"), graphics,
+                  zxv_list(camera, geo, mat, obj, group));
+    return;
+  }
   if (!u_is_object(target) || !u_is_object(position) ||
       !zxv_truth(u_get(mat, "isMeshBasicMaterial"))) {
     return;

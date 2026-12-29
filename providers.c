@@ -105,6 +105,9 @@ static void resize_canvas(zx_value renderer, int update_style) {
   if (u_is_undefined(height)) {
     height = u_pixels("", u_num(canvas, "height"), "px");
   }
+  if (u_is_object(u_get(renderer, "_graphics"))) {
+    return;
+  }
   u_set(u_get(canvas, "_canvasProps"), "style",
         zxv_concat(zxv_concat(zxv_string("display:block;width:"), width),
                    zxv_concat(zxv_string(";height:"), height)));
@@ -160,42 +163,49 @@ static zx_value count_draw(zx_value stats, zx_value args) {
 #include "draw_queue.h"
 
 static void submit_scene(zx_value renderer, zx_value scene, zx_value camera) {
-  zx_value props = u_get(u_get(renderer, "domElement"), "_canvasProps");
-  zx_value view = zxv_object(), look = u_get(u_get(camera, "props"), "lookAt");
-  const char *keys[] = {"fov", "near", "far", "zoom", "view"};
-  for (size_t i = 0; i < u_count(keys); i++) {
-    zx_value value = u_get(camera, keys[i]);
-    if (!u_is_null(value) && !u_is_undefined(value)) {
-      u_set(view, keys[i], value);
+  zx_value graphics = u_get(renderer, "_graphics");
+  if (u_is_object(graphics) && !u_is_object(u_get(renderer, "_target"))) {
+    if (!zxv_truth(zxv_method1(graphics, "begin", scene))) {
+      return;
     }
-  }
-  u_set(view, "position", zxv_call0(u_get(u_get(camera, "position"), "toArray")));
-  if (zxv_is_array(look)) {
-    u_set(view, "lookAt", look);
   } else {
-    u_set(view, "rotation", zxv_call0(u_get(u_get(camera, "rotation"), "toArray")));
-  }
-  if (u_is_object(u_get(renderer, "_target"))) {
-    zx_value background = u_get(scene, "background"),
-             previous = u_get(renderer, "_clearColor"),
-             alpha = u_get(renderer, "_clearAlpha");
-    int solid = u_is_object(background) && zxv_truth(u_get(background, "isColor"));
-    if (solid) {
-      u_set(renderer, "_clearColor", background);
-      u_number(renderer, "_clearAlpha", 1);
+    zx_value props = u_get(u_get(renderer, "domElement"), "_canvasProps");
+    zx_value view = zxv_object(), look = u_get(u_get(camera, "props"), "lookAt");
+    const char *keys[] = {"fov", "near", "far", "zoom", "view"};
+    for (size_t i = 0; i < u_count(keys); i++) {
+      zx_value value = u_get(camera, keys[i]);
+      if (!u_is_null(value) && !u_is_undefined(value)) {
+        u_set(view, keys[i], value);
+      }
     }
-    if (solid || zxv_truth(u_get(renderer, "autoClear"))) {
-      clear_buffers(renderer, zxv_truth(u_get(renderer, "autoClearColor")),
-                    zxv_truth(u_get(renderer, "autoClearDepth")),
-                    zxv_truth(u_get(renderer, "autoClearStencil")));
+    u_set(view, "position", zxv_call0(u_get(u_get(camera, "position"), "toArray")));
+    if (zxv_is_array(look)) {
+      u_set(view, "lookAt", look);
+    } else {
+      u_set(view, "rotation", zxv_call0(u_get(u_get(camera, "rotation"), "toArray")));
     }
-    u_set(renderer, "_clearColor", previous);
-    u_set(renderer, "_clearAlpha", alpha);
-  } else {
-    u_set(props, "orthographic",
-          zxv_boolean(zxv_truth(u_get(camera, "isOrthographicCamera"))));
-    u_set(props, "camera", view);
-    u_set(props, "_scene", scene);
+    if (u_is_object(u_get(renderer, "_target"))) {
+      zx_value background = u_get(scene, "background"),
+               previous = u_get(renderer, "_clearColor"),
+               alpha = u_get(renderer, "_clearAlpha");
+      int solid = u_is_object(background) && zxv_truth(u_get(background, "isColor"));
+      if (solid) {
+        u_set(renderer, "_clearColor", background);
+        u_number(renderer, "_clearAlpha", 1);
+      }
+      if (solid || zxv_truth(u_get(renderer, "autoClear"))) {
+        clear_buffers(renderer, zxv_truth(u_get(renderer, "autoClearColor")),
+                      zxv_truth(u_get(renderer, "autoClearDepth")),
+                      zxv_truth(u_get(renderer, "autoClearStencil")));
+      }
+      u_set(renderer, "_clearColor", previous);
+      u_set(renderer, "_clearAlpha", alpha);
+    } else {
+      u_set(props, "orthographic",
+            zxv_boolean(zxv_truth(u_get(camera, "isOrthographicCamera"))));
+      u_set(props, "camera", view);
+      u_set(props, "_scene", scene);
+    }
   }
   zx_value stats = u_get(u_get(renderer, "info"), "render");
   u_number(stats, "calls", 0);
@@ -311,6 +321,9 @@ static zx_value renderer_op(zx_value captured, zx_value args) {
                zxv_list(u_at(args, 4), u_at(args, 5)));
     break;
   case DISPOSE: {
+    if (u_is_object(u_get(self, "_graphics"))) {
+      return zxv_method0(u_get(self, "_graphics"), "dispose");
+    }
     zx_value props = u_get(canvas, "_canvasProps");
     u_set(props, "_loop", zxv_null());
     u_set(props, "_scene", zxv_array());
@@ -324,10 +337,18 @@ static zx_value renderer_op(zx_value captured, zx_value args) {
 static zx_value make_renderer(zx_value builder, zx_value args) {
   zx_value opts = u_at(args, 0),
            canvas = u_is_object(opts) ? u_get(opts, "canvas") : zxv_undefined();
+  zx_value supplied = u_is_object(opts) ? u_get(opts, "context") : zxv_undefined();
+  if (u_is_object(supplied)) {
+    if (!u_is_undefined(canvas) && !zxv_equal(canvas, u_get(supplied, "canvas"))) {
+      zxv_throw(zxv_string("The WebGL context belongs to another canvas"));
+    }
+    canvas = u_get(supplied, "canvas");
+  }
   if (u_is_undefined(canvas)) {
     canvas = zxv_call0(u_get(builder, "createCanvasElement"));
   }
-  if (!u_is_object(canvas) || !u_is_object(u_get(canvas, "_canvasProps"))) {
+  if (!u_is_object(canvas) ||
+      (!u_is_object(supplied) && !u_is_object(u_get(canvas, "_canvasProps")))) {
     zxv_throw(zxv_string("WebGLRenderer needs a Three canvas"));
   }
   zx_value context = zxv_object();
@@ -368,6 +389,9 @@ static zx_value make_renderer(zx_value builder, zx_value args) {
                          "dispose"};
   for (int i = 0; i <= DISPOSE; i++) {
     u_set(obj, names[i], u_bind(renderer_op, obj, i, 0));
+  }
+  if (u_is_object(supplied)) {
+    zxv_call2(u_get(builder, "attachWebGL"), obj, supplied);
   }
   return obj;
 }

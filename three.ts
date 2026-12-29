@@ -4346,10 +4346,12 @@ export const AudioAnalyser = audio.AudioAnalyser as {
 };
 
 import { zx_three_canvas } from "./canvas.c";
+import { attachWebGL } from "./webgl.ts";
 import { three_providers } from "./providers.c";
 
 const providers: any = three_providers({
   Canvas: zx_three_canvas,
+  attachWebGL,
   CubeCamera,
   WebGLCubeRenderTarget,
   WebXRController,
@@ -4367,6 +4369,8 @@ export const createCanvasElement = providers.createCanvasElement as () => ThreeC
 
 export interface WebGLRenderer {
   readonly isWebGLRenderer: true;
+  forceContextLoss(): void;
+  forceContextRestore(): void;
   renderBufferDirect(
     camera: Camera,
     scene: Scene,
@@ -4471,7 +4475,8 @@ export interface WebGLRenderer {
 
 export const WebGLRenderer = providers.WebGLRenderer as {
   new (options?: {
-    canvas?: ThreeCanvas;
+    context?: any;
+    canvas?: ThreeCanvas | HTMLCanvasElement;
     alpha?: boolean;
     depth?: boolean;
     stencil?: boolean;
