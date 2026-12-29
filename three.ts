@@ -815,6 +815,7 @@ export interface BufferGeometry extends EventDispatcher {
   applyQuaternion(rotation: Quaternion): BufferGeometry;
   lookAt(target: Vector3): BufferGeometry;
   computeVertexNormals(): void;
+  computeTangents(): void;
   normalizeNormals(): void;
   center(): BufferGeometry;
   rotateX(angle: number): BufferGeometry;
@@ -2705,6 +2706,12 @@ export const Sphere = spatial.Sphere as {
 };
 
 export interface Ray {
+  distanceSqToSegment(
+    start: Vector3,
+    end: Vector3,
+    pointOnRay?: Vector3,
+    pointOnSegment?: Vector3
+  ): number;
   intersectTriangle(
     a: Vector3,
     b: Vector3,

@@ -516,7 +516,8 @@ enum GeometryMethod {
   NON_INDEXED,
   GEOMETRY_DISPOSE,
   GEOMETRY_NORMALS,
-  GEOMETRY_UNIT_NORMALS
+  GEOMETRY_UNIT_NORMALS,
+  GEOMETRY_TANGENTS
 };
 
 zx_value three_buffer_geometry(zx_value instanced, zx_value attach);
@@ -576,11 +577,15 @@ static zx_value geometry_normals(zx_value node, int compute) {
   return zxv_undefined();
 }
 
+#include "tangents.h"
+
 static zx_value geometry_method(zx_value captures, zx_value args) {
   zx_value node = u_at(captures, 0), attrs = u_get(node, "attributes"),
            arg = u_at(args, 0);
   int op = u_int(captures, 1);
   switch (op) {
+  case GEOMETRY_TANGENTS:
+    return geometry_tangents(node);
   case GEOMETRY_NORMALS:
   case GEOMETRY_UNIT_NORMALS:
     return geometry_normals(node, op == GEOMETRY_NORMALS);
@@ -702,8 +707,9 @@ zx_value three_buffer_geometry(zx_value instanced, zx_value attach) {
                            "toNonIndexed",
                            "dispose",
                            "computeVertexNormals",
-                           "normalizeNormals"};
-  for (int i = ATTRIBUTE_SET; i <= GEOMETRY_UNIT_NORMALS; i++) {
+                           "normalizeNormals",
+                           "computeTangents"};
+  for (int i = ATTRIBUTE_SET; i <= GEOMETRY_TANGENTS; i++) {
     u_set(node, methods[i],
           zxv_bind(geometry_method, zxv_list(node, zxv_number(i), attach)));
   }

@@ -373,13 +373,56 @@ enum {
   RAY_BOX,
   RAY_PLANE,
   RAY_SPHERE,
-  RAY_TRIANGLE
+  RAY_TRIANGLE,
+  RAY_SEGMENT
 };
+
+// Solve for the closest pair in centered segment coordinates. An endpoint
+// or the ray origin becomes active when the unconstrained minimum is outside.
+static zx_value ray_segment(XYZ start, XYZ dir, zx_value args) {
+  XYZ a = coord(u_at(args, 0)), b = coord(u_at(args, 1)),
+      center = scale3(plus3(a, b), .5), edge = minus3(b, a), axis = unit3(edge),
+      delta = minus3(start, center);
+  double extent = .5 * len3(edge), cross = -dot3(dir, axis), r = dot3(delta, dir),
+         s = -dot3(delta, axis), c = dot3(delta, delta);
+  double det = fabs(1 - cross * cross), x = cross * s - r, y = cross * r - s,
+         limit = extent * det, distance;
+  if (det > 0 && x >= 0 && fabs(y) <= limit) {
+    x *= 1 / det;
+    y *= 1 / det;
+    distance = x * (x + cross * y + 2 * r) + y * (cross * x + y + 2 * s) + c;
+  } else {
+    if (det == 0) {
+      y = cross > 0 ? -extent : extent;
+      x = fmax(0, -(cross * y + r));
+    } else if (y <= -limit || y > limit) {
+      int behind = x < 0;
+      y = y <= -limit ? -extent : extent;
+      x = fmax(0, -(cross * y + r));
+      if (behind && x == 0) {
+        y = limit3(-s, -extent, extent);
+      }
+    } else {
+      x = 0;
+      y = limit3(-s, -extent, extent);
+    }
+    distance = -x * x + y * (y + 2 * s) + c;
+  }
+  if (zxv_truth(u_at(args, 2))) {
+    put3(u_at(args, 2), plus3(start, scale3(dir, x)));
+  }
+  if (zxv_truth(u_at(args, 3))) {
+    put3(u_at(args, 3), plus3(center, scale3(axis, y)));
+  }
+  return zxv_number(distance);
+}
 
 static zx_value ray_query(zx_value capture, zx_value args) {
   zx_value self = u_at(capture, 0), arg = u_at(args, 0), origin = u_get(self, "origin"),
            direction = u_get(self, "direction");
   switch (u_int(capture, 1)) {
+  case RAY_SEGMENT:
+    return ray_segment(coord(origin), coord(direction), args);
   case RAY_TRIANGLE: {
     XYZ a = coord(arg), ab = minus3(coord(u_at(args, 1)), a),
         ac = minus3(coord(u_at(args, 2)), a), normal = cross3(ab, ac);
@@ -724,7 +767,8 @@ static zx_value spatial_item(int kind, zx_value args) {
                              "intersectsBox",
                              "intersectsPlane",
                              "intersectsSphere",
-                             "intersectTriangle"};
+                             "intersectTriangle",
+                             "distanceSqToSegment"};
     bind_ops(obj, queries, u_count(queries), kind, ray_query);
   } else if (kind == TRIANGLE3) {
     u_set(obj, "a", given(args, 0, vec3(0, 0, 0)));
