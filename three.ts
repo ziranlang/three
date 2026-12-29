@@ -3925,6 +3925,7 @@ export interface BatchedMeshGeometryRange {
 }
 
 export interface BatchedMesh extends Object3D, InstanceBounds {
+  copy(source: BatchedMesh): this;
   getBoundingBoxAt(geometryId: number, target: Box3): Box3 | null;
   getBoundingSphereAt(geometryId: number, target: Sphere): Sphere | null;
   readonly isBatchedMesh: boolean;
@@ -3976,6 +3977,8 @@ export const BatchedMesh = nodes.BatchedMesh as {
 };
 
 export interface SkinnedMesh extends Object3D {
+  copy(source: SkinnedMesh, recursive?: boolean): this;
+  clone(recursive?: boolean): this;
   isSkinnedMesh: boolean;
   geometry: BufferGeometry;
   material: any;
@@ -3997,7 +4000,7 @@ export interface SkinnedMesh extends Object3D {
 }
 
 export const SkinnedMesh = nodes.SkinnedMesh as {
-  new (geometry: BufferGeometry, material?: any): SkinnedMesh;
+  new (geometry?: BufferGeometry, material?: any): SkinnedMesh;
 };
 
 export interface Skeleton {

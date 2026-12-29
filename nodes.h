@@ -398,6 +398,25 @@ static zx_value resize_batch(zx_value cap, zx_value args) {
   return zxv_undefined();
 }
 
+static zx_value copy_skin(zx_value dest, zx_value args) {
+  zx_value src = u_at(args, 0);
+  drawable_copy(dest, args);
+  u_set(dest, "bindMode", u_get(src, "bindMode"));
+  u_set(dest, "skeleton", u_get(src, "skeleton"));
+  const char *matrices[] = {"bindMatrix", "bindMatrixInverse"};
+  for (size_t i = 0; i < u_count(matrices); i++) {
+    zxv_method1(u_get(dest, matrices[i]), "copy", u_get(src, matrices[i]));
+  }
+  const char *bounds[] = {"boundingBox", "boundingSphere"};
+  for (size_t i = 0; i < u_count(bounds); i++) {
+    zx_value v = u_get(src, bounds[i]);
+    if (u_is_object(v)) {
+      u_set(dest, bounds[i], zxv_method0(v, "clone"));
+    }
+  }
+  return dest;
+}
+
 static zx_value copy_batch(zx_value dest, zx_value args) {
   zx_value src = u_at(args, 0);
   copy_transform(dest, src, zxv_boolean(0));
@@ -1464,6 +1483,8 @@ static zx_value node_construct(zx_value cap, zx_value args) {
     u_attr(obj, "instanceColor", u_bind(instance_values, obj, 1, 0));
   } else if (k == SKIN) {
     u_set(obj, "isMesh", zxv_boolean(1));
+    u_set(obj, "copy", zxv_bind(copy_skin, obj));
+    u_set(obj, "clone", zxv_bind(clone_node, obj));
     u_set(obj, "bindMode", zxv_string("attached"));
     u_set(obj, "bindMatrix", matrix(4, zxv_array()));
     u_set(obj, "bindMatrixInverse", matrix(4, zxv_array()));
