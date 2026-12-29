@@ -11,6 +11,8 @@
 
 #define MAX_LIGHTS 16
 #define CACHE_FRAMES 120
+/* Linking takes longer than a frame, a linked program a few kilobytes. */
+#define KEPT_SHADERS 64
 #define STRIP_BYTES (512 * 1024)
 
 /* ZIRAN_THREE_TIMING=1 prints what a draw still had to build: shader
@@ -1220,9 +1222,12 @@ static void prune(ThreeRenderer *r, int closing) {
       at = &t->next;
     }
   }
+  /* New programs come first, so those beyond the limit are the oldest. */
+  int shaders = 0;
   for (ShaderProgram **at = &r->shaders; *at;) {
     ShaderProgram *p = *at;
-    if (r->frame - p->last_used > CACHE_FRAMES) {
+    if (closing ||
+        (++shaders > KEPT_SHADERS && r->frame - p->last_used > CACHE_FRAMES)) {
       *at = p->next;
       glDeleteProgram(p->program);
       free(p);
