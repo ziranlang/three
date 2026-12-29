@@ -13,6 +13,8 @@ enum {
   TRI_AREA,
   TRI_MID,
   TRI_PLANE,
+  TRI_BOX,
+  TRI_CLOSEST,
   TRI_SET,
   TRI_POINTS,
   TRI_INDICES,
@@ -36,6 +38,37 @@ static zx_value triangle_mix(zx_value args, int offset, XYZ weight, int attribut
     zxv_method2(target, "addScaledVector", v, zxv_number(w[i]));
   }
   return target;
+}
+
+// Ericson's Voronoi region tests, using the shared value-vector operations.
+static XYZ closest_on_face(XYZ a, XYZ b, XYZ c, XYZ p) {
+  XYZ ab = minus3(b, a), ac = minus3(c, a), ap = minus3(p, a), bp = minus3(p, b),
+      cp = minus3(p, c);
+  double d1 = dot3(ab, ap), d2 = dot3(ac, ap), d3 = dot3(ab, bp), d4 = dot3(ac, bp),
+         d5 = dot3(ab, cp), d6 = dot3(ac, cp);
+  if (d1 <= 0 && d2 <= 0) {
+    return a;
+  }
+  if (d3 >= 0 && d4 <= d3) {
+    return b;
+  }
+  double vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    return plus3(a, scale3(ab, d1 / (d1 - d3)));
+  }
+  if (d6 >= 0 && d5 <= d6) {
+    return c;
+  }
+  double vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    return plus3(a, scale3(ac, d2 / (d2 - d6)));
+  }
+  double va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 >= d3 && d5 >= d6) {
+    return plus3(b, scale3(minus3(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
+  }
+  double inv = 1 / (va + vb + vc);
+  return plus3(plus3(a, scale3(ab, vb * inv)), scale3(ac, vc * inv));
 }
 
 static zx_value triangle_op(zx_value capture, zx_value args) {
@@ -74,6 +107,12 @@ static zx_value triangle_op(zx_value capture, zx_value args) {
   XYZ a = stat ? coord(u_at(args, base)) : field3(self, "a"),
       b = stat ? coord(u_at(args, base + 1)) : field3(self, "b"),
       c = stat ? coord(u_at(args, base + 2)) : field3(self, "c");
+  if (op == TRI_BOX) {
+    return zxv_method1(arg, "intersectsTriangle", self);
+  }
+  if (op == TRI_CLOSEST) {
+    return put3(u_at(args, 1), closest_on_face(a, b, c, coord(arg)));
+  }
   if (op == TRI_MID) {
     return put3(arg, scale3(plus3(plus3(a, b), c), 1. / 3));
   }
@@ -121,6 +160,8 @@ static void triangle_methods(zx_value obj, int stat) {
                          "getArea",
                          "getMidpoint",
                          "getPlane",
+                         "intersectsBox",
+                         "closestPointToPoint",
                          "set",
                          "setFromPointsAndIndices",
                          "setFromAttributeAndIndices",

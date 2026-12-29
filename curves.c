@@ -123,6 +123,9 @@ static void spline(zx_value curve, int dim, double t, double *out) {
 }
 
 static zx_value evaluate_curve(zx_value self, int kind, double t, zx_value output) {
+  if (kind == CURVE) {
+    return zxv_undefined();
+  }
   int dim =
       kind == LINE3 || kind == QUADRATIC3 || kind == CUBIC3 || kind == CATMULL ? 3 : 2;
   if (!u_is_object(output)) {
@@ -153,8 +156,6 @@ static zx_value evaluate_curve(zx_value self, int kind, double t, zx_value outpu
     point[1] = u_num(self, "aY") + sin(rotate) * x + cos(rotate) * y;
   } else if (kind == SPLINE || kind == CATMULL) {
     spline(self, dim, t, point);
-  } else if (kind == CURVE) {
-    zxv_throw(zxv_string("Curve.getPoint requires a sampler"));
   } else {
     int degree = kind <= LINE3 ? 1 : kind <= QUADRATIC3 ? 2 : 3;
     const char *controls[] = {"v0", "v1", "v2", "v3"};
@@ -183,9 +184,10 @@ static zx_value sample(zx_value curve, double t, zx_value target) {
 
 static zx_value lengths(zx_value curve, int steps) {
   zx_value cache = u_get(curve, "cacheArcLengths");
-  if ((int)u_length(cache) == steps + 1) {
+  if ((int)u_length(cache) == steps + 1 && !zxv_truth(u_get(curve, "needsUpdate"))) {
     return cache;
   }
+  u_set(curve, "needsUpdate", zxv_boolean(0));
   zx_value result = zxv_list(zxv_number(0));
   zx_value previous = sample(curve, 0, zxv_undefined()), spare = zxv_undefined();
   double total = 0;
@@ -324,7 +326,11 @@ static zx_value path_action(zx_value self, int op, zx_value args) {
     }
     return result;
   }
-  zx_value cumulative = segment_lengths(curves);
+  zx_value cumulative = u_get(self, "cacheLengths");
+  if (!zxv_truth(cumulative) || (int)u_length(cumulative) != n) {
+    cumulative = segment_lengths(curves);
+    u_set(self, "cacheLengths", cumulative);
+  }
   if (op == CURVE_LENGTHS) {
     return cumulative;
   }
@@ -332,15 +338,22 @@ static zx_value path_action(zx_value self, int op, zx_value args) {
   if (op == LENGTH) {
     return zxv_number(total);
   }
-  double distance = u_value_number(arg) * total, begin = 0;
-  for (int i = 0; i < n; i++) {
-    double end = u_at_number(cumulative, i);
-    if (end >= distance) {
-      double t = end == begin ? 0 : (distance - begin) / (end - begin);
-      return zxv_call2(u_get(u_at(curves, i), "getPointAt"), zxv_number(t),
-                       u_at(args, 1));
+  // Lower bound keeps the first segment at a shared endpoint, even on plateaus.
+  double distance = u_value_number(arg) * total;
+  int lo = 0, hi = n;
+  while (lo < hi) {
+    int mid = lo + (hi - lo) / 2;
+    if (u_at_number(cumulative, mid) >= distance) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
     }
-    begin = end;
+  }
+  if (lo < n) {
+    zx_value segment = u_at(curves, lo);
+    double length = u_value_number(zxv_method0(segment, "getLength"));
+    double t = length == 0 ? 0 : 1 - (u_at_number(cumulative, lo) - distance) / length;
+    return zxv_method2(segment, "getPointAt", zxv_number(t), u_at(args, 1));
   }
   return zxv_null();
 }
@@ -412,7 +425,12 @@ static zx_value curve_action(zx_value captured, zx_value args) {
         target);
   }
   if (op == UPDATE_LENGTHS) {
-    u_set(self, "cacheArcLengths", zxv_null());
+    u_set(self, "needsUpdate", zxv_boolean(1));
+    if (kind >= CURVE_PATH) {
+      u_set(self, "cacheLengths", zxv_null());
+      path_action(self, CURVE_LENGTHS, args);
+      return zxv_undefined();
+    }
   }
   int steps = op == LENGTHS && !u_is_undefined(arg)
                   ? u_int(args, 0)
@@ -510,6 +528,9 @@ static zx_value transfer_curve(zx_value cap, zx_value args) {
     out = zxv_record("metadata", metadata, "type", u_get(src, "type"));
   } else {
     u_set(out, "cacheArcLengths", zxv_null());
+    if (kind >= CURVE_PATH) {
+      u_set(out, "cacheLengths", zxv_null());
+    }
   }
   u_set(out, "arcLengthDivisions", u_get(src, "arcLengthDivisions"));
   if (kind == CURVE_PATH || kind == PATH || kind == SHAPE) {
@@ -628,6 +649,7 @@ static zx_value make_curve(int kind, zx_value args) {
     u_set(obj, methods[i], u_bind(curve_action, obj, kind, i));
   }
   if (kind != SHAPE_PATH) {
+    u_set(obj, "needsUpdate", zxv_boolean(0));
     const char *operations[] = {"copy", "clone", "toJSON", "fromJSON"};
     for (int i = CURVE_COPY; i <= CURVE_READ; i++) {
       u_set(obj, operations[i], u_bind(transfer_curve, obj, kind, i));

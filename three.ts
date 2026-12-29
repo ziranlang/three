@@ -1298,6 +1298,7 @@ export const ShapeUtils = curves.ShapeUtils as {
 };
 
 export interface Curve {
+  needsUpdate: boolean;
   getTangentAt(u: number, target?: Vector2): Vector2;
   copy(source: this): this;
   clone(): this;
@@ -1347,6 +1348,7 @@ export const CubicBezierCurve = curves.CubicBezierCurve as {
 };
 
 export interface Curve3 {
+  needsUpdate: boolean;
   computeFrenetFrames(
     segments: number,
     closed?: boolean
@@ -2561,6 +2563,7 @@ interface ObjectBoundsSource {
 }
 
 export interface Box3 {
+  intersectsTriangle(triangle: TriangleValues): boolean;
   setFromObject(object: ObjectBoundsSource, precise?: boolean): Box3;
   expandByObject(object: ObjectBoundsSource, precise?: boolean): Box3;
   setFromArray(values: ArrayLike<number>): Box3;
@@ -2600,6 +2603,7 @@ export interface Box3 {
 export const Box3 = spatial.Box3 as { new (min?: Vector3, max?: Vector3): Box3 };
 
 export interface Line3 {
+  distanceSqToLine3(line: Line3, c1?: Vector3, c2?: Vector3): number;
   set(start: Vector3, end: Vector3): Line3;
   copy(line: Line3): Line3;
   clone(): Line3;
@@ -2676,6 +2680,13 @@ export const Sphere = spatial.Sphere as {
 };
 
 export interface Ray {
+  intersectTriangle(
+    a: Vector3,
+    b: Vector3,
+    c: Vector3,
+    backfaceCulling: boolean,
+    target: Vector3
+  ): Vector3 | null;
   clone(): Ray;
   copy(ray: Ray): Ray;
   equals(ray: Ray): boolean;
@@ -2711,6 +2722,8 @@ interface PlaneTarget {
 }
 
 export interface Triangle {
+  intersectsBox(box: Box3): boolean;
+  closestPointToPoint(point: Vector3, target: Vector3): Vector3;
   clone(): Triangle;
   copy(other: TriangleValues): Triangle;
   equals(other: TriangleValues): boolean;

@@ -121,13 +121,49 @@ enum {
   BOX_HITS_BALL,
   BOX_HITS_PLANE,
   BOX_JSON,
-  BOX_READ
+  BOX_READ,
+  BOX_TRIANGLE
 };
+
+// Project onto the box normals, triangle normal and nine edge cross products.
+static int triangle_overlaps_box(XYZ low, XYZ high, zx_value triangle) {
+  if (low.x > high.x || low.y > high.y || low.z > high.z) {
+    return 0;
+  }
+  XYZ center = scale3(plus3(low, high), .5), extent = minus3(high, center);
+  XYZ a = minus3(field3(triangle, "a"), center),
+      b = minus3(field3(triangle, "b"), center),
+      c = minus3(field3(triangle, "c"), center);
+  XYZ edges[] = {minus3(b, a), minus3(c, b), minus3(a, c)};
+  XYZ axes[13];
+  axes[0] = xyz(1, 0, 0);
+  axes[1] = xyz(0, 1, 0);
+  axes[2] = xyz(0, 0, 1);
+  axes[3] = cross3(edges[0], edges[1]);
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      axes[4 + 3 * i + j] = cross3(axes[i], edges[j]);
+    }
+  }
+  for (int i = 0; i < 13; i++) {
+    XYZ axis = axes[i];
+    double radius = dot3(extent, xyz(fabs(axis.x), fabs(axis.y), fabs(axis.z)));
+    double p = dot3(a, axis), q = dot3(b, axis), r = dot3(c, axis);
+    if ((p > radius && q > radius && r > radius) ||
+        (p < -radius && q < -radius && r < -radius)) {
+      return 0;
+    }
+  }
+  return 1;
+}
 
 static zx_value volume_op(zx_value captured, zx_value args) {
   zx_value box = u_at(captured, 0), arg = u_at(args, 0), lo = u_get(box, "min"),
            hi = u_get(box, "max");
   int op = u_int(captured, 1);
+  if (op == BOX_TRIANGLE) {
+    return zxv_boolean(triangle_overlaps_box(coord(lo), coord(hi), arg));
+  }
   if (op == BOX_JSON) {
     return zxv_record("min", zxv_method0(lo, "toArray"), "max",
                       zxv_method0(hi, "toArray"));

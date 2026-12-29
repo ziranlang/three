@@ -111,11 +111,44 @@ static zx_value box_op(zx_value c, zx_value args) {
   return zxv_number(len3(minus3(p, nearest)));
 }
 
-enum { SEG_SET, SEG_COPY, SEG_CLONE, SEG_EQUAL, SEG_TRANSFORM };
+enum { SEG_SET, SEG_COPY, SEG_CLONE, SEG_EQUAL, SEG_TRANSFORM, SEG_DISTANCE };
 
 static zx_value line_edit(zx_value capture, zx_value args) {
   zx_value self = u_at(capture, 0), arg = u_at(args, 0);
   int op = u_int(capture, 1);
+  if (op == SEG_DISTANCE) {
+    XYZ p = field3(self, "start"), q = field3(arg, "start"),
+        u = minus3(field3(self, "end"), p), v = minus3(field3(arg, "end"), q),
+        r = minus3(p, q);
+    double a = dot3(u, u), b = dot3(u, v), c = dot3(u, r), e = dot3(v, v),
+           f = dot3(v, r);
+    double eps = 1e-8 * 1e-8, det = a * e - b * b, s = 0, t = 0;
+    if (e <= eps) {
+      if (a > eps) {
+        s = limit3(-c / a, 0, 1);
+      }
+    } else {
+      if (a > eps && det != 0) {
+        s = limit3((b * f - c * e) / det, 0, 1);
+      }
+      t = (b * s + f) / e;
+      if (t < 0 || t > 1) {
+        t = limit3(t, 0, 1);
+        if (a > eps) {
+          s = limit3((b * t - c) / a, 0, 1);
+        }
+      }
+    }
+    XYZ second = plus3(q, scale3(v, t)), delta = minus3(plus3(p, scale3(u, s)), second);
+    // r180 subtracts the second point in place in the first output.
+    if (u_is_object(u_at(args, 1))) {
+      put3(u_at(args, 1), delta);
+    }
+    if (u_is_object(u_at(args, 2))) {
+      put3(u_at(args, 2), second);
+    }
+    return zxv_number(dot3(delta, delta));
+  }
   if (op == SEG_CLONE) {
     return zxv_method1(spatial_item(SEGMENT, zxv_array()), "copy", self);
   }
@@ -339,13 +372,30 @@ enum {
   RAY_SQUARE,
   RAY_BOX,
   RAY_PLANE,
-  RAY_SPHERE
+  RAY_SPHERE,
+  RAY_TRIANGLE
 };
 
 static zx_value ray_query(zx_value capture, zx_value args) {
   zx_value self = u_at(capture, 0), arg = u_at(args, 0), origin = u_get(self, "origin"),
            direction = u_get(self, "direction");
   switch (u_int(capture, 1)) {
+  case RAY_TRIANGLE: {
+    XYZ a = coord(arg), ab = minus3(coord(u_at(args, 1)), a),
+        ac = minus3(coord(u_at(args, 2)), a), normal = cross3(ab, ac);
+    XYZ dir = coord(direction), start = coord(origin), delta = minus3(start, a);
+    double det = dot3(dir, normal);
+    if (det == 0 || (det > 0 && zxv_truth(u_at(args, 3)))) {
+      return zxv_null();
+    }
+    double sign = det > 0 ? 1 : -1;
+    double u = sign * dot3(dir, cross3(delta, ac)),
+           v = sign * dot3(dir, cross3(ab, delta)), depth = -sign * dot3(delta, normal);
+    if (u < 0 || v < 0 || u + v > fabs(det) || depth < 0) {
+      return zxv_null();
+    }
+    return put3(u_at(args, 4), plus3(start, scale3(dir, depth / fabs(det))));
+  }
   case RAY_CLONE:
     return zxv_method1(spatial_item(RAY3, zxv_array()), "copy", self);
   case RAY_COPY:
@@ -604,10 +654,15 @@ static zx_value spatial_item(int kind, zx_value args) {
     if (kind == BOX3) {
       u_set(obj, "setFromObject", u_bind(object_bounds, obj, 1, 0));
       u_set(obj, "expandByObject", u_bind(object_bounds, obj, 0, 0));
-      const char *volume[] = {"setFromArray",     "setFromBufferAttribute",
-                              "applyMatrix4",     "getBoundingSphere",
-                              "intersectsSphere", "intersectsPlane",
-                              "toJSON",           "fromJSON"};
+      const char *volume[] = {"setFromArray",
+                              "setFromBufferAttribute",
+                              "applyMatrix4",
+                              "getBoundingSphere",
+                              "intersectsSphere",
+                              "intersectsPlane",
+                              "toJSON",
+                              "fromJSON",
+                              "intersectsTriangle"};
       bind_ops(obj, volume, u_count(volume), kind, volume_op);
     }
   } else if (kind == SEGMENT) {
@@ -618,7 +673,8 @@ static zx_value spatial_item(int kind, zx_value args) {
         "getCenter",          "at",         "closestPointToPointParameter",
         "closestPointToPoint"};
     bind_ops(obj, names, u_count(names), kind, line_op);
-    const char *edit[] = {"set", "copy", "clone", "equals", "applyMatrix4"};
+    const char *edit[] = {"set",    "copy",         "clone",
+                          "equals", "applyMatrix4", "distanceSqToLine3"};
     bind_ops(obj, edit, u_count(edit), kind, line_edit);
   } else if (kind == PLANE3) {
     u_set(obj, "normal", given(args, 0, vec3(1, 0, 0)));
@@ -659,11 +715,16 @@ static zx_value spatial_item(int kind, zx_value args) {
                            "intersectSphere",
                            "intersectBox"};
     bind_ops(obj, names, u_count(names), kind, ray_op);
-    const char *queries[] = {"clone",           "copy",
-                             "equals",          "recast",
-                             "applyMatrix4",    "distanceSqToPoint",
-                             "intersectsBox",   "intersectsPlane",
-                             "intersectsSphere"};
+    const char *queries[] = {"clone",
+                             "copy",
+                             "equals",
+                             "recast",
+                             "applyMatrix4",
+                             "distanceSqToPoint",
+                             "intersectsBox",
+                             "intersectsPlane",
+                             "intersectsSphere",
+                             "intersectTriangle"};
     bind_ops(obj, queries, u_count(queries), kind, ray_query);
   } else if (kind == TRIANGLE3) {
     u_set(obj, "a", given(args, 0, vec3(0, 0, 0)));
