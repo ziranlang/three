@@ -119,6 +119,7 @@ import {
 } from "./objects.c";
 
 interface ObjectOrientation {
+  toJSON(meta?: any): any;
   customDepthMaterial?: Material;
   customDistanceMaterial?: Material;
   setRotationFromAxisAngle(axis: Vector3, angle: number): void;
@@ -3142,6 +3143,8 @@ export interface WebXRController {
 export const WebXRController = views.WebXRController as { new (): WebXRController };
 
 export interface LOD extends Object3D {
+  copy(source: LOD): this;
+  raycast(raycaster: Raycaster, intersects: any[]): void;
   readonly isLOD: true;
   matrixWorld: Matrix4;
   updateMatrixWorld(force?: boolean): void;

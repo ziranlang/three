@@ -184,6 +184,8 @@ static zx_value object_class(void) {
   return object_constructor;
 }
 
+static zx_value scene_json(zx_value obj, zx_value args);
+
 static zx_value object3d(zx_value tag, const char *type) {
   zx_value node = u_element(tag, zxv_object(), zxv_array());
   u_set(node, "type", zxv_string(type));
@@ -202,6 +204,7 @@ static zx_value object3d(zx_value tag, const char *type) {
   u_set(node, "frustumCulled", zxv_boolean(1));
   u_number(node, "renderOrder", 0);
   u_set(node, "isObject3D", zxv_boolean(1));
+  u_set(node, "toJSON", zxv_bind(scene_json, node));
   u_set(node, "layers", make_layers());
   const char *methods[] = {"add",
                            "remove",
@@ -330,6 +333,7 @@ static zx_value dimension(zx_value value, double default_value) {
 }
 
 #include "lighting.h"
+#include "scene_json.h"
 
 static zx_value light(zx_value tag, const char *type, zx_value color,
                       zx_value intensity) {
@@ -491,6 +495,7 @@ static zx_value make_scene_item(zx_value which, zx_value args) {
     u_set(node, "target", make_scene_item(zxv_number(OBJECT_NODE), zxv_array()));
     u_set(node, "map", zxv_null());
     u_number(u_get(node, "position"), "y", 1);
+    update_local_matrix(node);
     scene_number(node, "angle", u_at(args, 3), 1.0471975511965976);
     scene_number(node, "penumbra", u_at(args, 4), 0);
   } else {

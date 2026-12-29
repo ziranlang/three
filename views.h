@@ -331,6 +331,29 @@ static zx_value xr_op(zx_value cap, zx_value args) {
 static zx_value lod_op(zx_value cap, zx_value args) {
   zx_value obj = u_at(cap, 0), levels = u_get(obj, "levels"), arg = u_at(args, 0);
   int op = u_int(cap, 1), count = (int)u_length(levels);
+  if (op == 5) {
+    copy_transform(obj, arg, zxv_boolean(0));
+    zx_value src = u_get(arg, "levels");
+    size_t n = u_length(src);
+    for (size_t i = 0; i < n; i++) {
+      zx_value entry = u_at(src, i);
+      zxv_method3(obj, "addLevel", zxv_method0(u_get(entry, "object"), "clone"),
+                  u_get(entry, "distance"), u_get(entry, "hysteresis"));
+    }
+    u_set(obj, "autoUpdate", u_get(arg, "autoUpdate"));
+    return obj;
+  }
+  if (op == 6) {
+    if (count) {
+      zx_value center = zxv_method1(vec3(0, 0, 0), "setFromMatrixPosition",
+                                    u_get(obj, "matrixWorld"));
+      zx_value d =
+          zxv_method1(u_get(u_get(arg, "ray"), "origin"), "distanceTo", center);
+      zxv_method2(zxv_method1(obj, "getObjectForDistance", d), "raycast", arg,
+                  u_at(args, 1));
+    }
+    return zxv_undefined();
+  }
   if (op == 0) {
     double d = u_is_undefined(u_at(args, 1)) ? 0 : fabs(u_at_number(args, 1));
     int i = 0;
@@ -474,9 +497,10 @@ static zx_value make_view(zx_value context, zx_value args) {
     u_number(obj, "_currentLevel", 0);
     u_set(obj, "levels", zxv_array());
     u_set(obj, "autoUpdate", zxv_boolean(1));
-    const char *names[] = {"addLevel", "removeLevel", "getObjectForDistance",
-                           "getCurrentLevel", "update"};
-    for (int i = 0; i < 5; i++) {
+    const char *names[] = {"addLevel",        "removeLevel", "getObjectForDistance",
+                           "getCurrentLevel", "update",      "copy",
+                           "raycast"};
+    for (int i = 0; i < 7; i++) {
       u_set(obj, names[i], u_bind(lod_op, obj, i, 0));
     }
   }
