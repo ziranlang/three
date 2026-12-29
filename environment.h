@@ -2,6 +2,7 @@
 #define THREE_ENVIRONMENT_H
 #include "precision.h"
 #include "space.h"
+#include "panorama.h"
 
 /* The cube UV face order, one-texel gutters and extra roughness levels follow
  * Three.js r180 (see THREE-LICENSE). Sampling is a CPU spherical Gaussian
@@ -23,11 +24,38 @@ static XYZ cube_direction(int face, double u, double v) {
   }
 }
 
-static XYZ sample_panorama(zx_value data, int w, int h, int type, XYZ direction) {
-  const double pi = 3.141592653589793;
-  int x = (int)floor((.5 + atan2(direction.z, direction.x) / (2 * pi)) * w);
-  int y = (int)floor((.5 + asin(fmin(1, fmax(-1, direction.y))) / pi) * h);
-  size_t i = 4 * ((size_t)(y >= h ? h - 1 : y) * w + (x >= w ? 0 : x));
+// A zero height selects the six face buffers. Negative width denotes an
+// imported cube, whose positive X axis is reversed relative to a capture.
+static XYZ sample_environment(zx_value data, int w, int h, int type, XYZ direction) {
+  size_t i;
+  if (h) {
+    i = panorama_offset(w, h, direction);
+  } else {
+    if (w < 0) {
+      direction.x = -direction.x;
+      w = -w;
+    }
+    double x = direction.x, y = direction.y, z = direction.z;
+    double a = fabs(x), b = fabs(y), c = fabs(z), u, v;
+    int face;
+    if (a >= b && a >= c) {
+      face = x < 0;
+      u = -z / x;
+      v = -y / a;
+    } else if (b >= c) {
+      face = 2 + (y < 0);
+      u = x / b;
+      v = z / y;
+    } else {
+      face = 4 + (z < 0);
+      u = x / z;
+      v = -y / c;
+    }
+    int col = (int)fmin(w - 1, floor((1 + u) * w / 2)),
+        row = (int)fmin(w - 1, floor((1 + v) * w / 2));
+    data = u_at(data, face);
+    i = 4 * ((size_t)row * w + col);
+  }
   XYZ c = xyz(u_at_number(data, i), u_at_number(data, i + 1), u_at_number(data, i + 2));
   if (type == 1016) {
     return xyz(half_value((int)c.x), half_value((int)c.y), half_value((int)c.z));
@@ -54,7 +82,7 @@ static void prefilter_level(zx_value src, int w, int h, int type, zx_value dst,
         double u = (2.0 * x + 1 - size) / (size - 2);
         XYZ n = unit3(cube_direction(face, u, v)), color = xyz(0, 0, 0);
         if (sigma == 0) {
-          color = sample_panorama(src, w, h, type, n);
+          color = sample_environment(src, w, h, type, n);
         } else {
           XYZ axis = fabs(n.y) < .99 ? xyz(0, 1, 0) : xyz(1, 0, 0);
           XYZ tangent = unit3(cross3(axis, n)), bitangent = cross3(n, tangent);
@@ -62,7 +90,7 @@ static void prefilter_level(zx_value src, int w, int h, int type, zx_value dst,
             XYZ tap = kernel[i];
             XYZ offset = plus3(scale3(tangent, tap.x), scale3(bitangent, tap.y));
             XYZ sample = plus3(offset, scale3(n, tap.z));
-            color = plus3(color, sample_panorama(src, w, h, type, sample));
+            color = plus3(color, sample_environment(src, w, h, type, sample));
           }
           color = scale3(color, 1.0 / 16);
         }
@@ -76,24 +104,53 @@ static void prefilter_level(zx_value src, int w, int h, int type, zx_value dst,
   }
 }
 
-static zx_value prefilter(zx_value self, zx_value args) {
-  zx_value texture = u_at(args, 0), image = u_get(texture, "image");
-  if (!u_is_object(image) || u_num(texture, "format") != 1023) {
-    zxv_throw(zxv_string("PMREM requires an RGBA panorama"));
+static zx_value prefilter(zx_value cap, zx_value args) {
+  zx_value self = u_at(cap, 0), texture = u_at(args, 0),
+           image = u_get(texture, "image"), data = zxv_array();
+  int type = (int)u_num(texture, "type"), cube = u_int(cap, 1);
+  if (!u_is_function(u_get(self, "_makeTarget")) || u_num(texture, "format") != 1023 ||
+      (type != 1009 && type != 1015 && type != 1016)) {
+    zxv_throw(zxv_string("Expected a live generator and an RGBA environment"));
   }
-  zx_value data = u_get(image, "data");
-  double width = u_num(image, "width"), height = u_num(image, "height");
-  int type = (int)u_num(texture, "type");
-  if ((type != 1015 && type != 1009 && type != 1016) || width < 64 || height < 1 ||
-      width != floor(width) || height != floor(height) ||
-      width * height * 4 != u_length(data) || width * width > 2147483647 ||
-      !u_is_function(u_get(self, "_makeTarget"))) {
-    zxv_throw(zxv_string(
-        "PMREM needs a live generator and numeric RGBA data at least 64 pixels wide"));
-  }
-  int w = (int)width, h = (int)height, base = 16;
-  while (base * 8 <= w) {
-    base *= 2;
+  int w, h, base = 16;
+  if (cube) {
+    zx_value owner = u_get(texture, "_cubeOwner");
+    w = 0;
+    h = 0;
+    for (int face = 0; face < 6; face++) {
+      zx_value surface =
+          u_is_object(owner) ? target_image(owner, face, 0) : u_at(image, face);
+      if (zxv_truth(u_get(surface, "isDataTexture"))) {
+        surface = u_get(surface, "image");
+      }
+      if (!face) {
+        w = (int)u_num(surface, "width");
+      }
+      if (w < 16 || w > 11585 || u_num(surface, "width") != w ||
+          u_num(surface, "height") != w ||
+          u_num(u_get(surface, "data"), "length") != 4.0 * w * w) {
+        zxv_throw(
+            zxv_string("Expected six equal square RGBA faces at least 16 pixels wide"));
+      }
+      u_push(data, u_get(surface, "data"));
+    }
+    while (base * 2 <= w) {
+      base *= 2;
+    }
+    if (!zxv_truth(u_get(texture, "isRenderTargetTexture"))) {
+      w = -w;
+    }
+  } else {
+    data = u_get(image, "data");
+    w = (int)u_num(image, "width");
+    h = (int)u_num(image, "height");
+    if (w < 64 || w > 46340 || h < 1 || w != u_num(image, "width") ||
+        h != u_num(image, "height") || 4.0 * w * h != u_num(data, "length")) {
+      zxv_throw(zxv_string("Expected an RGBA panorama at least 64 pixels wide"));
+    }
+    while (base * 8 <= w) {
+      base *= 2;
+    }
   }
   int stride = 3 * (base < 112 ? 112 : base), rows = 4 * base;
   zx_value options =
@@ -129,36 +186,10 @@ static zx_value dispose_generator(zx_value obj, zx_value args) {
 
 static zx_value make_generator(zx_value make_target, zx_value args) {
   zx_value obj = zxv_record("_makeTarget", make_target, "_renderer", u_at(args, 0));
-  u_set(obj, "fromEquirectangular", zxv_bind(prefilter, obj));
+  u_set(obj, "fromEquirectangular", u_bind(prefilter, obj, 0, 0));
+  u_set(obj, "fromCubemap", u_bind(prefilter, obj, 1, 0));
   u_set(obj, "dispose", zxv_bind(dispose_generator, obj));
   return obj;
-}
-
-// Cube faces share a public image descriptor but have separate framebuffer storage.
-static zx_value target_image(zx_value target, int face, int level) {
-  zx_value image = u_get(u_get(target, "texture"), "image");
-  if (!zxv_is_array(image) && !level) {
-    return image;
-  }
-  if (face < 0 || face >= 6 || level < 0 || level > 30) {
-    zxv_throw(zxv_string("Invalid render target face or level"));
-    return zxv_undefined();
-  }
-  zx_value attachments = u_get(target, "_attachments");
-  if (!zxv_is_array(attachments)) {
-    attachments = zxv_array();
-    u_set(target, "_attachments", attachments);
-  }
-  int index = level * 6 + face;
-  zx_value surface = u_at(attachments, index);
-  double w = fmax(1, (int)u_num(target, "width") >> level),
-         h = fmax(1, (int)u_num(target, "height") >> level);
-  if (!u_is_object(surface) || u_num(surface, "width") != w ||
-      u_num(surface, "height") != h) {
-    surface = zxv_record("width", zxv_number(w), "height", zxv_number(h));
-    zxv_set(attachments, zxv_number(index), surface);
-  }
-  return surface;
 }
 
 static void read_target_pixels(zx_value args) {

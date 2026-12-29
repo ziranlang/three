@@ -2623,6 +2623,7 @@ export const WebGLCubeRenderTarget = textures.WebGLCubeRenderTarget as {
     size?: number,
     options?: Record<string, any>
   ): RenderTarget & {
+    fromEquirectangularTexture(renderer: WebGLRenderer, texture: Texture): RenderTarget;
     clear(
       renderer: WebGLRenderer,
       color?: boolean,
@@ -4475,6 +4476,7 @@ export const WebGLUtils = providers.WebGLUtils as {
 };
 
 export interface PMREMGenerator {
+  fromCubemap(texture: Texture): RenderTarget;
   fromEquirectangular(texture: Texture): RenderTarget;
   dispose(): void;
 }

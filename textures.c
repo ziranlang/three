@@ -2,6 +2,7 @@
 #include "matrices.h"
 #include "vectors.h"
 #include "color.h"
+#include "panorama.h"
 
 /* Image data stays in the source while samplers copy their own UV transforms.
  * Render targets resize their attachments together and dispatch disposal on
@@ -662,6 +663,41 @@ static zx_value target_action(zx_value captured, zx_value args) {
   return zxv_undefined();
 }
 
+static zx_value capture_panorama(zx_value cube, zx_value args) {
+  zx_value src = u_at(args, 1), dst = u_get(cube, "texture"),
+           image = u_get(src, "image"), pixels = u_get(image, "data");
+  int w = (int)u_num(image, "width"), h = (int)u_num(image, "height"),
+      n = (int)u_num(cube, "width");
+  if (w < 1 || h < 1 || n < 1 || u_num(src, "format") != 1023 ||
+      u_num(pixels, "length") != 4.0 * w * h) {
+    zxv_throw(zxv_string("Expected RGBA panorama data"));
+  }
+  const char *keys[] = {"type", "colorSpace", "generateMipmaps", "minFilter",
+                        "magFilter"};
+  for (size_t k = 0; k < u_count(keys); k++) {
+    u_set(dst, keys[k], u_get(src, keys[k]));
+  }
+  for (int face = 0; face < 6; face++) {
+    zx_value out = zxv_array();
+    for (int y = 0; y < n; y++) {
+      for (int x = 0; x < n; x++) {
+        double u = (2.0 * x + 1) / n - 1, v = (2.0 * y + 1) / n - 1,
+               sign = face % 2 ? -1 : 1;
+        XYZ ray = face < 2   ? xyz(sign, -v, -sign * u)
+                  : face < 4 ? xyz(u, sign, sign * v)
+                             : xyz(sign * u, -v, sign);
+        size_t offset = panorama_offset(w, h, unit3(ray));
+        for (int c = 0; c < 4; c++) {
+          u_push(out, u_at(pixels, offset + c));
+        }
+      }
+    }
+    u_set(target_image(cube, face, 0), "data", out);
+  }
+  u_set(dst, "needsPMREMUpdate", zxv_boolean(1));
+  return cube;
+}
+
 static zx_value clear_cube(zx_value cube, zx_value args) {
   zx_value renderer = u_at(args, 0), prior = zxv_method0(renderer, "getRenderTarget");
   for (int i = 0; i < 6; i++) {
@@ -718,6 +754,8 @@ static zx_value make_target(zx_value type, zx_value args) {
     } else if (i == 0 && kind == RT_CUBE) {
       zx_value face = zxv_record("width", w, "height", h, "depth", zxv_number(1));
       map = texture(TEX_CUBE, zxv_list(zxv_list(face, face, face, face, face, face)));
+      u_set(map, "_cubeOwner", obj);
+      u_set(obj, "fromEquirectangularTexture", zxv_bind(capture_panorama, obj));
       u_set(obj, "clear", zxv_bind(clear_cube, obj));
     }
     u_set(map, "isRenderTargetTexture", zxv_boolean(1));
