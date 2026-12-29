@@ -1637,6 +1637,8 @@ export interface Shape extends Path {
 export const Shape = curves.Shape as { new (points?: Vector2[]): Shape };
 
 export interface ShapePath {
+  color: Color;
+  toShapes(isCCW?: boolean): Shape[];
   splineThru(points: Vector2[]): ShapePath;
   subPaths: Path[];
   currentPath: Path | null;
@@ -1724,6 +1726,8 @@ export const Color = materials.Color as {
   NAMES: Record<string, number>;
   new (value?: ColorRepresentation, g?: number, b?: number): Color;
 };
+
+curves.Color = Color;
 
 export interface ColorSpaceDefinition {
   primaries: number[];

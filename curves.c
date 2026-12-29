@@ -721,11 +721,100 @@ static zx_value signed_area(zx_value clockwise, zx_value args) {
   return zxv_truth(clockwise) ? zxv_boolean(twice < 0) : zxv_number(twice * .5);
 }
 
+/* Horizontal crossing parity, including points on a contour edge. */
+static int contour_contains(zx_value points, zx_value point) {
+  double x = u_num(point, "x"), y = u_num(point, "y");
+  int inside = 0;
+  for (size_t i = 0, n = u_length(points); i < n; i++) {
+    zx_value a = u_at(points, i), b = u_at(points, (i + 1) % n);
+    double ax = u_num(a, "x"), ay = u_num(a, "y"), bx = u_num(b, "x"),
+           by = u_num(b, "y");
+    if (y < fmin(ay, by) || y > fmax(ay, by)) {
+      continue;
+    }
+    double cross = (x - ax) * (by - ay) - (y - ay) * (bx - ax);
+    if (cross == 0 && x >= fmin(ax, bx) && x <= fmax(ax, bx)) {
+      return 1;
+    }
+    if ((ay < y) != (by < y) && (cross > 0) == (by > ay)) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+static zx_value shape_contour(zx_value path) {
+  zx_value shape = make_curve(SHAPE, zxv_array());
+  u_set(shape, "curves", u_get(path, "curves"));
+  return shape;
+}
+
+static zx_value collect_shapes(zx_value obj, zx_value args) {
+  zx_value paths = u_get(obj, "subPaths"), shapes = zxv_array(), polygons = zxv_array(),
+           holes = zxv_array();
+  int reverse = zxv_truth(u_at(args, 0)), holes_first = 0, ambiguous = 0;
+  for (size_t i = 0; i < u_length(paths); i++) {
+    zx_value path = u_at(paths, i), points = zxv_method0(path, "getPoints");
+    int solid = zxv_truth(signed_area(zxv_boolean(1), zxv_list(points))) != reverse;
+    if (!i) {
+      holes_first = !solid;
+    }
+    if (solid) {
+      u_push(shapes, shape_contour(path));
+      u_push(polygons, points);
+    } else {
+      size_t owner = u_length(shapes) - (holes_first ? 0 : 1);
+      u_push(holes, zxv_list(path, u_at(points, 0), zxv_number(owner)));
+    }
+  }
+  if (!u_length(shapes)) {
+    for (size_t i = 0; i < u_length(paths); i++) {
+      u_push(shapes, shape_contour(u_at(paths, i)));
+    }
+    return shapes;
+  }
+  /* Winding supplies the initial owner. Only reassign out-of-order holes
+   * when containment is unambiguous across the entire compound path. */
+  for (size_t i = 0; i < u_length(holes); i++) {
+    zx_value hole = u_at(holes, i);
+    int owner = u_int(hole, 2), found = 0;
+    if (owner >= (int)u_length(shapes)) {
+      continue;
+    }
+    for (size_t j = 0; u_length(shapes) > 1 && j < u_length(shapes); j++) {
+      if (contour_contains(u_at(polygons, j), u_at(hole, 1))) {
+        if (found) {
+          ambiguous = 1;
+        }
+        found = 1;
+        owner = (int)j;
+      }
+    }
+    u_push(hole, zxv_number(owner));
+  }
+  for (size_t i = 0; i < u_length(holes); i++) {
+    zx_value hole = u_at(holes, i);
+    if (u_length(hole) == 4) {
+      u_push(u_get(u_at(shapes, u_int(hole, ambiguous ? 2 : 3)), "holes"),
+             u_at(hole, 0));
+    }
+  }
+  return shapes;
+}
+
+static zx_value new_shape_path(zx_value api, zx_value args) {
+  zx_value obj = make_curve(SHAPE_PATH, args);
+  u_set(obj, "color", zxv_call0(u_get(api, "Color")));
+  u_set(obj, "toShapes", zxv_bind(collect_shapes, obj));
+  return obj;
+}
+
 zx_value three_curves(void) {
   zx_value api = zxv_object();
-  for (int i = 0; i <= SHAPE_PATH; i++) {
+  for (int i = 0; i < SHAPE_PATH; i++) {
     u_set(api, curve_name(i), zxv_bind(curve_constructor, zxv_number(i)));
   }
+  u_set(api, "ShapePath", zxv_bind(new_shape_path, api));
   u_set(api, "ShapeUtils",
         zxv_record("area", zxv_bind(signed_area, zxv_boolean(0)), "isClockWise",
                    zxv_bind(signed_area, zxv_boolean(1))));
