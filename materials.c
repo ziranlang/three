@@ -229,6 +229,9 @@ static zx_value surface_value(zx_value captured, zx_value args) {
   if (u_is(key, "color") || u_is(key, "emissive")) {
     return zxv_concat(zxv_string("#"), zxv_method0(value, "getHexString"));
   }
+  if (u_is(key, "map") && u_is_function(value)) {
+    return zxv_call0(value);
+  }
   return value;
 }
 
