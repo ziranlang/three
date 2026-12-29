@@ -134,9 +134,37 @@ static zx_value make_generator(zx_value make_target, zx_value args) {
   return obj;
 }
 
+// Cube faces share a public image descriptor but have separate framebuffer storage.
+static zx_value target_image(zx_value target, int face, int level) {
+  zx_value image = u_get(u_get(target, "texture"), "image");
+  if (!zxv_is_array(image) && !level) {
+    return image;
+  }
+  if (face < 0 || face >= 6 || level < 0 || level > 30) {
+    zxv_throw(zxv_string("Invalid render target face or level"));
+    return zxv_undefined();
+  }
+  zx_value attachments = u_get(target, "_attachments");
+  if (!zxv_is_array(attachments)) {
+    attachments = zxv_array();
+    u_set(target, "_attachments", attachments);
+  }
+  int index = level * 6 + face;
+  zx_value surface = u_at(attachments, index);
+  double w = fmax(1, (int)u_num(target, "width") >> level),
+         h = fmax(1, (int)u_num(target, "height") >> level);
+  if (!u_is_object(surface) || u_num(surface, "width") != w ||
+      u_num(surface, "height") != h) {
+    surface = zxv_record("width", zxv_number(w), "height", zxv_number(h));
+    zxv_set(attachments, zxv_number(index), surface);
+  }
+  return surface;
+}
+
 static void read_target_pixels(zx_value args) {
   zx_value target = u_at(args, 0), dst = u_at(args, 5);
-  zx_value src = u_get(u_get(u_get(target, "texture"), "image"), "data");
+  zx_value image = target_image(target, u_int(args, 6), 0);
+  zx_value src = u_get(image, "data");
   int w = (int)u_num(target, "width"), h = (int)u_num(target, "height");
   int x = u_int(args, 1), y = u_int(args, 2), cols = u_int(args, 3),
       rows = u_int(args, 4);

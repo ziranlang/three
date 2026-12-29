@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Renderer state tracks viewports, scissors and render targets. Clear and read back color attachments and cube faces. Texture JSON preserves sampler settings and shared image references.
 - Box3 scans packed positions faster and matrix products reuse input coordinates. MathUtils adds seeded and random sampling, UUIDs and component conversions. Quaternions support random rotations and buffers support upload callbacks.
 - Float32 position, normal and direction transforms run faster. Geometry can compute tangents, compute and normalize vertex normals, face a target and rotate by quaternion. Matrix transforms support composition, decomposition and rotation about an axis.
 - Curve paths reuse segment lengths and sample faster. Spatial queries now include triangle contacts with rays and boxes, nearest points on triangles and distances between segments or from rays to segments.

@@ -2235,6 +2235,7 @@ export interface Source {
 export const Source = textures.Source as { new (data?: any): Source };
 
 export interface Texture extends EventDispatcher {
+  toJSON(meta?: any): Record<string, any>;
   readonly width: number;
   readonly height: number;
   readonly depth: number;
@@ -2359,6 +2360,9 @@ export const TextureUtils = textures.TextureUtils as {
   getByteLength(width: number, height: number, format: number, type: number): number;
 };
 export const Texture = textures.Texture as {
+  DEFAULT_IMAGE: null;
+  DEFAULT_MAPPING: number;
+  DEFAULT_ANISOTROPY: number;
   new (
     image?: any,
     mapping?: number,
@@ -2530,7 +2534,17 @@ export const WebGLArrayRenderTarget = textures.WebGLArrayRenderTarget as {
   ): RenderTarget;
 };
 export const WebGLCubeRenderTarget = textures.WebGLCubeRenderTarget as {
-  new (size?: number, options?: Record<string, any>): RenderTarget;
+  new (
+    size?: number,
+    options?: Record<string, any>
+  ): RenderTarget & {
+    clear(
+      renderer: WebGLRenderer,
+      color?: boolean,
+      depth?: boolean,
+      stencil?: boolean
+    ): void;
+  };
 };
 
 import { three_spatial } from "./spatial.c";
@@ -4101,6 +4115,7 @@ import { three_providers } from "./providers.c";
 
 const providers: any = three_providers({
   Canvas: zx_three_canvas,
+  Color,
   WebGLRenderTarget
 });
 
@@ -4114,6 +4129,39 @@ export const createCanvasElement = providers.createCanvasElement as () => ThreeC
 
 export interface WebGLRenderer {
   readonly isWebGLRenderer: true;
+  autoClear: boolean;
+  autoClearColor: boolean;
+  autoClearDepth: boolean;
+  autoClearStencil: boolean;
+  sortObjects: boolean;
+  debug: { checkShaderErrors: boolean; onShaderError: Function | null };
+  clippingPlanes: Plane[];
+  localClippingEnabled: boolean;
+  outputColorSpace: string;
+  toneMapping: number;
+  toneMappingExposure: number;
+  transmissionResolutionScale: number;
+  setViewport(x: number | Vector4, y?: number, width?: number, height?: number): void;
+  getViewport(target: Vector4): Vector4;
+  getCurrentViewport(target: Vector4): Vector4;
+  setScissor(x: number | Vector4, y?: number, width?: number, height?: number): void;
+  getScissor(target: Vector4): Vector4;
+  setScissorTest(enabled: boolean): void;
+  getScissorTest(): boolean;
+  setRenderTarget(target: RenderTarget | null, face?: number, level?: number): void;
+  getRenderTarget(): RenderTarget | null;
+  getActiveCubeFace(): number;
+  getActiveMipmapLevel(): number;
+  resetState(): void;
+  setClearColor(value: ColorRepresentation, alpha?: number): void;
+  getClearColor(target: Color): Color;
+  setClearAlpha(value: number): void;
+  getClearAlpha(): number;
+  clear(color?: boolean, depth?: boolean, stencil?: boolean): void;
+  clearColor(): void;
+  clearDepth(): void;
+  clearStencil(): void;
+  getContextAttributes(): Record<string, boolean>;
   readonly coordinateSystem: number;
   domElement: ThreeCanvas;
   extensions: Record<string, unknown>;
@@ -4132,13 +4180,23 @@ export interface WebGLRenderer {
     y: number,
     width: number,
     height: number,
-    buffer: number[]
+    buffer: number[],
+    activeCubeFaceIndex?: number
   ): void;
   dispose(): void;
 }
 
 export const WebGLRenderer = providers.WebGLRenderer as {
-  new (options?: { canvas?: ThreeCanvas }): WebGLRenderer;
+  new (options?: {
+    canvas?: ThreeCanvas;
+    alpha?: boolean;
+    depth?: boolean;
+    stencil?: boolean;
+    antialias?: boolean;
+    premultipliedAlpha?: boolean;
+    preserveDrawingBuffer?: boolean;
+    failIfMajorPerformanceCaveat?: boolean;
+  }): WebGLRenderer;
 };
 export const WebGLUtils = providers.WebGLUtils as {
   new (

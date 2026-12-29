@@ -34,6 +34,11 @@ static zx_value source_method(zx_value captured, zx_value args) {
     return zxv_call3(u_get(target, "set"), u_get(data, "width"), u_get(data, "height"),
                      zxv_truth(depth) ? depth : zxv_number(0));
   }
+  zx_value images = u_is_object(target) ? u_get(target, "images") : zxv_undefined(),
+           id = u_get(obj, "uuid");
+  if (u_is_object(images) && !u_is_undefined(zxv_get(images, id))) {
+    return zxv_get(images, id);
+  }
   zx_value image = zxv_string("");
   if (zxv_is_array(data)) {
     image = zxv_array();
@@ -43,7 +48,58 @@ static zx_value source_method(zx_value captured, zx_value args) {
   } else if (u_is_object(data)) {
     image = source_image(data);
   }
-  return zxv_record("uuid", u_get(obj, "uuid"), "url", image);
+  zx_value result = zxv_record("uuid", id, "url", image);
+  if (u_is_object(images)) {
+    zxv_set(images, id, result);
+  }
+  return result;
+}
+
+static zx_value texture_json(zx_value obj, zx_value args) {
+  zx_value meta = u_at(args, 0), id = u_get(obj, "uuid");
+  zx_value cache = u_is_object(meta) ? u_get(meta, "textures") : zxv_undefined();
+  if (u_is_object(cache) && !u_is_undefined(zxv_get(cache, id))) {
+    return zxv_get(cache, id);
+  }
+  zx_value info = zxv_record("version", zxv_number(4.7), "type", zxv_string("Texture"),
+                             "generator", zxv_string("Texture.toJSON"));
+  zx_value image = zxv_method1(u_get(obj, "source"), "toJSON", meta);
+  zx_value out =
+      zxv_record("metadata", info, "uuid", id, "image", u_get(image, "uuid"));
+  const char *fields[] = {"name",
+                          "mapping",
+                          "channel",
+                          "rotation",
+                          "format",
+                          "internalFormat",
+                          "type",
+                          "colorSpace",
+                          "minFilter",
+                          "magFilter",
+                          "anisotropy",
+                          "flipY",
+                          "generateMipmaps",
+                          "premultiplyAlpha",
+                          "unpackAlignment"};
+  for (size_t i = 0; i < u_count(fields); i++) {
+    u_set(out, fields[i], u_get(obj, fields[i]));
+  }
+  const char *vectors[] = {"repeat", "offset", "center"};
+  for (size_t i = 0; i < u_count(vectors); i++) {
+    u_set(out, vectors[i], zxv_method0(u_get(obj, vectors[i]), "toArray"));
+  }
+  u_set(out, "wrap", zxv_list(u_get(obj, "wrapS"), u_get(obj, "wrapT")));
+  if (u_length(zxv_keys(u_get(obj, "userData")))) {
+    u_set(out, "userData", u_get(obj, "userData"));
+  }
+  if (zxv_truth(u_get(obj, "isDepthTexture")) &&
+      !u_is_null(u_get(obj, "compareFunction"))) {
+    u_set(out, "compareFunction", u_get(obj, "compareFunction"));
+  }
+  if (u_is_object(cache)) {
+    zxv_set(cache, id, out);
+  }
+  return out;
 }
 
 static unsigned next_source_id, next_texture_id;
@@ -413,6 +469,7 @@ static zx_value texture(int kind, zx_value args) {
     u_set(obj, "isVideoTexture", zxv_boolean(1));
   }
   u_set(obj, "source", source(image));
+  u_set(obj, "toJSON", zxv_bind(texture_json, obj));
   const char *dimensions[] = {"width", "height", "depth"};
   for (int i = 0; i < 3; i++) {
     zxv_define_property(obj, zxv_string(dimensions[i]),
@@ -605,6 +662,17 @@ static zx_value target_action(zx_value captured, zx_value args) {
   return zxv_undefined();
 }
 
+static zx_value clear_cube(zx_value cube, zx_value args) {
+  zx_value renderer = u_at(args, 0), prior = zxv_method0(renderer, "getRenderTarget");
+  for (int i = 0; i < 6; i++) {
+    zxv_method2(renderer, "setRenderTarget", cube, zxv_number(i));
+    zxv_call3(u_get(renderer, "clear"), three_option(u_at(args, 1), 1),
+              three_option(u_at(args, 2), 1), three_option(u_at(args, 3), 1));
+  }
+  zxv_method1(renderer, "setRenderTarget", prior);
+  return zxv_undefined();
+}
+
 static zx_value make_target(zx_value type, zx_value args) {
   int kind = (int)zxv_as_number(type),
       volume = kind == RT_3D || kind == RT_GL3D || kind == RT_ARRAY;
@@ -650,6 +718,7 @@ static zx_value make_target(zx_value type, zx_value args) {
     } else if (i == 0 && kind == RT_CUBE) {
       zx_value face = zxv_record("width", w, "height", h, "depth", zxv_number(1));
       map = texture(TEX_CUBE, zxv_list(zxv_list(face, face, face, face, face, face)));
+      u_set(obj, "clear", zxv_bind(clear_cube, obj));
     }
     u_set(map, "isRenderTargetTexture", zxv_boolean(1));
     u_set(map, "flipY", zxv_boolean(0));
@@ -775,6 +844,10 @@ zx_value three_textures(void) {
   for (int i = 0; i <= TEX_SOURCE; i++) {
     u_set(api, texture_name(i), zxv_bind(constructor, zxv_number(i)));
   }
+  zx_value base = u_get(api, "Texture");
+  u_set(base, "DEFAULT_IMAGE", zxv_null());
+  u_number(base, "DEFAULT_MAPPING", 300);
+  u_number(base, "DEFAULT_ANISOTROPY", 1);
   for (int i = 0; i <= RT_CUBE; i++) {
     u_set(api, target_name(i), zxv_bind(make_target, zxv_number(i)));
   }

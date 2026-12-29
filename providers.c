@@ -1,5 +1,6 @@
 #include "core.h"
 #include "environment.h"
+#include "render_state.h"
 
 /* The host owns the actual ES context. Expose the same numeric format tokens
  * to portable clients, including the packed types used for HDR textures. */
@@ -68,6 +69,9 @@ static zx_value buffer_dimension(zx_value renderer, const char *axis) {
 static void resize_canvas(zx_value renderer, int update_style) {
   zx_value canvas = u_get(renderer, "domElement");
   double w = u_num(renderer, "_width"), h = u_num(renderer, "_height");
+  zxv_invoke(u_get(u_get(renderer, "_viewport"), "set"), zxv_number(0), zxv_number(0),
+             zxv_number(w), zxv_number(h));
+  use_rectangle(renderer, 1, 0);
   u_set(canvas, "width", buffer_dimension(renderer, "_width"));
   u_set(canvas, "height", buffer_dimension(renderer, "_height"));
   if (update_style) {
@@ -214,7 +218,7 @@ static zx_value make_renderer(zx_value builder, zx_value args) {
   zx_value opts = u_at(args, 0),
            canvas = u_is_object(opts) ? u_get(opts, "canvas") : zxv_undefined();
   if (u_is_undefined(canvas)) {
-    canvas = zxv_call0(builder);
+    canvas = zxv_call0(u_get(builder, "createCanvasElement"));
   }
   if (!u_is_object(canvas) || !u_is_object(u_get(canvas, "_canvasProps"))) {
     zxv_throw(zxv_string("WebGLRenderer needs a Three canvas"));
@@ -228,6 +232,7 @@ static zx_value make_renderer(zx_value builder, zx_value args) {
   zx_value obj =
       zxv_record("domElement", canvas, "_pixelRatio", zxv_number(1), "_width",
                  u_get(canvas, "width"), "_height", u_get(canvas, "height"));
+  bind_render_state(obj, opts, builder);
   u_set(obj, "isWebGLRenderer", zxv_boolean(1));
   zxv_define_property(obj, zxv_string("coordinateSystem"),
                       zxv_record("value", zxv_number(2000)));
@@ -253,7 +258,7 @@ static zx_value make_renderer(zx_value builder, zx_value args) {
 zx_value three_providers(zx_value api) {
   zx_value canvas = zxv_bind(create_canvas, u_get(api, "Canvas"));
   u_set(api, "createCanvasElement", canvas);
-  u_set(api, "WebGLRenderer", zxv_bind(make_renderer, canvas));
+  u_set(api, "WebGLRenderer", zxv_bind(make_renderer, api));
   u_set(api, "WebGLUtils", zxv_bind(make_utils, zxv_null()));
   u_set(api, "PMREMGenerator",
         zxv_bind(make_generator, u_get(api, "WebGLRenderTarget")));
