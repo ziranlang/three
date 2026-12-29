@@ -274,7 +274,7 @@ export interface Mesh extends Object3D, MorphTargets {
   raycast(caster: Raycaster, hits: any[]): void;
   readonly isMesh: true;
   count: number;
-  geometry: Element | BufferGeometry | RadialGeometry;
+  geometry: Element | BufferGeometry | RadialGeometry | ContourGeometry;
   material: Element | MaterialProperties;
   getVertexPosition(index: number, target: Vector3): Vector3;
   copy(source: Mesh, recursive?: boolean): Mesh;
@@ -283,7 +283,7 @@ export interface Mesh extends Object3D, MorphTargets {
 
 export const Mesh = three_mesh as unknown as {
   new (
-    geometry: Element | BufferGeometry | RadialGeometry,
+    geometry: Element | BufferGeometry | RadialGeometry | ContourGeometry,
     material: Element | MaterialProperties
   ): Mesh;
 };
