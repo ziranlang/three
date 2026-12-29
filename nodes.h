@@ -800,15 +800,30 @@ static zx_value arrow_op(zx_value cap, zx_value args) {
     put3(u_get(shaft, "scale"), xyz(1, fmax(.0001, length - head), 1));
     put3(u_get(cone, "scale"), xyz(width, head, width));
     u_number(u_get(cone, "position"), "y", length);
+    zxv_method0(shaft, "updateMatrix");
+    zxv_method0(cone, "updateMatrix");
   }
   if (op == 1) {
-    XYZ dir = unit3(coord(arg));
-    put3(u_get(obj, "rotation"),
-         xyz(atan2(dir.z, dir.y), 0, -asin(limit3(dir.x, -1, 1))));
+    XYZ dir = coord(arg);
+    zx_value q = u_get(obj, "quaternion");
+    if (dir.y > .99999 || dir.y < -.99999) {
+      zxv_call(u_get(q, "set"), zxv_list(zxv_number(dir.y < 0), zxv_number(0),
+                                         zxv_number(0), zxv_number(dir.y > 0)));
+    } else {
+      XYZ axis = unit3(xyz(dir.z, 0, -dir.x));
+      zxv_method2(q, "setFromAxisAngle", vec3(axis.x, 0, axis.z),
+                  zxv_number(acos(dir.y)));
+    }
   }
   if (op == 2) {
     zxv_call1(u_get(u_get(u_get(shaft, "material"), "color"), "set"), arg);
     zxv_call1(u_get(u_get(u_get(cone, "material"), "color"), "set"), arg);
+  }
+  if (op == 3) {
+    copy_transform(obj, arg, zxv_boolean(0));
+    zxv_method1(shaft, "copy", u_get(arg, "line"));
+    zxv_method1(cone, "copy", u_get(arg, "cone"));
+    return obj;
   }
   return zxv_undefined();
 }
@@ -939,10 +954,8 @@ static void hemisphere_colors(zx_value obj, zx_value light) {
   zx_value api = u_get(obj, "_api"), colors = zxv_array();
   XYZ sky = linear_color(api, u_get(light, "color")),
       ground = linear_color(api, u_get(u_get(light, "props"), "groundColor"));
-  for (int i = 0; i < 4; i++) {
-    line_pair(colors, sky, sky);
-    line_pair(colors, sky, sky);
-    line_pair(colors, sky, ground);
+  for (int i = 0; i < 24; i++) {
+    append_point(colors, i < 12 ? sky : ground);
   }
   node_buffer(obj, "color", colors, 3);
 }
@@ -1031,14 +1044,6 @@ static zx_value helper_update(zx_value obj, zx_value args) {
   return zxv_undefined();
 }
 
-static zx_value node_part(zx_value obj, const char *key) {
-  zx_value part = three_group();
-  u_set(part, "material", u_get(obj, "material"));
-  u_set(obj, key, part);
-  zxv_call1(u_get(obj, "add"), part);
-  return part;
-}
-
 /* The element each kind draws through. Helpers built from line segments use
  * the same element as LineSegments. Other kinds are groups. */
 static const char *node_tag(int k) {
@@ -1065,7 +1070,7 @@ static const char *node_tag(int k) {
   }
   int segments = k == LINE_PAIRS || k == AXES || k == GRID || k == POLAR ||
                  k == BOX_BOUNDS || k == BOX_OBJECT || k == CAMERA_GUIDE ||
-                 k == BONES_GUIDE || k == HEMI_GUIDE || k == POINT_GUIDE;
+                 k == BONES_GUIDE || k == POINT_GUIDE;
   return segments ? "lineSegments" : "group";
 }
 
@@ -1246,14 +1251,14 @@ static zx_value drawn_part(zx_value obj, const char *key, int kind,
 
 /* An unlit mesh in the owner's material color. */
 static zx_value tinted_mesh(zx_value owner, zx_value geometry, double opacity) {
-  zx_value material =
-      u_element(zxv_string("meshBasicMaterial"), zxv_object(), zxv_array());
-  bind_drawn(material, owner, DRAWN_COLOR);
-  u_attr(material, "toneMapped", zxv_boolean(0));
+  zx_value material = zxv_call0(u_get(u_get(owner, "_api"), "MeshBasicMaterial"));
+  zxv_method1(u_get(material, "color"), "copy",
+              u_get(u_get(owner, "material"), "color"));
+  u_set(material, "toneMapped", zxv_boolean(0));
   if (opacity < 1) {
-    u_attr(material, "opacity", zxv_number(opacity));
-    u_attr(material, "transparent", zxv_boolean(1));
-    u_attr(material, "depthWrite", zxv_boolean(0));
+    u_number(material, "opacity", opacity);
+    u_set(material, "transparent", zxv_boolean(1));
+    u_set(material, "depthWrite", zxv_boolean(0));
   }
   return three_mesh(geometry, material);
 }
@@ -1318,7 +1323,7 @@ static zx_value node_construct(zx_value cap, zx_value args) {
                  : k == BILLBOARD ? a
                  : k == BATCH     ? u_at(args, 3)
                                   : zxv_undefined();
-  if (k == SKIN && !u_is_object(mat)) {
+  if ((k == SKIN || k == HEMI_GUIDE) && !u_is_object(mat)) {
     mat = zxv_call0(u_get(api, "MeshBasicMaterial"));
   }
   if (!u_is_object(mat)) {
@@ -1423,7 +1428,7 @@ static zx_value node_construct(zx_value cap, zx_value args) {
         "deleteGeometry",     "optimize",           "setGeometryAt"};
     set_node_ops(obj, names, u_count(names), batch_op);
   }
-  if (k >= AXES && k != ARROW && k != PLANE_GUIDE) {
+  if (k >= AXES) {
     u_set(obj, "dispose", zxv_bind(helper_dispose, obj));
   }
   if (k == AXES || k == GRID || k == POLAR) {
@@ -1436,21 +1441,29 @@ static zx_value node_construct(zx_value cap, zx_value args) {
   }
   if (k == ARROW) {
     const double shaft[] = {0, 0, 0, 0, 1, 0};
-    drawn_part(obj, "line", LINE_PATH, number_list(shaft, 6));
-    /* The head's tip sits at the part's origin, as in three.js. */
-    zx_value cone = node_part(obj, "cone");
-    zx_value head =
-        tinted_mesh(cone,
-                    radial_geometry(CONE_SHAPE, zxv_list(zxv_number(.5), zxv_number(1),
-                                                         zxv_number(5), zxv_number(1))),
-                    1);
-    u_number(u_get(head, "position"), "y", -.5);
-    zxv_call1(u_get(cone, "add"), head);
+    zx_value line = drawn_part(obj, "line", LINE_PATH, number_list(shaft, 6));
+    u_set(mat, "toneMapped", zxv_boolean(0));
+    // A unit-height pentagonal head with the tip at the local origin.
+    zx_value positions = zxv_array();
+    for (int i = 0; i < 5; i++) {
+      double a = 6.283185307179586 * i / 5, b = 6.283185307179586 * (i + 1) / 5;
+      XYZ p = xyz(.5 * sin(a), -1, .5 * cos(a)), q = xyz(.5 * sin(b), -1, .5 * cos(b));
+      append_point(positions, xyz(0, 0, 0));
+      line_pair(positions, p, q);
+      append_point(positions, xyz(0, -1, 0));
+      line_pair(positions, q, p);
+    }
+    node_buffer(obj, "position", positions, 3);
+    zx_value cone = tinted_mesh(obj, geo, 1);
+    u_set(obj, "cone", cone);
+    zxv_method1(obj, "add", cone);
+    u_set(line, "matrixAutoUpdate", zxv_boolean(0));
+    u_set(cone, "matrixAutoUpdate", zxv_boolean(0));
     if (u_is_object(b)) {
       put3(u_get(obj, "position"), coord(b));
     }
-    const char *names[] = {"setLength", "setDirection", "setColor"};
-    set_node_ops(obj, names, 3, arrow_op);
+    const char *names[] = {"setLength", "setDirection", "setColor", "copy"};
+    set_node_ops(obj, names, 4, arrow_op);
     zxv_call3(u_get(obj, "setLength"), three_option(d, 1), u_at(args, 4),
               u_at(args, 5));
     zxv_call1(u_get(obj, "setDirection"), u_is_object(a) ? a : vec3(0, 0, 1));
@@ -1490,10 +1503,11 @@ static zx_value node_construct(zx_value cap, zx_value args) {
       node_buffer(obj, "position", number_list(outline, 24), 3);
       zxv_call1(u_get(u_get(mat, "color"), "set"), three_option(d, 0xffff00));
       u_set(mat, "toneMapped", zxv_boolean(0));
-      zxv_call1(u_get(obj, "add"), tinted_mesh(obj,
-                                               zxv_call2(u_get(api, "PlaneGeometry"),
-                                                         zxv_number(2), zxv_number(2)),
-                                               .2));
+      zx_value fill = tinted_mesh(
+          obj, zxv_call2(u_get(api, "PlaneGeometry"), zxv_number(2), zxv_number(2)),
+          .2);
+      u_set(obj, "_fill", fill);
+      zxv_method1(obj, "add", fill);
     }
     if (k == CAMERA_GUIDE) {
       u_set(obj, "camera", a);
@@ -1523,7 +1537,15 @@ static zx_value node_construct(zx_value cap, zx_value args) {
         drawn_part(obj, "lightPlane", LINE_PATH, number_list(square, 15));
         drawn_part(obj, "targetLine", LINE_PATH, number_list(ray, 6));
       }
-      if (k == HEMI_GUIDE || k == POINT_GUIDE) {
+      if (k == HEMI_GUIDE) {
+        zx_value octa = zxv_call1(u_get(api, "OctahedronGeometry"), zxv_number(size));
+        zxv_method1(octa, "rotateY", zxv_number(1.5707963267948966));
+        u_set(obj, "geometry", octa);
+        u_set(mat, "wireframe", zxv_boolean(1));
+        zxv_method1(obj, "add", three_mesh(octa, mat));
+        hemisphere_colors(obj, a);
+      }
+      if (k == POINT_GUIDE) {
         node_buffer(obj, "position", octahedron_edges(size), 3);
       }
       if (k == SPOT_GUIDE) {

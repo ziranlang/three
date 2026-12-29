@@ -11,7 +11,13 @@ static void release_helper_part(zx_value part) {
 static zx_value helper_dispose(zx_value obj, zx_value args) {
   (void)args;
   int kind = (int)u_num(obj, "_kind");
-  if (kind == DIR_GUIDE) {
+  if (kind == ARROW) {
+    release_helper_part(u_get(obj, "line"));
+    release_helper_part(u_get(obj, "cone"));
+  } else if (kind == PLANE_GUIDE) {
+    release_helper_part(obj);
+    release_helper_part(u_get(obj, "_fill"));
+  } else if (kind == DIR_GUIDE) {
     release_helper_part(u_get(obj, "lightPlane"));
     release_helper_part(u_get(obj, "targetLine"));
   } else if (kind == SPOT_GUIDE) {

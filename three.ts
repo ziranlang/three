@@ -3702,6 +3702,7 @@ export const WireframeGeometry = solids.WireframeGeometry as {
 import { three_nodes } from "./objects.c";
 
 const nodes: any = three_nodes({
+  OctahedronGeometry,
   PlaneGeometry,
   InterleavedBuffer,
   InterleavedBufferAttribute,
@@ -3949,8 +3950,10 @@ export const PolarGridHelper = nodes.PolarGridHelper as {
 };
 
 export interface ArrowHelper extends Object3D {
-  line: Object3D;
-  cone: Object3D;
+  copy(source: ArrowHelper): this;
+  line: Line;
+  cone: Mesh;
+  dispose(): void;
   setDirection(dir: Vector3): void;
   setLength(value: number, headLength?: number, headWidth?: number): void;
   setColor(color: ColorRepresentation): void;
@@ -3973,6 +3976,7 @@ export interface SceneHelper extends GridHelper {
 }
 
 export interface PlaneHelper extends Object3D {
+  dispose(): void;
   geometry: BufferGeometry;
   update(): void;
   plane: Plane;
