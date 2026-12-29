@@ -118,7 +118,24 @@ import {
   three_hemisphere
 } from "./objects.c";
 
-export interface Object3D extends EventDispatcher {
+interface ObjectOrientation {
+  customDepthMaterial?: Material;
+  customDistanceMaterial?: Material;
+  setRotationFromAxisAngle(axis: Vector3, angle: number): void;
+  setRotationFromEuler(e: Euler): void;
+  setRotationFromQuaternion(q: Quaternion): void;
+  rotateOnAxis(axis: Vector3, angle: number): Object3D;
+  rotateOnWorldAxis(axis: Vector3, angle: number): Object3D;
+  applyQuaternion(q: Quaternion): Object3D;
+  getWorldQuaternion(target: Quaternion): Quaternion;
+  onBeforeRender(...args: any[]): void;
+  onAfterRender(...args: any[]): void;
+  onBeforeShadow(...args: any[]): void;
+  onAfterShadow(...args: any[]): void;
+  raycast(caster: Raycaster, hits: any[]): void;
+}
+
+export interface Object3D extends EventDispatcher, ObjectOrientation {
   name: string;
   isObject3D: boolean;
   matrix: Matrix4;
@@ -170,7 +187,8 @@ export interface Object3D extends EventDispatcher {
   lookAt(x: number | Vector3, y?: number, z?: number): void;
   type: string;
   position: Vector3;
-  rotation: Vector3;
+  rotation: Euler;
+  quaternion: Quaternion;
   scale: Vector3;
   visible: boolean;
   children: Element[];
@@ -845,7 +863,10 @@ import { three_core } from "./core.c";
 import { three_scene_items } from "./objects.c";
 
 const core: any = three_core();
-const sceneItems: any = three_scene_items();
+import { three_numerics } from "./numerics.c";
+
+const numerics: any = three_numerics();
+const sceneItems: any = three_scene_items(numerics);
 
 export interface EventDispatcher {
   addEventListener(type: string, handler: (event: any) => void): void;
@@ -885,6 +906,9 @@ export interface Clock {
 export const Clock = core.Clock as { new (autoStart?: boolean): Clock };
 
 export interface Timer {
+  connect(document: any): void;
+  disconnect(): void;
+  dispose(): void;
   update(timestamp?: number): Timer;
   reset(): Timer;
   setTimescale(timescale: number): Timer;
@@ -1002,9 +1026,6 @@ export const ConeGeometry = sceneItems.ConeGeometry as {
   ): RadialGeometry;
 };
 
-import { three_numerics } from "./numerics.c";
-
-const numerics: any = three_numerics();
 export const MathUtils = numerics.MathUtils as {
   setQuaternionFromProperEuler(
     q: Quaternion,
@@ -2885,6 +2906,16 @@ export interface FrustumArray {
 export const FrustumArray = spatial.FrustumArray as { new (): FrustumArray };
 
 export interface Raycaster {
+  params: {
+    Mesh: {};
+    Line: { threshold: number };
+    Points: { threshold: number };
+    LOD: {};
+    Sprite: {};
+  };
+  setFromXRController(controller: { matrixWorld: Matrix4 }): Raycaster;
+  intersectObject(object: Object3D, recursive?: boolean, target?: any[]): any[];
+  intersectObjects(objects: Object3D[], recursive?: boolean, target?: any[]): any[];
   camera: Camera | null;
   setFromCamera(position: Vector2, camera: Camera): void;
   ray: Ray;
@@ -2935,6 +2966,8 @@ interface CameraMatrices {
 }
 
 export interface Camera extends Object3D {
+  copy(source: Camera, recursive?: boolean): this;
+  clone(recursive?: boolean): this;
   readonly isCamera: true;
   readonly reversedDepth: boolean;
   matrixWorldInverse: Matrix4;
@@ -3037,6 +3070,9 @@ export const CubeCamera = views.CubeCamera as {
 };
 
 export interface Controls extends EventDispatcher {
+  disconnect(): void;
+  dispose(): void;
+  update(delta?: number): void;
   keys: Record<string, string>;
   mouseButtons: { LEFT: number | null; MIDDLE: number | null; RIGHT: number | null };
   touches: { ONE: number | null; TWO: number | null };

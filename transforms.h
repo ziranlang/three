@@ -164,25 +164,16 @@ static zx_value object_transform(zx_value cap, zx_value args) {
       read_matrix4(u_get(local, "elements"), 0, m);
       world_decompose(node, m);
     } else {
-      read_matrix4(u_get(arg, "elements"), 0, m);
-      put3(u_get(node, "rotation"), world_rotation(m));
+      zxv_method1(u_get(node, "quaternion"), "setFromRotationMatrix", arg);
     }
     return zxv_undefined();
   }
   XYZ x, y, z;
-  world_euler_axes(field3(node, "rotation"), &x, &y, &z);
+  object_axes(node, &x, &y, &z);
   if (op >= OBJECT_ROTATE_X) {
-    double local[16], turn[16];
-    world_identity(local);
-    world_set_column(local, 0, x, 0);
-    world_set_column(local, 1, y, 0);
-    world_set_column(local, 2, z, 0);
-    zx_value rotation = matrix(4, zxv_array());
-    const char *methods[] = {"makeRotationX", "makeRotationY", "makeRotationZ"};
-    zxv_call1(u_get(rotation, methods[op - OBJECT_ROTATE_X]), arg);
-    read_matrix4(u_get(rotation, "elements"), 0, turn);
-    world_multiply(local, local, turn);
-    put3(u_get(node, "rotation"), world_rotation(local));
+    zx_value axis =
+        vec3(op == OBJECT_ROTATE_X, op == OBJECT_ROTATE_Y, op == OBJECT_ROTATE_Z);
+    return zxv_method2(node, "rotateOnAxis", axis, arg);
   } else {
     XYZ axis = op == OBJECT_TRANSLATE_X ? x : op == OBJECT_TRANSLATE_Y ? y : z;
     if (op == OBJECT_TRANSLATE_AXIS) {

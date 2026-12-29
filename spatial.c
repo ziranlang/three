@@ -1,6 +1,7 @@
 #include "core.h"
 #include "space.h"
 #include "matrices.h"
+#include "raycaster.h"
 
 enum {
   BOX2,
@@ -798,6 +799,7 @@ static zx_value spatial_item(int kind, zx_value args) {
       u_set(obj, names[i], u_bind(frustum_op, obj, i, kind));
     }
   } else if (kind == CASTER) {
+    bind_cast_queries(obj);
     u_set(obj, "ray", spatial_item(RAY3, args));
     u_set(obj, "layers", make_layers());
     u_set(obj, "near", three_option(u_at(args, 2), 0));

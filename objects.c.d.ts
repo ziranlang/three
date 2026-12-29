@@ -22,7 +22,7 @@ export declare function three_hemisphere(
   intensity?: number
 ): unknown;
 
-export declare function three_scene_items(): unknown;
+export declare function three_scene_items(numerics: unknown): unknown;
 
 export declare function three_views(sh: unknown): unknown;
 

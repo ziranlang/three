@@ -2,6 +2,7 @@
 
 #include "transforms.h"
 #include "object_copy.h"
+#include "orientation.h"
 
 zx_value three_vector3(zx_value x, zx_value y, zx_value z) {
   return vec3(u_value_number(x), u_value_number(y), u_value_number(z));
@@ -220,10 +221,11 @@ static zx_value object3d(zx_value tag, const char *type) {
   }
   u_set(node, "visible", zxv_boolean(1));
   u_attr(node, "visible", u_bind(read_transform, node, 1, 0));
+  bind_orientation(node, u_get(defaults, "_numerics"));
   const char *axes[] = {"position", "rotation", "scale"};
   for (int i = 0; i < 3; i++) {
     zx_value n = zxv_number(i == 2);
-    zx_value v = three_vector3(n, n, n);
+    zx_value v = i == 1 ? u_get(node, "rotation") : three_vector3(n, n, n);
     u_set(node, axes[i], v);
     u_attr(node, axes[i], u_bind(read_transform, v, 0, 0));
   }
@@ -488,7 +490,8 @@ static zx_value transform_clone(zx_value obj, zx_value args) {
   return zxv_method2(copy, "copy", obj, u_at(args, 0));
 }
 
-zx_value three_scene_items(void) {
+zx_value three_scene_items(zx_value numerics) {
+  u_set(object_class(), "_numerics", numerics);
   const char *names[] = {"Object3D",         "Bone",        "Light",
                          "PointLight",       "SpotLight",   "RingGeometry",
                          "CylinderGeometry", "ConeGeometry"};

@@ -70,9 +70,22 @@ static void world_euler_axes(XYZ r, XYZ *x, XYZ *y, XYZ *z) {
   *z = xyz(d, -b * c, a * c);
 }
 
+static void object_axes(zx_value node, XYZ *x, XYZ *y, XYZ *z) {
+  zx_value quat = u_get(node, "quaternion");
+  if (!u_is_object(quat)) {
+    world_euler_axes(field3(node, "rotation"), x, y, z);
+    return;
+  }
+  double a = u_num(quat, "x"), b = u_num(quat, "y"), c = u_num(quat, "z"),
+         d = u_num(quat, "w");
+  *x = xyz(1 - 2 * (b * b + c * c), 2 * (a * b + d * c), 2 * (a * c - d * b));
+  *y = xyz(2 * (a * b - d * c), 1 - 2 * (a * a + c * c), 2 * (b * c + d * a));
+  *z = xyz(2 * (a * c + d * b), 2 * (b * c - d * a), 1 - 2 * (a * a + b * b));
+}
+
 static void world_local(zx_value node, double *m) {
   XYZ p = field3(node, "position"), s = field3(node, "scale"), x, y, z;
-  world_euler_axes(field3(node, "rotation"), &x, &y, &z);
+  object_axes(node, &x, &y, &z);
   world_set_column(m, 0, scale3(x, s.x), 0);
   world_set_column(m, 1, scale3(y, s.y), 0);
   world_set_column(m, 2, scale3(z, s.z), 0);

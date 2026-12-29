@@ -39,9 +39,40 @@ enum {
   TIMER_ELAPSED
 };
 
+static zx_value timer_visibility(zx_value obj, zx_value args) {
+  (void)args;
+  if (zxv_equal(u_get(u_get(obj, "_document"), "hidden"), zxv_boolean(0))) {
+    zxv_method0(obj, "reset");
+  }
+  return zxv_undefined();
+}
+
+static zx_value timer_connection(zx_value obj, zx_value args) {
+  zx_value doc = u_get(obj, "_document"),
+           handler = u_get(obj, "_pageVisibilityHandler");
+  if (u_is_function(handler)) {
+    zxv_method2(doc, "removeEventListener", zxv_string("visibilitychange"), handler);
+  }
+  doc = u_at(args, 0);
+  u_set(obj, "_document", u_is_object(doc) ? doc : zxv_null());
+  u_set(obj, "_pageVisibilityHandler", zxv_null());
+  if (u_is_object(doc) && !u_is_undefined(u_get(doc, "hidden"))) {
+    handler = zxv_bind(timer_visibility, obj);
+    u_set(obj, "_pageVisibilityHandler", handler);
+    zxv_call3(u_get(doc, "addEventListener"), zxv_string("visibilitychange"), handler,
+              zxv_boolean(0));
+  }
+  return zxv_undefined();
+}
+
 static zx_value timer_action(zx_value captures, zx_value args) {
   zx_value obj = u_at(captures, 0);
   int action = u_int(captures, 1);
+  if (action == TIMER_UPDATE && u_is_function(u_get(obj, "_pageVisibilityHandler")) &&
+      zxv_truth(u_get(u_get(obj, "_document"), "hidden"))) {
+    u_number(obj, "_delta", 0);
+    return obj;
+  }
   if (action == TIMER_SCALE) {
     return u_get(obj, "_timescale");
   }
@@ -91,6 +122,9 @@ static zx_value make_core(zx_value kind, zx_value args) {
   zx_value obj = zxv_record("_timescale", zxv_number(1), "_startTime",
                             zxv_number(zxv_now()), "_currentTime", zxv_number(0),
                             "_delta", zxv_number(0), "_elapsed", zxv_number(0));
+  u_set(obj, "connect", zxv_bind(timer_connection, obj));
+  u_set(obj, "disconnect", zxv_bind(timer_connection, obj));
+  u_set(obj, "dispose", zxv_bind(timer_connection, obj));
   const char *methods[] = {"update",       "reset",    "getTimescale",
                            "setTimescale", "getDelta", "getElapsed"};
   for (int i = 0; i < 6; i++) {

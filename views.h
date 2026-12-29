@@ -139,11 +139,57 @@ static zx_value camera_op(zx_value cap, zx_value args) {
   return zxv_undefined();
 }
 
+static zx_value camera(int k, zx_value args);
+
+static zx_value copy_camera(zx_value cap, zx_value args) {
+  int k = u_int(cap, 1), clone = u_int(cap, 2);
+  zx_value src = clone ? u_at(cap, 0) : u_at(args, 0),
+           dest = clone ? camera(k, zxv_array()) : u_at(cap, 0);
+  copy_transform(dest, src, u_at(args, clone ? 0 : 1));
+  const char *matrices[] = {"matrixWorldInverse", "projectionMatrix",
+                            "projectionMatrixInverse"};
+  for (size_t i = 0; i < u_count(matrices); i++) {
+    zxv_method1(u_get(dest, matrices[i]), "copy", u_get(src, matrices[i]));
+  }
+  const char *fields[] = {"coordinateSystem",
+                          "_reversedDepth",
+                          "near",
+                          "far",
+                          "zoom",
+                          "fov",
+                          "aspect",
+                          "focus",
+                          "filmGauge",
+                          "filmOffset",
+                          "left",
+                          "right",
+                          "top",
+                          "bottom"};
+  for (size_t i = 0; i < u_count(fields); i++) {
+    if (!u_is_undefined(u_get(src, fields[i]))) {
+      u_set(dest, fields[i], u_get(src, fields[i]));
+    }
+  }
+  zx_value view = u_get(src, "view");
+  if (u_is_object(view)) {
+    zx_value copy = zxv_object(), keys = zxv_keys(view);
+    for (size_t i = 0; i < u_length(keys); i++) {
+      zxv_set(copy, u_at(keys, i), zxv_get(view, u_at(keys, i)));
+    }
+    u_set(dest, "view", copy);
+  } else if (k != CAM_BASE) {
+    u_set(dest, "view", zxv_null());
+  }
+  return dest;
+}
+
 static zx_value camera(int k, zx_value args) {
   int ortho = k == CAM_ORTHO;
   zx_value obj = object3d(
       zxv_string(ortho ? "orthographicCamera" : "perspectiveCamera"), view_name(k));
   u_set(obj, "isCamera", zxv_boolean(1));
+  u_set(obj, "copy", u_bind(copy_camera, obj, k, 0));
+  u_set(obj, "clone", u_bind(copy_camera, obj, k, 1));
   u_set(obj, "_reversedDepth", zxv_boolean(0));
   zxv_define_property(obj, zxv_string("reversedDepth"),
                       zxv_record("get", zxv_bind(reversed_depth, obj)));
@@ -230,6 +276,9 @@ static zx_value orient_cube(zx_value obj, zx_value args) {
 
 static zx_value control_connect(zx_value obj, zx_value args) {
   if (!u_is_undefined(u_at(args, 0))) {
+    if (!u_is_null(u_get(obj, "domElement"))) {
+      zxv_method0(obj, "disconnect");
+    }
     u_set(obj, "domElement", u_at(args, 0));
   }
   return zxv_undefined();
@@ -408,6 +457,9 @@ static zx_value make_view(zx_value context, zx_value args) {
     u_set(obj, "domElement",
           u_is_undefined(u_at(args, 1)) ? zxv_null() : u_at(args, 1));
     u_set(obj, "connect", zxv_bind(control_connect, obj));
+    u_set(obj, "disconnect", zxv_bind(empty_object_hook, obj));
+    u_set(obj, "update", zxv_bind(empty_object_hook, obj));
+    u_set(obj, "dispose", zxv_bind(empty_object_hook, obj));
   }
   if (k == XR_CONTROL) {
     const char *names[] = {"getTargetRaySpace", "getGripSpace", "getHandSpace",
