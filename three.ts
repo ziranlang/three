@@ -1003,6 +1003,13 @@ import { three_numerics } from "./numerics.c";
 
 const numerics: any = three_numerics();
 export const MathUtils = numerics.MathUtils as {
+  setQuaternionFromProperEuler(
+    q: Quaternion,
+    a: number,
+    b: number,
+    c: number,
+    order: string
+  ): void;
   DEG2RAD: number;
   RAD2DEG: number;
   clamp(value: number, min: number, max: number): number;
@@ -1125,6 +1132,7 @@ export const Vector4 = numerics.Vector4 as {
 };
 
 export interface Matrix4 {
+  makeRotationFromEuler(rotation: Euler): Matrix4;
   compose(position: Vector3, rotation: Quaternion, scale: Vector3): Matrix4;
   decompose(position: Vector3, rotation: Quaternion, scale: Vector3): Matrix4;
   makeRotationAxis(axis: Vector3, angle: number): Matrix4;
@@ -1223,6 +1231,13 @@ export const Cylindrical = numerics.Cylindrical as {
 };
 
 export interface Euler {
+  setFromRotationMatrix(
+    matrix: Matrix4Elements,
+    order?: string,
+    update?: boolean
+  ): Euler;
+  setFromQuaternion(rotation: Quaternion, order?: string, update?: boolean): Euler;
+  reorder(order: string): Euler;
   readonly isEuler: true;
   setFromVector3(vector: Vector3, order?: string): Euler;
   equals(other: Euler): boolean;

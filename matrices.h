@@ -309,15 +309,21 @@ enum {
   MAT_AXIS_ANGLE,
   MAT_QUATERNION,
   MAT_COMPOSE,
-  MAT_DECOMPOSE
+  MAT_DECOMPOSE,
+  MAT_EULER
 };
 
 #include "rotation_basis.h"
+#include "euler_basis.h"
 
 static zx_value matrix_extra(zx_value capture, zx_value args) {
   zx_value self = u_at(capture, 0), e = u_get(self, "elements"), first = u_at(args, 0);
   int op = u_int(capture, 1), n = u_int(capture, 2);
   const char *axis[] = {"x", "y", "z"};
+  if (op == MAT_EULER) {
+    euler_matrix(self, first);
+    return self;
+  }
   if (op == MAT_DECOMPOSE) {
     split_basis(self, args);
     return self;
@@ -511,8 +517,9 @@ static zx_value matrix(int n, zx_value args) {
                            "makeRotationAxis",
                            "makeRotationFromQuaternion",
                            "compose",
-                           "decompose"};
-    for (int i = 0; i <= MAT_DECOMPOSE; i++) {
+                           "decompose",
+                           "makeRotationFromEuler"};
+    for (int i = 0; i <= MAT_EULER; i++) {
       if (i <= MAT_BASIS || (n == 3 ? i < MAT_FROM3 : i >= MAT_FROM3)) {
         u_set(obj, extra[i], u_bind(matrix_extra, obj, i, n));
       }

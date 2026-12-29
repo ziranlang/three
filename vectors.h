@@ -99,21 +99,31 @@ static zx_value vector_assign3(zx_value self, ZxMathVec3 value) {
   return self;
 }
 
-static void rotation_from_euler(double *q, zx_value euler) {
-  const char *keys[] = {"x", "y", "z"};
-  zx_value order = u_get(euler, "order");
+static int euler_axes(zx_value order, int *axes) {
+  int seen = 0;
   for (int i = 0; i < 3; i++) {
     int axis = (int)u_code(order, i) - 'X';
-    if (axis < 0 || axis >= 3) {
+    if (axis < 0 || axis > 2 || (seen & (1 << axis))) {
       zxv_throw(zxv_string("Invalid Euler order"));
-      return;
+      return 0;
     }
-    double half = 0.5 * u_num(euler, keys[axis]);
-    double rotation[4] = {0, 0, 0, 0};
-    rotation[axis] = sin(half);
-    rotation[3] = cos(half);
-    zx_quat_product(q, q, rotation);
+    seen |= 1 << axis;
+    axes[i] = axis;
   }
+  return (axes[0] + 1) % 3 == axes[1] ? 1 : -1;
+}
+
+static void rotation_from_euler(double *q, zx_value euler) {
+  int axes[3];
+  int sign = euler_axes(u_get(euler, "order"), axes);
+  double x = u_num(euler, "x") * .5, y = u_num(euler, "y") * .5,
+         z = u_num(euler, "z") * .5;
+  double a = cos(x), b = sin(x), c = cos(y), d = sin(y), e = cos(z), f = sin(z);
+  // Group X and Y before Z for every order, including during reorder().
+  q[0] = b * c * e + (axes[1] == 0 ? -sign : sign) * a * d * f;
+  q[1] = a * d * e + (axes[1] == 1 ? -sign : sign) * b * c * f;
+  q[2] = a * c * f + (axes[1] == 2 ? -sign : sign) * b * d * e;
+  q[3] = a * c * e - sign * b * d * f;
 }
 
 static zx_value vector_dimension(zx_value capture, zx_value args) {

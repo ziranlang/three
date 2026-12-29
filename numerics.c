@@ -108,7 +108,9 @@ enum {
   COORD_JSON,
   COORD_PAIR,
   COORD_MATRIX,
-  COORD_UNIT_PAIR
+  COORD_UNIT_PAIR,
+  COORD_FROM_QUAT,
+  COORD_REORDER
 };
 
 static zx_value make_numeric(zx_value type, zx_value args);
@@ -191,6 +193,28 @@ static zx_value coordinates(zx_value capture, zx_value args) {
       }
     }
     return zxv_boolean(1);
+  }
+  if (kind == EULER &&
+      (op == COORD_MATRIX || op == COORD_FROM_QUAT || op == COORD_REORDER)) {
+    zx_value order = op == COORD_REORDER ? arg : u_at(args, 1);
+    if (u_is_undefined(order)) {
+      order = u_get(self, "order");
+    }
+    if (op == COORD_MATRIX) {
+      return extract_euler(self, u_get(arg, "elements"), order);
+    }
+    double q[4];
+    if (op == COORD_REORDER) {
+      rotation_from_euler(q, self);
+    } else {
+      const char *fields[] = {"x", "y", "z", "w"};
+      for (int i = 0; i < 4; i++) {
+        q[i] = u_num(arg, fields[i]);
+      }
+    }
+    zx_value basis = zxv_record("elements", zxv_array());
+    compose_basis(basis, xyz(0, 0, 0), q, xyz(1, 1, 1));
+    return extract_euler(self, u_get(basis, "elements"), order);
   }
   if (op == COORD_SET_VECTOR) {
     vector_assign3(self, vector_xyz(arg));
@@ -297,6 +321,9 @@ static zx_value make_numeric(zx_value type, zx_value args) {
                                        : zxv_string("XYZ");
     obj = zxv_record("x", zxv_number(0), "y", zxv_number(0), "z", zxv_number(0),
                      "order", order, "isEuler", zxv_boolean(1));
+    u_set(obj, "setFromRotationMatrix", u_bind(coordinates, obj, COORD_MATRIX, kind));
+    u_set(obj, "setFromQuaternion", u_bind(coordinates, obj, COORD_FROM_QUAT, kind));
+    u_set(obj, "reorder", u_bind(coordinates, obj, COORD_REORDER, kind));
     u_set(obj, "setFromVector3", u_bind(coordinates, obj, COORD_SET_VECTOR, kind));
   } else {
     obj = zxv_record("x", zxv_number(0), "y", zxv_number(0), "z", zxv_number(0), "w",
@@ -345,6 +372,30 @@ static zx_value make_numeric(zx_value type, zx_value args) {
   return zxv_call(u_get(obj, "set"), args);
 }
 
+// Proper Euler rotations repeat the first axis. The third component
+// changes sign when the first two axes are in reverse cyclic order.
+static zx_value proper_euler(zx_value capture, zx_value args) {
+  (void)capture;
+  zx_value order = u_at(args, 4);
+  int i = (int)u_code(order, 0) - 'X', j = (int)u_code(order, 1) - 'X';
+  if (i < 0 || i > 2 || j < 0 || j > 2 || i == j ||
+      u_code(order, 0) != u_code(order, 2) || zxv_length(order) != 3) {
+    return zxv_undefined();
+  }
+  double a = u_at_number(args, 1), b = u_at_number(args, 2) * .5,
+         c = u_at_number(args, 3);
+  double sum = (a + c) * .5, diff = (a - c) * .5;
+  double q[3];
+  q[i] = cos(b) * sin(sum);
+  q[j] = sin(b) * cos(diff);
+  q[3 - i - j] = sin(b) * sin((i + 1) % 3 == j ? diff : -diff);
+  zx_value out = u_at(args, 0);
+  zxv_call(u_get(out, "set"),
+           zxv_list(zxv_number(q[0]), zxv_number(q[1]), zxv_number(q[2]),
+                    zxv_number(cos(b) * cos(sum))));
+  return zxv_undefined();
+}
+
 zx_value three_numerics(void) {
   zx_value math =
       zxv_record("DEG2RAD", zxv_number(M_PI / 180), "RAD2DEG", zxv_number(180 / M_PI));
@@ -355,6 +406,7 @@ zx_value three_numerics(void) {
   for (int i = 0; i <= FLOOR_POWER; i++) {
     u_set(math, operations[i], zxv_bind(math_function, zxv_number(i)));
   }
+  u_set(math, "setQuaternionFromProperEuler", zxv_bind(proper_euler, zxv_undefined()));
   const char *types[] = {"Matrix2",   "Matrix3",     "Matrix4", "Vector4",
                          "Spherical", "Cylindrical", "Euler",   "Quaternion"};
   zx_value api = zxv_record("MathUtils", math);
