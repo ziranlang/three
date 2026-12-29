@@ -3493,7 +3493,9 @@ const loaders: any = three_loaders({
   textures,
   attributes: attributeTypes,
   BufferGeometry,
-  nodes: { Scene, Group, Object3D, Bone }
+  InstancedBufferGeometry,
+  contours: contourTypes,
+  nodes: { Scene, Group, Object3D, Bone, Mesh }
 });
 export const Cache = loaders.Cache as {
   enabled: boolean;
@@ -3604,6 +3606,12 @@ export interface MaterialLoader extends AssetLoader {
 }
 
 export interface ObjectLoader extends AssetLoader {
+  parseGeometries(
+    data: any[],
+    shapes: Record<string, Shape>
+  ): Record<string, BufferGeometry | ContourGeometry>;
+  parseImages(data: any[], onLoad?: () => void): Record<string, Source>;
+  parseTextures(data: any[], images: Record<string, Source>): Record<string, Texture>;
   parseShapes(data: any[]): Record<string, Shape>;
   parseSkeletons(data: any[], root: Object3D): Record<string, Skeleton>;
   bindSkeletons(root: Object3D, skeletons: Record<string, Skeleton>): void;
@@ -3671,6 +3679,7 @@ export const ObjectLoader = loaders.ObjectLoader as {
 import { three_solids } from "./buffers.c";
 
 const solids: any = three_solids();
+loaders.solids = solids;
 solids.curves = curves;
 solids.attachGeometry = spatial.attachGeometry;
 

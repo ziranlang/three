@@ -163,7 +163,11 @@ static zx_value clip_from_json(zx_value api, zx_value json) {
 
 static zx_value read_geometry(zx_value api, zx_value json) {
   zx_value data = u_get(json, "data"), attrs = u_get(data, "attributes"),
-           keys = zxv_keys(attrs), geo = zxv_call0(u_get(api, "BufferGeometry"));
+           keys = zxv_keys(attrs),
+           geo =
+               zxv_call0(u_get(api, u_is(u_get(json, "type"), "InstancedBufferGeometry")
+                                        ? "InstancedBufferGeometry"
+                                        : "BufferGeometry"));
   for (size_t i = 0; i < u_length(keys); i++) {
     zx_value key = u_at(keys, i), value = zxv_get(attrs, key),
              type = u_get(value, "type");
@@ -182,15 +186,42 @@ static zx_value read_geometry(zx_value api, zx_value json) {
   if (u_is_object(index)) {
     zxv_call1(u_get(geo, "setIndex"), u_get(index, "array"));
   }
+  zx_value groups = u_get(data, "groups");
+  for (size_t i = 0; i < u_length(groups); i++) {
+    zx_value g = u_at(groups, i);
+    zxv_method3(geo, "addGroup", u_get(g, "start"), u_get(g, "count"),
+                u_get(g, "materialIndex"));
+  }
+  if (!u_is_undefined(u_get(json, "instanceCount"))) {
+    u_set(geo, "instanceCount", u_get(json, "instanceCount"));
+  }
   return geo;
 }
 
-static zx_value read_node(zx_value api, zx_value json, zx_value clips) {
+#include "loader_assets.h"
+
+static zx_value read_node(zx_value api, zx_value json, zx_value resources) {
+  zx_value clips = u_at(resources, 4);
   zx_value ctor = zxv_get(u_get(api, "nodes"), u_get(json, "type"));
   if (!u_is_function(ctor)) {
     zxv_throw(zxv_string("Unsupported scene node type"));
   }
-  zx_value obj = zxv_call0(ctor);
+  zx_value obj;
+  if (u_is(u_get(json, "type"), "Mesh")) {
+    zx_value id = u_get(json, "material"), materials = u_at(resources, 2), material;
+    if (zxv_is_array(id)) {
+      material = zxv_array();
+      for (size_t i = 0; i < u_length(id); i++) {
+        u_push(material, zxv_get(materials, u_at(id, i)));
+      }
+    } else {
+      material = zxv_get(materials, id);
+    }
+    obj =
+        zxv_call2(ctor, zxv_get(u_at(resources, 1), u_get(json, "geometry")), material);
+  } else {
+    obj = zxv_call0(ctor);
+  }
   const char *names[] = {"name",     "visible",  "uuid", "userData",
                          "position", "rotation", "scale"};
   for (int i = 0; i < 7; i++) {
@@ -210,7 +241,7 @@ static zx_value read_node(zx_value api, zx_value json, zx_value clips) {
   }
   zx_value children = u_get(json, "children");
   for (size_t i = 0; i < u_length(children); i++) {
-    zxv_call1(u_get(obj, "add"), read_node(api, u_at(children, i), clips));
+    zxv_call1(u_get(obj, "add"), read_node(api, u_at(children, i), resources));
   }
   return obj;
 }
@@ -225,7 +256,7 @@ static zx_value parse_animations(zx_value api, zx_value args) {
 }
 
 static zx_value parse_object(zx_value api, zx_value args) {
-  return read_node(api, u_at(args, 0), u_at(args, 4));
+  return read_node(api, u_at(args, 0), args);
 }
 
 static zx_value set_textures(zx_value loader, zx_value args) {
@@ -313,7 +344,16 @@ static zx_value loader_op(zx_value cap, zx_value args) {
     }
     if (kind == OBJECT_DATA) {
       zx_value clips = parse_animations(api, zxv_list(u_get(data, "animations")));
-      zx_value node = read_node(api, u_get(data, "object"), clips);
+      zx_value shapes = zxv_method1(self, "parseShapes", u_get(data, "shapes"));
+      zx_value geometries =
+          zxv_method2(self, "parseGeometries", u_get(data, "geometries"), shapes);
+      zx_value images = zxv_method1(self, "parseImages", u_get(data, "images"));
+      zx_value maps =
+          zxv_method2(self, "parseTextures", u_get(data, "textures"), images);
+      zx_value mats =
+          zxv_method2(self, "parseMaterials", u_get(data, "materials"), maps);
+      zx_value node = parse_object(
+          api, zxv_list(u_get(data, "object"), geometries, mats, maps, clips));
       if (u_is_function(u_at(args, 1))) {
         zxv_call1(u_at(args, 1), node);
       }
@@ -409,6 +449,9 @@ static zx_value make_loader(zx_value cap, zx_value args) {
     u_set(obj, "createMaterialFromType", zxv_bind(create_material, api));
   }
   if (kind == OBJECT_DATA) {
+    u_set(obj, "parseGeometries", zxv_bind(parse_geometries, api));
+    u_set(obj, "parseImages", zxv_bind(parse_images, obj));
+    u_set(obj, "parseTextures", zxv_bind(parse_textures, api));
     u_set(obj, "parseSkeletons", u_bind(parse_parts, api, 1, 0));
     u_set(obj, "parseShapes", u_bind(parse_parts, api, 0, 0));
     u_set(obj, "bindSkeletons", zxv_bind(bind_imports, api));
