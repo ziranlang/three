@@ -74,20 +74,24 @@ static zx_value storage_row(zx_value self, zx_value args) {
   return self;
 }
 
-static zx_value attribute_json(zx_value self, zx_value args) {
-  (void)args;
+static zx_value array_type(zx_value array) {
   const char *names[] = {
       "Array",       "Int8Array",  "Uint8Array",  "Uint8ClampedArray", "Int16Array",
       "Uint16Array", "Int32Array", "Uint32Array", "Uint16Array",       "Float32Array"};
-  zx_value array = u_get(self, "array"), name = u_get(self, "name"),
-           usage = u_get(self, "usage");
   int format = storage_format(array);
   if (format < RAW || format > F32) {
     zxv_throw(zxv_string("Unknown attribute storage format"));
   }
-  zx_value output = zxv_record(
-      "itemSize", u_get(self, "itemSize"), "type", zxv_string(names[format]), "array",
-      zxv_method0(array, "slice"), "normalized", u_get(self, "normalized"));
+  return zxv_string(names[format]);
+}
+
+static zx_value attribute_json(zx_value self, zx_value args) {
+  (void)args;
+  zx_value array = u_get(self, "array"), name = u_get(self, "name"),
+           usage = u_get(self, "usage");
+  zx_value output = zxv_record("itemSize", u_get(self, "itemSize"), "type",
+                               array_type(array), "array", zxv_method0(array, "slice"),
+                               "normalized", u_get(self, "normalized"));
   if (!u_is(name, "")) {
     u_set(output, "name", name);
   }

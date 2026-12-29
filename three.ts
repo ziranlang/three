@@ -704,6 +704,8 @@ export interface BufferAttribute
 }
 
 export interface InterleavedBuffer extends BufferStorage {
+  clone(data: any): this;
+  toJSON(data: any): any;
   setUsage(usage: number): InterleavedBuffer;
   readonly uuid: string;
   copy(source: InterleavedBuffer): InterleavedBuffer;
@@ -718,6 +720,8 @@ export interface InterleavedBuffer extends BufferStorage {
 export interface InterleavedBufferAttribute
   extends AttributeComponents, AttributeTransform<InterleavedBufferAttribute> {
   set needsUpdate(value: boolean);
+  clone(data?: any): InterleavedBufferAttribute | BufferAttribute;
+  toJSON(data?: any): any;
   data: InterleavedBuffer;
   offset: number;
 }
@@ -818,6 +822,7 @@ export const GLBufferAttribute = function (...args: any[]) {
 };
 
 export interface BufferGeometry extends EventDispatcher {
+  toJSON(): any;
   readonly id: number;
   readonly isBufferGeometry: true;
   uuid: string;

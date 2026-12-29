@@ -214,6 +214,8 @@ static zx_value typed_copy(zx_value input, int format) {
   return copy;
 }
 
+static zx_value interleaved_op(zx_value cap, zx_value args);
+
 static zx_value make_attribute(zx_value format_value, zx_value args) {
   int format = (int)u_value_number(format_value);
   zx_value attr = zxv_object(), source = u_at(args, 0), size = u_at(args, 1);
@@ -224,6 +226,8 @@ static zx_value make_attribute(zx_value format_value, zx_value args) {
   u_set(attr, "itemSize", size);
   u_set(attr, "normalized", zxv_boolean(u_int(args, interleaved ? 3 : 2)));
   if (interleaved) {
+    u_set(attr, "clone", u_bind(interleaved_op, attr, 0, 0));
+    u_set(attr, "toJSON", u_bind(interleaved_op, attr, 1, 0));
     u_set(attr, "isInterleavedBufferAttribute", zxv_boolean(1));
     u_set(attr, "data", source);
     u_set(attr, "offset", u_at(args, 2));
@@ -280,6 +284,8 @@ static zx_value interleaved_buffer(zx_value instanced, zx_value args) {
     u_set(data, "meshPerAttribute",
           u_is_undefined(u_at(args, 2)) ? zxv_number(1) : u_at(args, 2));
   }
+  u_set(data, "clone", u_bind(interleaved_op, data, 0, 0));
+  u_set(data, "toJSON", u_bind(interleaved_op, data, 1, 0));
   bind_storage(data);
   return data;
 }
@@ -651,6 +657,7 @@ static zx_value geometry_method(zx_value captures, zx_value args) {
   return node;
 }
 
+#include "buffer_json.h"
 static int next_geometry_id;
 
 zx_value three_buffer_geometry(zx_value instanced, zx_value attach) {
@@ -675,6 +682,7 @@ zx_value three_buffer_geometry(zx_value instanced, zx_value attach) {
   u_set(node, "attributes", zxv_object());
   u_set(node, "index", zxv_null());
   u_set(node, "isBufferGeometry", zxv_boolean(1));
+  u_set(node, "toJSON", zxv_bind(geometry_json, node));
   if (zxv_truth(instanced)) {
     u_set(node, "isInstancedBufferGeometry", zxv_boolean(1));
     u_number(node, "instanceCount", INFINITY);
