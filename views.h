@@ -314,6 +314,105 @@ static zx_value control_connect(zx_value obj, zx_value args) {
   return zxv_undefined();
 }
 
+static void apply_pose(zx_value space, zx_value pose, int joint) {
+  u_set(space, "visible", zxv_boolean(u_is_object(pose)));
+  if (!u_is_object(pose)) {
+    return;
+  }
+  zx_value matrix = u_get(space, "matrix");
+  zxv_method1(matrix, "fromArray", u_get(u_get(pose, "transform"), "matrix"));
+  zxv_method3(matrix, "decompose", u_get(space, "position"), u_get(space, "quaternion"),
+              u_get(space, "scale"));
+  u_set(space, "matrixWorldNeedsUpdate", zxv_boolean(1));
+  if (joint) {
+    u_set(space, "jointRadius", u_get(pose, "radius"));
+    return;
+  }
+  for (int i = 0; i < 2; i++) {
+    const char *key = i ? "angularVelocity" : "linearVelocity";
+    zx_value velocity = u_get(pose, key);
+    u_set(space, i ? "hasAngularVelocity" : "hasLinearVelocity",
+          zxv_boolean(zxv_truth(velocity)));
+    if (zxv_truth(velocity)) {
+      zxv_method1(u_get(space, key), "copy", velocity);
+    }
+  }
+}
+
+static void track_fingers(zx_value controller, zx_value hand, zx_value input,
+                          zx_value frame, zx_value origin) {
+  zx_value joints = u_get(hand, "joints"),
+           values = zxv_method0(u_get(input, "hand"), "values");
+  int iter = u_is_function(u_get(values, "next"));
+  for (size_t i = 0; iter || i < u_length(values); i++) {
+    zx_value entry = iter ? zxv_method0(values, "next") : u_at(values, i);
+    if (iter && zxv_truth(u_get(entry, "done"))) {
+      break;
+    }
+    zx_value space = iter ? u_get(entry, "value") : entry,
+             key = u_get(space, "jointName"), joint = zxv_get(joints, key);
+    if (!u_is_object(joint)) {
+      joint = three_group();
+      u_set(joint, "matrixAutoUpdate", zxv_boolean(0));
+      zxv_set(joints, key, joint);
+      zxv_method1(hand, "add", joint);
+    }
+    apply_pose(joint, zxv_method2(frame, "getJointPose", space, origin), 1);
+  }
+  zx_value finger = u_get(joints, "index-finger-tip"),
+           thumb = u_get(joints, "thumb-tip");
+  if (!u_is_object(finger) || !u_is_object(thumb)) {
+    return;
+  }
+  double gap = zxv_as_number(
+      zxv_method1(u_get(finger, "position"), "distanceTo", u_get(thumb, "position")));
+  zx_value state = u_get(hand, "inputState");
+  int active = zxv_truth(u_get(state, "pinching"));
+  if (active ? gap > 0.025 : gap <= 0.015) {
+    u_set(state, "pinching", zxv_boolean(!active));
+    zxv_method1(controller, "dispatchEvent",
+                zxv_record("type", zxv_string(active ? "pinchend" : "pinchstart"),
+                           "handedness", u_get(input, "handedness"), "target",
+                           controller));
+  }
+}
+
+static zx_value xr_update(zx_value controller, zx_value args) {
+  zx_value input = u_at(args, 0), frame = u_at(args, 1), origin = u_at(args, 2);
+  zx_value hand = u_get(controller, "_hand"), grip = u_get(controller, "_grip"),
+           ray = u_get(controller, "_targetRay");
+  int tracking =
+      zxv_truth(input) && !zxv_equal(u_get(u_get(frame, "session"), "visibilityState"),
+                                     zxv_string("visible-blurred"));
+  int fingers = tracking && u_is_object(hand) && zxv_truth(u_get(input, "hand"));
+  if (u_is_object(hand)) {
+    u_set(hand, "visible", zxv_boolean(fingers));
+  }
+  if (fingers) {
+    track_fingers(controller, hand, input, frame, origin);
+  }
+  zx_value held = zxv_null();
+  if (u_is_object(grip)) {
+    if (tracking && !fingers && zxv_truth(u_get(input, "gripSpace"))) {
+      held = zxv_method2(frame, "getPose", u_get(input, "gripSpace"), origin);
+    }
+    apply_pose(grip, held, 0);
+  }
+  if (u_is_object(ray)) {
+    zx_value aim =
+        tracking ? zxv_method2(frame, "getPose", u_get(input, "targetRaySpace"), origin)
+                 : zxv_null();
+    if (u_is_null(aim)) {
+      aim = held;
+    }
+    apply_pose(ray, aim, 0);
+    if (u_is_object(aim)) {
+      zxv_method1(controller, "dispatchEvent", zxv_record("type", zxv_string("move")));
+    }
+  }
+  return controller;
+}
+
 static zx_value xr_op(zx_value cap, zx_value args) {
   zx_value obj = u_at(cap, 0), event = u_at(args, 0);
   int op = u_int(cap, 1);
@@ -516,6 +615,7 @@ static zx_value make_view(zx_value context, zx_value args) {
     u_set(obj, "dispose", zxv_bind(empty_object_hook, obj));
   }
   if (k == XR_CONTROL) {
+    u_set(obj, "update", zxv_bind(xr_update, obj));
     const char *names[] = {"getTargetRaySpace", "getGripSpace", "getHandSpace",
                            "dispatchEvent",     "connect",      "disconnect"};
     for (int i = 0; i < 6; i++) {

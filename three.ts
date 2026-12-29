@@ -3154,6 +3154,7 @@ export const Controls = views.Controls as {
 };
 
 export interface WebXRController {
+  update(input: any, frame: any, referenceSpace: any): WebXRController;
   getHandSpace(): Object3D;
   getGripSpace(): Object3D;
   getTargetRaySpace(): Object3D;
