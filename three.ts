@@ -4365,6 +4365,9 @@ export const createCanvasElement = providers.createCanvasElement as () => ThreeC
 
 export interface WebGLRenderer {
   readonly isWebGLRenderer: true;
+  setAnimationLoop(callback: ((time: number, frame?: unknown) => void) | null): void;
+  setOpaqueSort(compare: ((a: any, b: any) => number) | null): void;
+  setTransparentSort(compare: ((a: any, b: any) => number) | null): void;
   xr: {
     enabled: boolean;
     isPresenting: boolean;

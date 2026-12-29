@@ -50,11 +50,27 @@ static zx_value make_utils(zx_value unused, zx_value args) {
   return zxv_record("convert", zxv_bind(convert_format, u_at(args, 0)));
 }
 
+static zx_value canvas_tick(zx_value props, zx_value args) {
+  zx_value loop = u_get(props, "_loop");
+  if (u_is_function(loop)) {
+    zxv_call2(loop, u_at(args, 0), zxv_undefined());
+  }
+  return zxv_boolean(u_is_function(u_get(props, "_loop")));
+}
+
+static zx_value current_scene(zx_value props, zx_value args) {
+  (void)args;
+  return u_get(props, "_scene");
+}
+
 static zx_value create_canvas(zx_value build, zx_value args) {
   (void)args;
   zx_value props =
       zxv_record("style", zxv_string("display:block;width:300px;height:150px"),
                  "children", zxv_array(), "flat", zxv_boolean(1));
+  u_set(props, "_scene", zxv_array());
+  u_set(props, "onFrame", zxv_bind(canvas_tick, props));
+  u_set(props, "children", zxv_bind(current_scene, props));
   zx_value canvas = zxv_call1(build, props);
   u_set(canvas, "_canvasProps", props);
   u_set(canvas, "style", zxv_record("display", zxv_string("block")));
@@ -129,6 +145,8 @@ static zx_value count_draw(zx_value stats, zx_value args) {
   return zxv_undefined();
 }
 
+#include "draw_queue.h"
+
 static void submit_scene(zx_value renderer, zx_value scene, zx_value camera) {
   zx_value props = u_get(u_get(renderer, "domElement"), "_canvasProps");
   zx_value view = zxv_object(), look = u_get(u_get(camera, "props"), "lookAt");
@@ -148,12 +166,12 @@ static void submit_scene(zx_value renderer, zx_value scene, zx_value camera) {
   u_set(props, "orthographic",
         zxv_boolean(zxv_truth(u_get(camera, "isOrthographicCamera"))));
   u_set(props, "camera", view);
-  u_set(props, "children", scene);
+  u_set(props, "_scene", scene);
   zx_value stats = u_get(u_get(renderer, "info"), "render");
   u_number(stats, "calls", 0);
   u_number(stats, "triangles", 0);
   u_number(stats, "frame", u_num(stats, "frame") + 1);
-  zxv_call1(u_get(scene, "traverseVisible"), zxv_bind(count_draw, stats));
+  submit_queues(renderer, scene, camera, stats);
 }
 
 enum {
@@ -171,6 +189,9 @@ enum {
   INIT_TEXTURE,
   COPY_FRAME,
   COPY_TEXTURE,
+  OPAQUE_SORT,
+  TRANSPARENT_SORT,
+  ANIMATION_LOOP,
   DISPOSE
 };
 
@@ -245,9 +266,17 @@ static zx_value renderer_op(zx_value captured, zx_value args) {
         zxv_truth(region) ? u_get(region, "max") : zxv_null(), u_at(args, 3), 0);
     break;
   }
+  case OPAQUE_SORT:
+  case TRANSPARENT_SORT:
+    u_set(self, action == OPAQUE_SORT ? "_opaqueSort" : "_transparentSort", arg);
+    break;
+  case ANIMATION_LOOP:
+    u_set(u_get(canvas, "_canvasProps"), "_loop", arg);
+    break;
   case DISPOSE: {
     zx_value props = u_get(canvas, "_canvasProps");
-    u_set(props, "children", zxv_array());
+    u_set(props, "_loop", zxv_null());
+    u_set(props, "_scene", zxv_array());
     u_set(props, "camera", zxv_undefined());
     break;
   }
@@ -295,6 +324,9 @@ static zx_value make_renderer(zx_value builder, zx_value args) {
                          "initTexture",
                          "copyFramebufferToTexture",
                          "copyTextureToTexture",
+                         "setOpaqueSort",
+                         "setTransparentSort",
+                         "setAnimationLoop",
                          "dispose"};
   for (int i = 0; i <= DISPOSE; i++) {
     u_set(obj, names[i], u_bind(renderer_op, obj, i, 0));
