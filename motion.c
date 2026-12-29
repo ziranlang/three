@@ -162,6 +162,11 @@ static zx_value sample(zx_value c, zx_value args) {
     for (int i = 0; i < size; i += 4) {
       blend_quaternion(out, i, values, k * size + i, values, left * size + i, t);
     }
+    if (zxv_truth(u_get(self, "_floatResult"))) {
+      for (int i = 0; i < size; i++) {
+        write_index(out, i, zxv_number(single_precision(u_at_number(out, i))));
+      }
+    }
     return out;
   }
 
@@ -176,7 +181,9 @@ static zx_value sample(zx_value c, zx_value args) {
       double m1 = .5 * (y - x) + u_num(self, "_weightNext") * (next - y);
       v = x + (y - x) * t * t * (3 - 2 * t) + t * (1 - t) * ((1 - t) * m0 - t * m1);
     }
-    write_index(out, i, zxv_number(v));
+    write_index(
+        out, i,
+        zxv_number(zxv_truth(u_get(self, "_floatResult")) ? single_precision(v) : v));
   }
   return out;
 }
@@ -229,8 +236,11 @@ static zx_value track_factory(zx_value track, int method) {
 
 static zx_value new_sampler(zx_value cap, zx_value args) {
   zx_value track = u_at(cap, 0);
-  return interpolant(u_int(cap, 1), u_get(track, "times"), u_get(track, "values"),
-                     zxv_method0(track, "getValueSize"), u_at(args, 0));
+  zx_value sampler =
+      interpolant(u_int(cap, 1), u_get(track, "times"), u_get(track, "values"),
+                  zxv_method0(track, "getValueSize"), u_at(args, 0));
+  u_set(sampler, "_floatResult", zxv_boolean(u_is_undefined(u_at(args, 0))));
+  return sampler;
 }
 
 static zx_value track_op(zx_value cap, zx_value args) {
@@ -253,7 +263,13 @@ static zx_value track_op(zx_value cap, zx_value args) {
   if (op == TRACK_SELECT) {
     zx_value factory = track_factory(self, u_int(args, 0));
     if (!u_is_function(factory)) {
-      zxv_throw(zxv_string("Unsupported interpolation for keyframe type"));
+      if (u_is_function(u_get(self, "createInterpolant"))) {
+        return self;
+      }
+      factory = track_factory(self, (int)u_num(self, "DefaultInterpolation"));
+      if (!u_is_function(factory)) {
+        zxv_throw(zxv_string("Invalid default interpolation"));
+      }
     }
     u_set(self, "createInterpolant", factory);
     return self;
@@ -445,6 +461,7 @@ static zx_value sort_keys(zx_value which, zx_value args) {
 }
 
 #include "playback.h"
+#include "clip_edit.h"
 
 static zx_value motion_item(int kind, zx_value args) {
   zx_value a = u_at(args, 0), b = u_at(args, 1), d = u_at(args, 2), opt = u_at(args, 3);
@@ -511,10 +528,17 @@ zx_value three_motion(void) {
   for (int i = 0; i <= ACTION; i++) {
     zx_value ctor = zxv_bind(build_motion, zxv_number(i));
     if (i == CLIP) {
+      u_set(ctor, "CreateFromMorphTargetSequence",
+            zxv_bind(morph_sequence, zxv_undefined()));
+      u_set(ctor, "CreateClipsFromMorphTargetSequences",
+            zxv_bind(morph_groups, zxv_undefined()));
+      u_set(ctor, "parseAnimation", zxv_bind(bone_animation, zxv_undefined()));
       u_set(ctor, "parse", zxv_bind(read_clip, zxv_undefined()));
       u_set(ctor, "toJSON", zxv_bind(clip_data, zxv_undefined()));
       u_set(ctor, "findByName", zxv_bind(clip_by_name, zxv_undefined()));
     } else if (i == BINDING) {
+      u_set(ctor, "Composite", zxv_bind(create_binding, zxv_undefined()));
+      u_set(ctor, "create", zxv_bind(create_binding, zxv_undefined()));
       u_set(ctor, "parseTrackName", zxv_bind(binding_static, zxv_number(0)));
       u_set(ctor, "findNode", zxv_bind(binding_static, zxv_number(1)));
       u_set(ctor, "sanitizeNodeName", zxv_bind(binding_static, zxv_number(2)));
@@ -524,8 +548,10 @@ zx_value three_motion(void) {
     u_set(api, motion_name(i), ctor);
   }
   u_set(api, "AnimationUtils",
-        zxv_record("flattenJSON", zxv_bind(flatten_keys, zxv_undefined()),
-                   "getKeyframeOrder", zxv_bind(sort_keys, zxv_number(0)),
-                   "sortedArray", zxv_bind(sort_keys, zxv_number(1))));
+        zxv_record("subclip", zxv_bind(subclip, zxv_undefined()), "makeClipAdditive",
+                   zxv_bind(additive_clip, zxv_undefined()), "flattenJSON",
+                   zxv_bind(flatten_keys, zxv_undefined()), "getKeyframeOrder",
+                   zxv_bind(sort_keys, zxv_number(0)), "sortedArray",
+                   zxv_bind(sort_keys, zxv_number(1))));
   return api;
 }

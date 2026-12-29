@@ -301,6 +301,8 @@ static zx_value property_op(zx_value cap, zx_value args) {
   return zxv_undefined();
 }
 
+#include "group_binding.h"
+
 /* The front of the group holds cached objects, followed by active objects.
  * Keep a UUID index so activation and removal move only the boundary item. */
 static void group_put(zx_value objects, zx_value indices, int slot, zx_value item) {
@@ -346,6 +348,10 @@ static zx_value group_op(zx_value cap, zx_value args) {
     }
   }
   u_number(self, "nCachedObjects_", cached);
+  zx_value rows = u_get(self, "_subscriptions"), paths = zxv_keys(rows);
+  for (size_t i = 0; i < u_length(paths); i++) {
+    refresh_subscription(self, zxv_get(rows, u_at(paths, i)));
+  }
   zx_value stats = u_get(u_get(self, "stats"), "objects");
   u_number(stats, "total", u_length(objects));
   u_number(stats, "inUse", (double)u_length(objects) - cached);
@@ -393,7 +399,7 @@ static void action_start(zx_value action) {
       }
     }
     if (u_is_null(mix)) {
-      zx_value binding = motion_item(BINDING, zxv_list(root, path));
+      zx_value binding = create_binding(zxv_undefined(), zxv_list(root, path));
       mix = motion_item(PROPERTY_MIXER,
                         zxv_list(binding, u_get(track, "ValueTypeName"),
                                  zxv_call0(u_get(track, "getValueSize"))));
@@ -672,7 +678,11 @@ static zx_value playback_item(int kind, zx_value args) {
   }
   if (kind == GROUP_ANIM) {
     u_set(obj, "isAnimationObjectGroup", zxv_boolean(1));
-    u_set(obj, "stats", zxv_record("objects", zxv_object()));
+    u_set(obj, "stats",
+          zxv_record("objects", zxv_object(), "bindingsPerObject", zxv_number(0)));
+    u_set(obj, "_subscriptions", zxv_object());
+    u_set(obj, "subscribe_", u_bind(subscription, obj, 0, 0));
+    u_set(obj, "unsubscribe_", u_bind(subscription, obj, 1, 0));
     u_set(obj, "uuid", three_uuid());
     u_number(obj, "nCachedObjects_", 0);
     u_set(obj, "_objects", zxv_array());

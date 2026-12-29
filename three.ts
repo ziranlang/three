@@ -3269,6 +3269,18 @@ export interface AnimationClip {
 }
 
 export const AnimationClip = motion.AnimationClip as {
+  CreateFromMorphTargetSequence(
+    name: string,
+    targets: { name: string }[],
+    fps: number,
+    noLoop?: boolean
+  ): AnimationClip;
+  CreateClipsFromMorphTargetSequences(
+    targets: { name: string }[],
+    fps: number,
+    noLoop?: boolean
+  ): AnimationClip[];
+  parseAnimation(data: any, bones: { name: string }[]): AnimationClip | null;
   parse(json: Record<string, any>): AnimationClip;
   toJSON(clip: AnimationClip): Record<string, any>;
   findByName(
@@ -3283,6 +3295,19 @@ export const AnimationClip = motion.AnimationClip as {
   ): AnimationClip;
 };
 export const AnimationUtils = motion.AnimationUtils as {
+  subclip(
+    source: AnimationClip,
+    name: string,
+    startFrame: number,
+    endFrame: number,
+    fps?: number
+  ): AnimationClip;
+  makeClipAdditive(
+    target: AnimationClip,
+    referenceFrame?: number,
+    referenceClip?: AnimationClip,
+    fps?: number
+  ): AnimationClip;
   flattenJSON(
     keys: Record<string, any>[],
     times: number[],
@@ -3312,7 +3337,26 @@ export interface PropertyBinding {
   setValue(buffer: any[], offset: number): void;
 }
 
+interface CompositeBinding {
+  bind(): void;
+  unbind(): void;
+  getValue(buffer: any[], offset: number): void;
+  setValue(buffer: any[], offset: number): void;
+}
+
 export const PropertyBinding = motion.PropertyBinding as {
+  Composite: {
+    new (
+      group: AnimationObjectGroup,
+      path: string,
+      parsedPath?: TrackPath
+    ): CompositeBinding;
+  };
+  create(
+    root: Object3D | AnimationObjectGroup,
+    path: string,
+    parsedPath?: TrackPath
+  ): PropertyBinding | CompositeBinding;
   new (root: Object3D, path: string, parsedPath?: TrackPath): PropertyBinding;
   parseTrackName(path: string): TrackPath;
   sanitizeNodeName(name: string): string;
@@ -3342,7 +3386,9 @@ export interface AnimationObjectGroup {
   readonly isAnimationObjectGroup: boolean;
   readonly uuid: string;
   readonly nCachedObjects_: number;
-  stats: { objects: { total: number; inUse: number } };
+  stats: { objects: { total: number; inUse: number }; bindingsPerObject: number };
+  subscribe_(path: string, parsed?: TrackPath): PropertyBinding[];
+  unsubscribe_(path: string): void;
   add(...objects: Object3D[]): void;
   remove(...objects: Object3D[]): void;
   uncache(...objects: Object3D[]): void;
