@@ -1400,6 +1400,7 @@ import { three_curves } from "./curves.c";
 
 const curves: any = three_curves();
 export const ShapeUtils = curves.ShapeUtils as {
+  triangulateShape(contour: Vector2[], holes: Vector2[][]): number[][];
   area(points: Vector2[]): number;
   isClockWise(points: Vector2[]): boolean;
 };

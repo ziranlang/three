@@ -809,6 +809,8 @@ static zx_value new_shape_path(zx_value api, zx_value args) {
   return obj;
 }
 
+#include "triangulate.h"
+
 zx_value three_curves(void) {
   zx_value api = zxv_object();
   for (int i = 0; i < SHAPE_PATH; i++) {
@@ -816,7 +818,8 @@ zx_value three_curves(void) {
   }
   u_set(api, "ShapePath", zxv_bind(new_shape_path, api));
   u_set(api, "ShapeUtils",
-        zxv_record("area", zxv_bind(signed_area, zxv_boolean(0)), "isClockWise",
+        zxv_record("triangulateShape", zxv_bind(triangulate_shape, zxv_undefined()),
+                   "area", zxv_bind(signed_area, zxv_boolean(0)), "isClockWise",
                    zxv_bind(signed_area, zxv_boolean(1))));
   return api;
 }
