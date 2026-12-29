@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Shape and extrude geometries support multiple contours and JSON round trips. Ring, cylinder and cone geometries copy and restore their construction parameters.
 - Scene objects synchronize Euler angles and quaternions, support local and world rotations, and expose render hooks. Raycasters traverse layers and controller poses. Cameras copy their projection and view state. Timers respond to page visibility.
 - Renderer state tracks viewports, scissors and render targets. Clear and read back color attachments and cube faces. Texture JSON preserves sampler settings and shared image references.
 - Box3 scans packed positions faster and matrix products reuse input coordinates. MathUtils adds seeded and random sampling, UUIDs and component conversions. Quaternions support random rotations and buffers support upload callbacks.

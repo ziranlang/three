@@ -310,7 +310,7 @@ export const HemisphereLight = function (...args: any[]) {
 } as unknown as {
   new (sky?: string, ground?: string, intensity?: number): HemisphereLight;
 };
-import { three_vector2, three_shape_geometry, three_extrude } from "./shapes.c";
+import { three_vector2, three_shape_types } from "./shapes.c";
 
 export interface Vector2 extends VectorArithmetic<Vector2> {
   width: number;
@@ -356,12 +356,29 @@ export interface ExtrudeOptions {
 export const Vector2 = function (...args: any[]) {
   return three_vector2(args[0], args[1]);
 } as unknown as { new (x?: number, y?: number): Vector2 };
-export const ShapeGeometry = function (...args: any[]) {
-  return three_shape_geometry(args[0], args[1]);
-} as unknown as { new (shape: Shape, curveSegments?: number): Element };
-export const ExtrudeGeometry = function (...args: any[]) {
-  return three_extrude(args[0], args[1]);
-} as unknown as { new (shape: Shape, options?: ExtrudeOptions): Element };
+
+interface ContourGeometry extends Element {
+  type: string;
+  uuid: string;
+  name: string;
+  parameters: {
+    shapes: Shape | Shape[];
+    curveSegments?: number;
+    options?: ExtrudeOptions;
+  };
+  copy(source: ContourGeometry): this;
+  toJSON(): any;
+}
+
+const contourTypes: any = three_shape_types();
+export const ShapeGeometry = contourTypes.ShapeGeometry as {
+  new (shape: Shape | Shape[], curveSegments?: number): ContourGeometry;
+  fromJSON(data: any, shapes: Record<string, Shape>): ContourGeometry;
+};
+export const ExtrudeGeometry = contourTypes.ExtrudeGeometry as {
+  new (shape: Shape | Shape[], options?: ExtrudeOptions): ContourGeometry;
+  fromJSON(data: any, shapes: Record<string, Shape>): ContourGeometry;
+};
 
 import { three_constants } from "./constants.c";
 
@@ -985,6 +1002,8 @@ export const SpotLight = sceneItems.SpotLight as {
 };
 
 export interface RadialGeometry {
+  name: string;
+  copy(source: RadialGeometry): this;
   type: string;
   parameters: Record<string, any>;
   tag: string;
@@ -1001,6 +1020,7 @@ export const RingGeometry = sceneItems.RingGeometry as {
     thetaStart?: number,
     thetaLength?: number
   ): RadialGeometry;
+  fromJSON(data: Record<string, any>): RadialGeometry;
 };
 export const CylinderGeometry = sceneItems.CylinderGeometry as {
   new (
@@ -1013,6 +1033,7 @@ export const CylinderGeometry = sceneItems.CylinderGeometry as {
     thetaStart?: number,
     thetaLength?: number
   ): RadialGeometry;
+  fromJSON(data: Record<string, any>): RadialGeometry;
 };
 export const ConeGeometry = sceneItems.ConeGeometry as {
   new (
@@ -1024,6 +1045,7 @@ export const ConeGeometry = sceneItems.ConeGeometry as {
     thetaStart?: number,
     thetaLength?: number
   ): RadialGeometry;
+  fromJSON(data: Record<string, any>): RadialGeometry;
 };
 
 export const MathUtils = numerics.MathUtils as {

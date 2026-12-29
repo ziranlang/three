@@ -378,7 +378,19 @@ static void scene_number(zx_value obj, const char *key, zx_value input,
   u_attr(obj, key, zxv_bind(read_property, zxv_list(obj, zxv_string(key))));
 }
 
-static zx_value radial_geometry(int kind, zx_value args) {
+static zx_value radial_copy(zx_value node, zx_value args) {
+  zx_value src = u_at(args, 0), values = u_get(u_get(src, "props"), "args"),
+           copy = zxv_array();
+  for (size_t i = 0; i < u_length(values); i++) {
+    u_push(copy, u_at(values, i));
+  }
+  u_attr(node, "args", copy);
+  u_set(node, "parameters", three_shallow_copy(u_get(src, "parameters")));
+  u_set(node, "name", u_get(src, "name"));
+  return node;
+}
+
+static zx_value build_radial(int kind, zx_value args, int named) {
   const char *ring[] = {"innerRadius", "outerRadius", "thetaSegments",
                         "phiSegments", "thetaStart",  "thetaLength"};
   const char *cylinder[] = {"radiusTop",      "radiusBottom",   "height",
@@ -402,14 +414,21 @@ static zx_value radial_geometry(int kind, zx_value args) {
                      : i == count - (kind == RING_SHAPE ? 4 : 5) ? 32
                      : i == 0 && kind == RING_SHAPE              ? .5
                                                                  : 1;
-    zx_value value = three_option(u_at(args, i), initial);
+    zx_value value =
+        three_option(named ? u_get(args, keys[i]) : u_at(args, i), initial);
     u_set(params, keys[i], open ? zxv_boolean(zxv_truth(value)) : value);
     u_push(values, open ? zxv_number(zxv_truth(value)) : value);
   }
   zx_value node = geometry(zxv_string(tag), values);
   u_set(node, "type", zxv_string(name));
   u_set(node, "parameters", params);
+  u_set(node, "name", zxv_string(""));
+  u_set(node, "copy", zxv_bind(radial_copy, node));
   return node;
+}
+
+static zx_value radial_geometry(int kind, zx_value args) {
+  return build_radial(kind, args, 0);
 }
 
 /* The area light uses its current emitting surface for both conversions. */
@@ -490,6 +509,10 @@ static zx_value transform_clone(zx_value obj, zx_value args) {
   return zxv_method2(copy, "copy", obj, u_at(args, 0));
 }
 
+static zx_value radial_json(zx_value kind, zx_value args) {
+  return build_radial((int)zxv_as_number(kind), u_at(args, 0), 1);
+}
+
 zx_value three_scene_items(zx_value numerics) {
   u_set(object_class(), "_numerics", numerics);
   const char *names[] = {"Object3D",         "Bone",        "Light",
@@ -499,6 +522,9 @@ zx_value three_scene_items(zx_value numerics) {
   for (int i = 0; i <= CONE_SHAPE; i++) {
     u_set(api, names[i],
           i == OBJECT_NODE ? object_class() : zxv_bind(make_scene_item, zxv_number(i)));
+    if (i >= RING_SHAPE) {
+      u_set(u_get(api, names[i]), "fromJSON", zxv_bind(radial_json, zxv_number(i)));
+    }
   }
   return api;
 }

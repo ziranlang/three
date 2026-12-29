@@ -26,6 +26,15 @@ static inline zx_value three_uuid(void) {
   return zxv_units_from(units, 36);
 }
 
+static inline zx_value three_shallow_copy(zx_value src) {
+  zx_value out = zxv_object(), keys = zxv_keys(src);
+  for (size_t i = 0; i < u_length(keys); i++) {
+    zx_value key = u_at(keys, i);
+    zxv_set(out, key, zxv_get(src, key));
+  }
+  return out;
+}
+
 static inline zx_value three_option(zx_value value, double initial) {
   return u_is_undefined(value) ? zxv_number(initial) : value;
 }

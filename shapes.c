@@ -1,6 +1,7 @@
 /* Build indexed BufferGeometry once in portable ZX. The native GL and WebGL
  * renderers consume its ordinary attributes, including for ray picking. */
 #include "vectors.h"
+#include "core.h"
 #include <stdlib.h>
 #define PI 3.141592653589793
 
@@ -185,23 +186,120 @@ static zx_value build_shape(zx_value path, int solid, double depth, double bevel
   return geometry;
 }
 
-zx_value three_shape_geometry(zx_value shape, zx_value segments) {
-  int curves = u_is_undefined(segments) ? 12 : (int)u_value_number(segments);
-  if (curves < 1 || curves > 256) {
-    zxv_throw(zxv_string("Invalid curveSegments"));
-  }
-  return build_shape(flatten(shape, curves), 0, 0, 0, 0, 0);
+static zx_value contour_list(zx_value shapes) {
+  return zxv_is_array(shapes) ? shapes : zxv_list(shapes);
 }
 
-zx_value three_extrude(zx_value shape, zx_value options) {
-  int curves = (int)option(options, "curveSegments", 12);
+/* Each contour has local indices. Offset them by the number of vertices
+ * already emitted, including the extra cap rings of extruded shapes. */
+static void append_contour(zx_value dst, zx_value src) {
+  zx_value to = u_get(dst, "children"), from = u_get(src, "children");
+  const char *names[] = {"attributes-position", "attributes-normal", "attributes-uv",
+                         "index"};
+  if (!u_length(to)) {
+    for (int i = 0; i < 4; i++) {
+      attribute(dst, names[i], zxv_array(), i < 2 ? 3 : i == 2 ? 2 : 1);
+    }
+  }
+  size_t base = u_length(u_get(u_get(u_at(to, 0), "props"), "array")) / 3;
+  for (int i = 0; i < 4; i++) {
+    zx_value a = u_get(u_get(u_at(to, i), "props"), "array"),
+             b = u_get(u_get(u_at(from, i), "props"), "array");
+    for (size_t j = 0; j < u_length(b); j++) {
+      u_push(a, i == 3 ? zxv_number(base + u_at_number(b, j)) : u_at(b, j));
+    }
+  }
+}
+
+static zx_value contour_copy(zx_value dst, zx_value args) {
+  zx_value src = u_at(args, 0), temp = u_node("bufferGeometry", "", zxv_undefined());
+  if (u_length(u_get(src, "children"))) {
+    append_contour(temp, src);
+  }
+  u_set(dst, "children", u_get(temp, "children"));
+  u_set(dst, "name", u_get(src, "name"));
+  u_set(dst, "parameters", three_shallow_copy(u_get(src, "parameters")));
+  return dst;
+}
+
+static zx_value contour_json(zx_value obj, zx_value args) {
+  (void)args;
+  zx_value params = u_get(obj, "parameters"),
+           shapes = contour_list(u_get(params, "shapes")), ids = zxv_array();
+  for (size_t i = 0; i < u_length(shapes); i++) {
+    u_push(ids, u_get(u_at(shapes, i), "uuid"));
+  }
+  zx_value meta =
+      zxv_record("version", zxv_number(4.7), "type", zxv_string("BufferGeometry"),
+                 "generator", zxv_string("BufferGeometry.toJSON"));
+  zx_value out = zxv_record("metadata", meta, "uuid", u_get(obj, "uuid"), "type",
+                            u_get(obj, "type"), "shapes", ids);
+  if (zxv_truth(u_get(obj, "name"))) {
+    u_set(out, "name", u_get(obj, "name"));
+  }
+  if (u_is_undefined(u_get(params, "options"))) {
+    u_set(out, "curveSegments", u_get(params, "curveSegments"));
+  } else {
+    u_set(out, "options", three_shallow_copy(u_get(params, "options")));
+  }
+  return out;
+}
+
+static zx_value make_contour(zx_value which, zx_value args) {
+  int solid = zxv_truth(which);
+  zx_value input = u_at(args, 0), shapes = contour_list(input), options = u_at(args, 1);
+  if (u_is_undefined(options)) {
+    options = solid ? zxv_object() : zxv_number(12);
+  }
+  int curves =
+      (int)(solid ? option(options, "curveSegments", 12) : u_value_number(options));
   if (curves < 1 || curves > 256) {
     zxv_throw(zxv_string("Invalid curveSegments"));
   }
-  int segments =
-      option(options, "bevelEnabled", 1) ? (int)option(options, "bevelSegments", 3) : 0;
+  int segments = solid && option(options, "bevelEnabled", 1)
+                     ? (int)option(options, "bevelSegments", 3)
+                     : 0;
   double thickness = segments ? option(options, "bevelThickness", 0.2) : 0;
   double size = segments ? option(options, "bevelSize", thickness - 0.1) : 0;
-  return build_shape(flatten(shape, curves), 1, option(options, "depth", 1), size,
-                     thickness, segments);
+  zx_value obj = u_node("bufferGeometry", "", zxv_undefined());
+  for (size_t i = 0; i < u_length(shapes); i++) {
+    zx_value part =
+        build_shape(flatten(u_at(shapes, i), curves), solid,
+                    solid ? option(options, "depth", 1) : 0, size, thickness, segments);
+    if (!i) {
+      obj = part;
+    } else {
+      append_contour(obj, part);
+    }
+  }
+  u_set(obj, "uuid", three_uuid());
+  u_set(obj, "name", zxv_string(""));
+  u_set(obj, "type", zxv_string(solid ? "ExtrudeGeometry" : "ShapeGeometry"));
+  zx_value params = zxv_record("shapes", input);
+  u_set(params, solid ? "options" : "curveSegments", options);
+  u_set(obj, "parameters", params);
+  u_set(obj, "copy", zxv_bind(contour_copy, obj));
+  u_set(obj, "toJSON", zxv_bind(contour_json, obj));
+  return obj;
+}
+
+static zx_value restore_contour(zx_value which, zx_value args) {
+  zx_value data = u_at(args, 0), lookup = u_at(args, 1), ids = u_get(data, "shapes"),
+           shapes = zxv_array();
+  for (size_t i = 0; i < u_length(ids); i++) {
+    u_push(shapes, zxv_get(lookup, u_at(ids, i)));
+  }
+  return make_contour(
+      which,
+      zxv_list(shapes, u_get(data, zxv_truth(which) ? "options" : "curveSegments")));
+}
+
+zx_value three_shape_types(void) {
+  zx_value types = zxv_object();
+  for (int i = 0; i < 2; i++) {
+    zx_value ctor = zxv_bind(make_contour, zxv_boolean(i));
+    u_set(ctor, "fromJSON", zxv_bind(restore_contour, zxv_boolean(i)));
+    u_set(types, i ? "ExtrudeGeometry" : "ShapeGeometry", ctor);
+  }
+  return types;
 }
