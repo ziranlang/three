@@ -17,6 +17,10 @@ static void use_rectangle(zx_value self, int viewport, int restore) {
 
 static void select_target(zx_value self, zx_value target, zx_value face,
                           zx_value level) {
+  zx_value graphics = u_get(self, "_graphics");
+  if (u_is_object(graphics)) {
+    u_set(self, "_gpuTarget", zxv_method1(graphics, "select", target));
+  }
   u_set(self, "_target", target);
   u_set(self, "_face", three_option(face, 0));
   u_set(self, "_level", three_option(level, 0));
@@ -80,6 +84,11 @@ static void clear_attachment(zx_value self, zx_value image, int type, int channe
 
 static void clear_buffers(zx_value self, int color, int depth, int stencil) {
   zx_value target = u_get(self, "_target"), canvas = u_get(self, "domElement");
+  if (zxv_truth(u_get(self, "_gpuTarget"))) {
+    zxv_method3(u_get(self, "_graphics"), "clear", zxv_boolean(color),
+                zxv_boolean(depth), zxv_boolean(stencil));
+    return;
+  }
   int screen = !u_is_object(target);
   zx_value texture = screen ? zxv_undefined() : u_get(target, "texture");
   zx_value image = screen ? canvas
@@ -167,6 +176,10 @@ static zx_value render_state(zx_value capture, zx_value args) {
   case LEVEL_GET:
     return u_get(self, "_level");
   case STATE_RESET:
+    if (u_is_object(u_get(self, "_graphics"))) {
+      select_target(self, zxv_null(), zxv_number(0), zxv_number(0));
+      break;
+    }
     u_set(self, "_target", zxv_null());
     u_number(self, "_face", 0);
     u_number(self, "_level", 0);

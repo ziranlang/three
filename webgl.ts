@@ -8,9 +8,88 @@ export function attachWebGL(renderer: any, gl: any) {
   let extension = gl.getExtension("WEBGL_lose_context");
   let lost = gl.isContextLost();
   let programs: any[] = [];
+  let targets: any[] = [];
+  function releaseTarget(entry: any) {
+    entry.target.removeEventListener("dispose", entry.dispose);
+    if (entry.owned) {
+      gl.deleteFramebuffer(entry.framebuffer);
+    }
+    if (entry.depth) {
+      gl.deleteRenderbuffer(entry.depth);
+    }
+    targets.splice(targets.indexOf(entry), 1);
+  }
+  function register(target: any, framebuffer: any, owned: boolean) {
+    for (const current of targets) {
+      if (current.target === target) {
+        releaseTarget(current);
+        break;
+      }
+    }
+    const entry: any = { target, framebuffer, owned };
+    entry.dispose = () => releaseTarget(entry);
+    target.addEventListener("dispose", entry.dispose);
+    targets.push(entry);
+    return entry;
+  }
+  renderer.setRenderTargetFramebuffer = (target: any, framebuffer: any) => {
+    register(target, framebuffer ?? null, false);
+  };
+  renderer.setRenderTargetTextures = (target: any, color: any, depth: any) => {
+    const entry = register(target, gl.createFramebuffer(), true);
+    const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.framebuffer);
+    gl.framebufferTexture2D(
+      gl.DRAW_FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      color,
+      0
+    );
+    if (target.depthBuffer) {
+      const point = target.stencilBuffer
+        ? gl.DEPTH_STENCIL_ATTACHMENT
+        : gl.DEPTH_ATTACHMENT;
+      if (depth && target.resolveDepthBuffer !== false) {
+        gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, point, gl.TEXTURE_2D, depth, 0);
+      } else {
+        const prior = gl.getParameter(gl.RENDERBUFFER_BINDING);
+        entry.depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, entry.depth);
+        gl.renderbufferStorage(
+          gl.RENDERBUFFER,
+          target.stencilBuffer ? gl.DEPTH24_STENCIL8 : gl.DEPTH_COMPONENT24,
+          target.width,
+          target.height
+        );
+        gl.framebufferRenderbuffer(
+          gl.DRAW_FRAMEBUFFER,
+          point,
+          gl.RENDERBUFFER,
+          entry.depth
+        );
+        gl.bindRenderbuffer(gl.RENDERBUFFER, prior);
+      }
+    }
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+  };
+  function rectangles() {
+    const v = renderer._currentViewport,
+      s = renderer._currentScissor;
+    gl.viewport(v.x, v.y, v.z, v.w);
+    if (renderer._activeTest) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(s.x, s.y, s.z, s.w);
+    } else {
+      gl.disable(gl.SCISSOR_TEST);
+    }
+  }
   const onLoss = (event: any) => {
     event.preventDefault();
     lost = true;
+    while (targets.length) {
+      releaseTarget(targets[0]);
+    }
     // All GL names from this generation are invalid, even after restoration.
     programs = [];
   };
@@ -88,7 +167,33 @@ void main(){pixel=diffuse;}`,
   renderer._context = gl;
   renderer.domElement = canvas;
   renderer.getContextAttributes = () => gl.getContextAttributes();
+  renderer._gpuTarget = true;
   renderer._graphics = {
+    select: (target: any) => {
+      for (const entry of targets) {
+        if (entry.target === target) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, entry.framebuffer);
+          return true;
+        }
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return !target;
+    },
+    clear: (color: boolean, depth: boolean, stencil: boolean) => {
+      rectangles();
+      const c = renderer._clearColor,
+        a = renderer._clearAlpha;
+      const scale = gl.getContextAttributes().premultipliedAlpha ? a : 1;
+      gl.clearColor(c.r * scale, c.g * scale, c.b * scale, a);
+      if (depth) {
+        gl.depthMask(true);
+      }
+      gl.clear(
+        (color ? gl.COLOR_BUFFER_BIT : 0) |
+          (depth ? gl.DEPTH_BUFFER_BIT : 0) |
+          (stencil ? gl.STENCIL_BUFFER_BIT : 0)
+      );
+    },
     begin: (scene: any) => {
       if (lost || gl.isContextLost()) {
         return false;
@@ -96,7 +201,7 @@ void main(){pixel=diffuse;}`,
       const background = scene.background;
       const solid = background && background.isColor;
       const color = solid ? background : renderer._clearColor;
-      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      rectangles();
       if (solid || renderer.autoClear) {
         gl.clearColor(color.r, color.g, color.b, solid ? 1 : renderer._clearAlpha);
         gl.depthMask(true);
@@ -179,6 +284,9 @@ void main(){pixel=diffuse;}`,
       gl.deleteVertexArray(vao);
     },
     dispose: () => {
+      while (targets.length) {
+        releaseTarget(targets[0]);
+      }
       canvas.removeEventListener("webglcontextlost", onLoss);
       canvas.removeEventListener("webglcontextrestored", onRestore);
       for (const entry of programs) {

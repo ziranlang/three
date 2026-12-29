@@ -164,7 +164,7 @@ static zx_value count_draw(zx_value stats, zx_value args) {
 
 static void submit_scene(zx_value renderer, zx_value scene, zx_value camera) {
   zx_value graphics = u_get(renderer, "_graphics");
-  if (u_is_object(graphics) && !u_is_object(u_get(renderer, "_target"))) {
+  if (u_is_object(graphics) && zxv_truth(u_get(renderer, "_gpuTarget"))) {
     if (!zxv_truth(zxv_method1(graphics, "begin", scene))) {
       return;
     }

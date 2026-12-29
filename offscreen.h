@@ -103,7 +103,7 @@ static void direct_triangles(zx_value renderer, zx_value camera, zx_value geo,
   zx_value target = u_get(renderer, "_target"),
            position = u_get(u_get(geo, "attributes"), "position");
   zx_value graphics = u_get(renderer, "_graphics");
-  if (u_is_object(graphics) && !u_is_object(target)) {
+  if (u_is_object(graphics) && zxv_truth(u_get(renderer, "_gpuTarget"))) {
     zxv_call_this(u_get(graphics, "draw"), graphics,
                   zxv_list(camera, geo, mat, obj, group));
     return;
