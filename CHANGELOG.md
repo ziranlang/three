@@ -2,7 +2,7 @@
 
 ## Unreleased
 - Cached assets load through callbacks and promises, including decoded texture formats and host audio. Loader abort signals renew after cancellation. ObjectLoader restores mesh resources, embedded pixels, shapes and skeletons and resolves light targets and skin bindings.
-- Audio copies share decoded buffers while keeping independent playback state. Keyframes sort faster and preserve ties. Grouped objects share live bindings. Clips support frame ranges, additive blending, morph sequences and skeletal hierarchy imports.
+- Audio copies share decoded buffers while keeping independent playback state. Keyframes sort faster and preserve ties. Animation bindings select property access and update flags once at bind time. Clips support frame ranges, additive blending, morph sequences and skeletal hierarchy imports.
 - Scene trees serialize transforms, cameras, lights and levels of detail. LOD copies its levels and routes raycasts by world distance. Lights expose live colors and copy independently. Shadow cameras and map settings are per light, and disposal releases attached shadow targets.
 - Arrow helpers copy and update shaft and head transforms. Arrow, plane and hemisphere helpers release their own geometry and materials.
 - Geometry JSON preserves shared interleaved buffers, morphs and instance counts. Shape and extrude geometries support multiple contours and JSON round trips. Ring, cylinder and cone geometries copy and restore their construction parameters.

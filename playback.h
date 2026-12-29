@@ -150,48 +150,92 @@ static void bind_path(zx_value obj) {
       zxv_throw(zxv_string("Cannot index animation binding target"));
     }
   }
-  u_set(obj, "_target", root);
-  u_set(obj, "_key", key);
+  zx_value owner = u_get(obj, "targetObject"), property = zxv_get(root, key);
+  int version = zxv_truth(u_get(owner, "isMaterial"))   ? 1
+                : zxv_truth(u_get(owner, "isObject3D")) ? 2
+                                                        : 0;
+  int kind = !u_is_undefined(element) ? 2
+             : zxv_is_array(property) ? 1
+             : u_is_object(property) && u_is_function(u_get(property, "toArray")) &&
+                     u_is_function(u_get(property, "fromArray"))
+                 ? 3
+                 : 0;
+  u_set(obj, "propertyName", key);
+  u_set(obj, "propertyIndex", element);
+  u_set(obj, "resolvedProperty", kind == 2 ? root : property);
+  u_set(obj, "getValue", u_at(u_get(obj, "GetterByBindingType"), kind));
+  u_set(obj, "setValue",
+        u_at(u_at(u_get(obj, "SetterByBindingTypeAndVersioning"), kind), version));
+}
+
+/* Resolve the property and invalidation mode once per binding. A frame only
+ * performs the selected transfer, including the caller's buffer offset. */
+static zx_value transfer_binding(zx_value cap, zx_value args) {
+  zx_value obj = u_at(cap, 0), buf = u_at(args, 0), offset = u_at(args, 1);
+  int kind = u_int(cap, 1), version = u_int(cap, 2), write = version >= 0;
+  zx_value value = u_get(obj, kind ? "resolvedProperty" : "targetObject");
+  if (kind == 3) {
+    if (write) {
+      zxv_method2(value, "fromArray", buf, offset);
+    } else {
+      zxv_method2(value, "toArray", buf, offset);
+    }
+  } else if (kind == 1) {
+    int start = u_int(args, 1);
+    for (int i = 0, n = (int)u_length(value); i < n; i++) {
+      if (write) {
+        write_index(value, i, u_at(buf, start + i));
+      } else {
+        write_index(buf, start + i, u_at(value, i));
+      }
+    }
+  } else {
+    zx_value key = u_get(obj, kind ? "propertyIndex" : "propertyName");
+    if (write) {
+      zxv_set(value, key, zxv_get(buf, offset));
+    } else {
+      zxv_set(buf, offset, zxv_get(value, key));
+    }
+  }
+  if (version > 0) {
+    u_set(u_get(obj, "targetObject"),
+          version == 1 ? "needsUpdate" : "matrixWorldNeedsUpdate", zxv_boolean(1));
+  }
+  return zxv_undefined();
+}
+
+static void binding_tables(zx_value obj) {
+  u_set(obj, "BindingType",
+        zxv_record("Direct", zxv_number(0), "EntireArray", zxv_number(1),
+                   "ArrayElement", zxv_number(2), "HasFromToArray", zxv_number(3)));
+  u_set(obj, "Versioning",
+        zxv_record("None", zxv_number(0), "NeedsUpdate", zxv_number(1),
+                   "MatrixWorldNeedsUpdate", zxv_number(2)));
+  zx_value getters = zxv_array(), setters = zxv_array();
+  for (int i = 0; i < 4; i++) {
+    u_push(getters, u_bind(transfer_binding, obj, i, -1));
+    zx_value row = zxv_array();
+    for (int j = 0; j < 3; j++) {
+      u_push(row, u_bind(transfer_binding, obj, i, j));
+    }
+    u_push(setters, row);
+  }
+  u_set(obj, "GetterByBindingType", getters);
+  u_set(obj, "SetterByBindingTypeAndVersioning", setters);
 }
 
 static zx_value binding_op(zx_value cap, zx_value args) {
-  zx_value obj = u_at(cap, 0), buf = u_at(args, 0);
-  int op = u_int(cap, 1), offset = u_int(args, 1);
+  zx_value obj = u_at(cap, 0);
+  int op = u_int(cap, 1);
   if (op == 3) {
     u_set(obj, "node", zxv_null());
-    u_set(obj, "_target", zxv_null());
+    u_set(obj, "getValue", u_bind(binding_op, obj, 0, BINDING));
+    u_set(obj, "setValue", u_bind(binding_op, obj, 1, BINDING));
     return zxv_undefined();
   }
-  if (!zxv_truth(u_get(obj, "_target"))) {
-    bind_path(obj);
-  }
-  if (op == 2) {
-    return zxv_undefined();
-  }
-  zx_value target = u_get(obj, "_target"), key = u_get(obj, "_key"),
-           v = zxv_get(target, key);
-  if (u_is_object(v) && u_is_function(u_get(v, op ? "fromArray" : "toArray"))) {
-    zxv_call2(u_get(v, op ? "fromArray" : "toArray"), buf, zxv_number(offset));
-  } else if (zxv_is_array(v)) {
-    for (int i = 0; i < (int)u_length(v); i++) {
-      if (op) {
-        write_index(v, i, u_at(buf, i + offset));
-      } else {
-        write_index(buf, i + offset, u_at(v, i));
-      }
-    }
-  } else if (op) {
-    zxv_set(target, key, u_at(buf, offset));
-  } else {
-    write_index(buf, offset, v);
-  }
-  if (op) {
-    zx_value owner = u_get(obj, "targetObject");
-    if (zxv_truth(u_get(owner, "isMaterial"))) {
-      u_set(owner, "needsUpdate", zxv_boolean(1));
-    } else if (zxv_truth(u_get(owner, "isObject3D"))) {
-      u_set(owner, "matrixWorldNeedsUpdate", zxv_boolean(1));
-    }
+  bind_path(obj);
+  if (op < 2) {
+    zxv_call(u_get(obj, op ? "setValue" : "getValue"), args);
   }
   return zxv_undefined();
 }
@@ -651,6 +695,7 @@ static zx_value mixer_op(zx_value cap, zx_value args) {
 static zx_value playback_item(int kind, zx_value args) {
   zx_value a = u_at(args, 0), b = u_at(args, 1), d = u_at(args, 2), obj = zxv_object();
   if (kind == BINDING) {
+    binding_tables(obj);
     u_set(obj, "rootNode", a);
     u_set(obj, "path", b);
     zx_value parsed = zxv_truth(d) ? d : parse_track_name(b);

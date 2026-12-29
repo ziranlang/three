@@ -3340,6 +3340,15 @@ export interface TrackPath {
 }
 
 export interface PropertyBinding {
+  BindingType: {
+    Direct: number;
+    EntireArray: number;
+    ArrayElement: number;
+    HasFromToArray: number;
+  };
+  Versioning: { None: number; NeedsUpdate: number; MatrixWorldNeedsUpdate: number };
+  GetterByBindingType: ((buffer: any[], offset: number) => void)[];
+  SetterByBindingTypeAndVersioning: ((buffer: any[], offset: number) => void)[][];
   node: Object3D | null;
   parsedPath: TrackPath;
   rootNode: Object3D;
