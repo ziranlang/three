@@ -70,9 +70,11 @@ export interface CanvasProps {
   /**
    * Monotonic milliseconds for animation. Return { scene: true } to update
    * live 3D bindings without rebuilding surrounding UI; return true (or void)
-   * when ordinary UI also changed, and false when nothing changed.
+   * when ordinary UI also changed, and false when nothing changed. Return
+   * { nextFrame } with a monotonic deadline when the scene can wait.
+   * Input and other callbacks can still wake it earlier.
    */
-  onFrame?: (time: number) => boolean | void | { scene: true };
+  onFrame?: (time: number) => boolean | void | { scene: true } | { nextFrame: number };
   /** Canvas events after 3D objects had their turn, as on the R3F wrapper. */
   onClick?: (event: ClickEvent) => boolean | void;
   onPointerDown?: (event: PointerEvent) => void;

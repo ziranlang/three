@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- 3D pages reopen without a pause: linked shaders stay for later visits.
+- 3D pages retain linked shaders for later visits. Canvas callbacks can specify when a stationary scene needs another frame.
 - On Android a canvas in a carousel never shows another card's picture while its own loads.
 - Cached assets load through callbacks and promises, including decoded texture formats and host audio. Loader abort signals renew after cancellation. ObjectLoader restores mesh resources, embedded pixels, shapes and skeletons and resolves light targets and skin bindings.
 - Audio copies share decoded buffers while keeping independent playback state. Keyframes preserve typed buffer identity, float precision and stable sorting. Animation bindings select property access and update flags once at bind time. Clips support frame ranges, additive blending, morph sequences and skeletal hierarchy imports.
