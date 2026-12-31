@@ -128,8 +128,16 @@ zx_value zx_three_canvas(zx_value props) {
   u_set(node, "tag", zxv_string("threeCanvas"));
   u_set(node, "props", zxv_object());
   u_set(node, "children", zxv_array());
+  /* A plain value stays the same for the life of the canvas. Only functions
+   * and the camera, which an app can move in place, are read every frame. */
   for (int i = CANVAS_ID; i < CANVAS_CHILDREN; i++) {
-    u_attr(node, bindings[i], u_bind(canvas_binding, props, i, 0));
+    zx_value value = u_get(props, bindings[i]);
+    if (i == CANVAS_CAMERA || u_is_function(value)) {
+      value = u_bind(canvas_binding, props, i, 0);
+    } else if (i == CANVAS_STYLE) {
+      value = style_text(value);
+    }
+    u_attr(node, bindings[i], value);
   }
   zx_value gl = u_get(props, "gl");
   if (u_is_object(gl)) {
