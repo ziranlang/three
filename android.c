@@ -5,6 +5,7 @@
 #include <avif/avif.h>
 #endif
 #include "platform/android/gpu.h"
+#include "platform/android/graphics_memory.h"
 #include "platform/gpu/renderer.h"
 #include "platform/gpu/three_snapshot.h"
 #include "runtime/threading.h"
@@ -22,7 +23,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 static struct {
   jclass presentation;
@@ -30,6 +30,7 @@ static struct {
   JavaVM *vm;
   JNIEnv *env;
   GpuThreeCache *cache;
+  size_t idle_textures;
   ThreeSurface *surface;
 #if ZIRAN_ANDROID_FRAME_TIMING
   int reported_renderer;
@@ -361,9 +362,14 @@ void *android_scene3d_capture(JNIEnv *env, const AppImage *image) {
   if (!three.presentation) {
     load_presentation(env);
   }
-  if (!three.cache && !(three.cache = gpu_three_cache_create(decode_image))) {
-    trace_end();
-    return NULL;
+  if (!three.cache) {
+    three.cache = gpu_three_cache_create(decode_image);
+    if (!three.cache) {
+      trace_end();
+      return NULL;
+    }
+    three.idle_textures = android_graphics_memory().textures;
+    gpu_three_cache_idle_limit(three.cache, three.idle_textures);
   }
   three.env = env;
   pictures.missing = 0;
@@ -399,9 +405,7 @@ int android_scene3d_page(int canvases) {
   int left = page && !canvases;
   page = canvases;
   if (left) {
-    size_t memory =
-        (size_t)sysconf(_SC_PHYS_PAGES) / 40 * (size_t)sysconf(_SC_PAGESIZE);
-    gpu_three_cache_trim(three.cache, memory, shown.canvases.frames,
+    gpu_three_cache_trim(three.cache, three.idle_textures, shown.canvases.frames,
                          shown.canvases.count);
   }
   return left;

@@ -11,10 +11,10 @@
 #include "runtime/threading.h"
 #include <android/log.h>
 #define MODEL_START double model_start = zx_executor_clock()
-#define MODEL_SPAN(stage, length) \
-  __android_log_print(ANDROID_LOG_INFO, "ZX_MODEL", \
-                      "stage=%s bytes=%zu start=%.0f end=%.0f", stage, (size_t)(length), \
-                      model_start * 1e6, zx_executor_clock() * 1e6)
+#define MODEL_SPAN(stage, length)                                                      \
+  __android_log_print(ANDROID_LOG_INFO, "ZX_MODEL",                                    \
+                      "stage=%s bytes=%zu start=%.0f end=%.0f", stage,                 \
+                      (size_t)(length), model_start * 1e6, zx_executor_clock() * 1e6)
 #else
 #define MODEL_START ((void)0)
 #define MODEL_SPAN(stage, length) ((void)0)
@@ -45,17 +45,18 @@ typedef struct Asset {
   ReadAhead *ahead;
 } Asset;
 
-/* A file that is parsed before a model asks for it. The thread works on a copy: the
- * program's resources can go while it runs. */
+/* The worker borrows the immutable payload, never the movable resource table. */
 struct ReadAhead {
   Asset *asset;
   ZxGltfModel *gltf;
   const unsigned char *bytes;
-  unsigned char *copy;
   size_t size;
   int reading, done;
 #ifdef MODEL_THREADS
   pthread_t thread;
+  ZxRuntime *runtime;
+  ReadAhead *next;
+  void (*close_services)(ZxRuntime *);
 #endif
 };
 
@@ -270,16 +271,73 @@ static void *read_run(void *data) {
   ReadAhead *ahead = data;
   char error[256];
   MODEL_START;
-  ahead->gltf = zx_gltf_load(ahead->copy, ahead->size, error, sizeof error);
+  ahead->gltf = zx_gltf_load(ahead->bytes, ahead->size, error, sizeof error);
   MODEL_SPAN("worker", ahead->size);
   __atomic_store_n(&ahead->done, 1, __ATOMIC_RELEASE);
   return NULL;
 }
 
-static void point_back(const unsigned char **data, const ReadAhead *ahead) {
-  uintptr_t offset = (uintptr_t)*data - (uintptr_t)ahead->copy;
-  if (*data && offset < ahead->size) {
-    *data = ahead->bytes + offset;
+/* zx_dispose closes services before freeing program bytes, but finalizes userdata
+ * afterwards. Chain the host's close callback only while workers are outstanding.
+ * Runtime operations are serialized by their owner. The lock only protects the
+ * list across runtimes and is never held during a join or a host callback. */
+static pthread_mutex_t reads_lock = PTHREAD_MUTEX_INITIALIZER;
+static ReadAhead *running;
+
+static ReadAhead *first_read(ZxRuntime *r) {
+  ReadAhead *p = running;
+  while (p && p->runtime != r) {
+    p = p->next;
+  }
+  return p;
+}
+
+static void join_read(ReadAhead *ahead) {
+  pthread_join(ahead->thread, NULL);
+  ahead->reading = 0;
+  pthread_mutex_lock(&reads_lock);
+  ReadAhead **link = &running;
+  while (*link != ahead) {
+    link = &(*link)->next;
+  }
+  *link = ahead->next;
+  if (!first_read(ahead->runtime)) {
+    ahead->runtime->close_services = ahead->close_services;
+  }
+  pthread_mutex_unlock(&reads_lock);
+}
+
+static void close_reads(ZxRuntime *r) {
+  for (;;) {
+    pthread_mutex_lock(&reads_lock);
+    ReadAhead *ahead = first_read(r);
+    pthread_mutex_unlock(&reads_lock);
+    if (!ahead) {
+      break;
+    }
+    join_read(ahead);
+    zx_gltf_free(ahead->gltf);
+    ahead->gltf = NULL;
+  }
+  if (r->close_services) {
+    r->close_services(r);
+  }
+}
+
+static void start_read(ZxRuntime *r, ReadAhead *ahead, const ZxResource *resource) {
+  ahead->bytes = resource->bytes;
+  ahead->size = resource->length;
+  ahead->done = 0;
+  ahead->reading = !pthread_create(&ahead->thread, NULL, read_run, ahead);
+  if (ahead->reading) {
+    pthread_mutex_lock(&reads_lock);
+    ReadAhead *other = first_read(r);
+    ahead->runtime = r;
+    ahead->close_services = other ? other->close_services : r->close_services;
+    ahead->next = running;
+    running = ahead;
+    r->close_services = close_reads;
+    pthread_mutex_unlock(&reads_lock);
   }
 }
 
@@ -287,23 +345,14 @@ static void point_back(const unsigned char **data, const ReadAhead *ahead) {
  * needs it, which reports the fault. */
 static void read_end(ReadAhead *ahead) {
   MODEL_START;
-  pthread_join(ahead->thread, NULL);
+  join_read(ahead);
   MODEL_SPAN("join", ahead->size);
-  ahead->reading = 0;
   ZxGltfModel *gltf = ahead->gltf;
   ahead->gltf = NULL;
   if (gltf) {
-    for (int i = 0; i < gltf->buffer_count; i++) {
-      point_back(&gltf->buffers[i].data, ahead);
-    }
-    for (int i = 0; i < gltf->image_count; i++) {
-      point_back(&gltf->images[i].data, ahead);
-    }
     ahead->asset = asset_add(ahead->bytes, gltf);
     ahead->asset->ahead = ahead;
   }
-  free(ahead->copy);
-  ahead->copy = NULL;
 }
 #endif
 
@@ -311,9 +360,8 @@ static void dispose_read(void *data) {
   ReadAhead *ahead = data;
 #ifdef MODEL_THREADS
   if (ahead->reading) {
-    pthread_join(ahead->thread, NULL);
+    join_read(ahead);
     zx_gltf_free(ahead->gltf);
-    free(ahead->copy);
   }
 #endif
   if (ahead->asset) {
@@ -372,20 +420,7 @@ UI_NATIVE(zx_three_model_ready) {
     ZxValue value = u_keep(s, zx_userdata(r, &read_class, ahead, zx_void()));
     *read_place(r, reads, (size_t)id.number) = value;
   }
-  ahead->bytes = resource->bytes;
-  ahead->size = resource->length;
-  ahead->done = 0;
-  MODEL_START;
-  ahead->copy = malloc(resource->length ? resource->length : 1);
-  if (ahead->copy) {
-    memcpy(ahead->copy, resource->bytes, resource->length);
-    MODEL_SPAN("copy", resource->length);
-    ahead->reading = !pthread_create(&ahead->thread, NULL, read_run, ahead);
-  }
-  if (!ahead->reading) {
-    free(ahead->copy);
-    ahead->copy = NULL;
-  }
+  start_read(r, ahead, resource);
   UI_RETURN(zx_boolean(!ahead->reading));
 #else
   (void)resource;

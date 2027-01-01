@@ -28,7 +28,7 @@
 - Use less graphics memory for 3D views by drawing into the compositor’s target and discarding spent depth data.
 - Android prepares built-in shaders in the background and uploads textures in small steps so the page stays responsive while a 3D figure loads.
 - A texture is held once, on the graphics side, and an app keeps little of a 3D page that was left.
-- `modelReady` reads a model beside the program; several models of one file read it once.
+- `modelReady` parses shared models in the background without copying the file. Android limits idle textures alongside page images on low-memory phones.
 - A 3D scene that stands still is drawn once, so a page with figures scrolls smoother.
 - Require `new` for the constructors in TypeScript, as three.js does.
 - Decode large PNG textures on Android beside the program, so a page with a 3D scene opens at once and the scene follows. Decoded textures of scenes out of view go when memory is low.
@@ -41,10 +41,8 @@
 - Resolve a 3D frame straight into another framebuffer of the same GLES 3 or
   WebGL 2 context, sampled at twice its size, so GPU presenters composite it
   without reading pixels back.
-- Prepare VRM bone and glTF node names once per animated model. Each frame
-  still reads the live pose, including changes to individual quaternions.
-- Reuse cached PNG textures when loading the same glTF resource again.
-  Each model keeps its own pose and joint buffers.
+- Prepare VRM bone and glTF node names once per animated model. Each frame still reads the live pose, including changes to individual quaternions.
+- Reuse cached PNG textures when loading the same glTF resource again. Each model keeps its own pose and joint buffers.
 - Reuse joint textures across animation passes and halve index storage for small meshes.
 - Simplify shading for textured, unlit skinned meshes while preserving masks, blending and color conversion.
 - Reduce first-use shader compilation for mixed Three scenes. Rigid Lambert
